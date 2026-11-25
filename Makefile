@@ -19,6 +19,7 @@ COMMON_INCLUDES := \
 	-I$(HAL) \
 	-I$(SIM)/src \
 	-I$(CP)/src \
+	-I$(CP)/src/activities/settings \
 	-I$(DEPS)/ArduinoJson/src \
 	-I$(DEPS)/AnimatedGIF/src \
 	-I$(SDK)/network/BleKeyboardHost/include \
@@ -99,6 +100,8 @@ CP_APP_CPP := $(shell find $(CP)/src -name '*.cpp' \
 	! -path '$(CP)/src/network/OtaUpdater.cpp' \
 	! -path '$(CP)/src/platform/S31NimbleMemory.cpp' \
 	! -path '$(CP)/src/activities/util/KeyboardEntryActivity.cpp' \
+	! -path '$(CP)/src/activities/settings/SettingsActivity.cpp' \
+	! -path '$(CP)/src/SdCardFontSystem.cpp' \
 	! -path '$(CP)/src/components/UITheme.cpp')
 
 CP_APP_C := $(shell find $(CP)/src -name '*.c' \
@@ -180,7 +183,7 @@ SIM_HAL_CPP := \
 	$(SIM)/src/HalPowerManager.cpp \
 	$(SIM)/src/simulator_main.cpp
 
-SHARED_CPP := $(CP_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp
+SHARED_CPP := $(CP_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp
 SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
 
 # ---- Target 1: Kindle Keyboard 3 (ARMv5TE arm926ej_s static Linux musl) ----
