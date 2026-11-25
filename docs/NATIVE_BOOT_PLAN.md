@@ -12,7 +12,7 @@ Configure the **Amazon Kindle Keyboard (3rd Gen / Wi-Fi `B008`, `Linux 2.6.26-rt
 
 ## Context & Existing Codebase
 
-Repository root: `/home/skuthus/.gemini/antigravity/scratch/crosspoint-kindle3` (GitHub: `skuthus/crosspoint-kindle`)
+Repository: `skuthus/crosspoint-kindle` (run `./scripts/setup.sh` first on a fresh clone to fetch submodules, Zig 0.14.0, and generated CrossPoint headers).
 
 Key existing files:
 - `Makefile` — Builds static ARMv5TE musl ELF `build/crosspoint-kindle3` (`-mcpu=arm926ej_s` + `kindle3-hal/arm_linux_atomics.c` via `__kuser_cmpxchg` `0xffff0fc0` to avoid the Linux 2.6.26 ARMv6 `restore_user_regs` dummy-`strex` bug). **Never change `-mcpu=arm926ej_s` back to `arm1136jf_s`.**
