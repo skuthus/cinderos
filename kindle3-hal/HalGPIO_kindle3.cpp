@@ -34,7 +34,7 @@ constexpr unsigned long kHomeLongPressMs = 700;
 
 struct ScriptEvent {
   unsigned long atMs = 0;
-  enum class Type { Press, Release, HomeTap, Quit } type = Type::Quit;
+  enum class Type { Press, Release, HomeTap, Sleep, Usb, Quit } type = Type::Quit;
   int button = -1;
   bool handled = false;
 };
@@ -144,6 +144,10 @@ void parseTestScriptIfNeeded() {
       std::string act = tok.substr(colon + 1);
       if (act == "QUIT") {
         scriptEvents.push_back({atMs, ScriptEvent::Type::Quit, -1, false});
+      } else if (act == "SLEEP") {
+        scriptEvents.push_back({atMs, ScriptEvent::Type::Sleep, -1, false});
+      } else if (act == "USB") {
+        scriptEvents.push_back({atMs, ScriptEvent::Type::Usb, -1, false});
       } else if (act == "HOME") {
         scriptEvents.push_back({atMs, ScriptEvent::Type::HomeTap, -1, false});
       } else if (act.size() > 3 && act.substr(act.size() - 3) == "_UP") {
@@ -313,6 +317,18 @@ void handleKindleKey(uint16_t code, int32_t value) {
     std::fprintf(stderr, "[K3-INPUT] exit chord pressed, exiting CrossPoint\n");
     quitRequested.store(true);
     return;
+  }
+
+  // Direct USB Drive Mode chord: Shift+U, Sym+U, or Alt+U outside text entry (exit code 43).
+  // (Kindle Keyboard 3 has physical Shift and Sym keys rather than Alt; inside text entry
+  // Shift+U types 'U' and Alt+U types '7'.)
+  if (down && !textActive && (altHeld || shiftHeld || symHeld) && code == 22) {
+    if (symHeld) symUsedAsChord = true;
+    std::fprintf(stderr, "[K3-INPUT] USB drive mode requested (exit 43)\n");
+    std::fflush(stderr);
+    sync();
+    quitRequested.store(true);
+    _exit(43);
   }
 
   // Physical QWERTY keyboard routing when KeyboardEntryActivity is active.
@@ -507,6 +523,16 @@ void HalGPIO::update() {
         homeKeyPressedThisFrame = true;
         homeKeyTappedThisFrame = true;
         break;
+      case ScriptEvent::Type::Sleep:
+        std::fprintf(stderr, "[K3-POWER] scripted sleep requested\n");
+        sleepRequested = true;
+        break;
+      case ScriptEvent::Type::Usb:
+        std::fprintf(stderr, "[K3-INPUT] scripted USB drive mode requested (exit 43)\n");
+        std::fflush(stderr);
+        sync();
+        quitRequested.store(true);
+        _exit(43);
       case ScriptEvent::Type::Quit:
         quitRequested.store(true);
         break;

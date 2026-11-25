@@ -31,16 +31,16 @@
           "status": false
         },
         {
-          "name": "Enable Auto-Start at Boot",
+          "name": "Enable Native Boot (Skip Kindle UI)",
           "priority": 4,
           "action": "./bin/autostart-ctl.sh",
-          "params": "enable",
+          "params": "enable-native",
           "exitmenu": false,
           "checked": true,
           "status": false
         },
         {
-          "name": "Disable Auto-Start at Boot",
+          "name": "Disable Native Boot (Restore Stock)",
           "priority": 5,
           "action": "./bin/autostart-ctl.sh",
           "params": "disable",

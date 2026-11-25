@@ -23,9 +23,10 @@ Instead of replacing Amazon's locked bootloader or Linux 2.6.26 kernel, this por
 | **Back / Del** | Back *(inside text entry: `Del` = Backspace, `Shift/Alt+Del` = Clear All)* |
 | **Home** | CrossPoint Home Key (tap / double-tap / long-press configurable in Settings) |
 | **Menu / Aa** | CrossPoint Power / Menu button (short press = configurable e.g. Refresh, hold = sleep) |
-| **Physical Power Slider (flick)** | **Real hardware suspend-to-RAM** (displays CrossPoint book cover sleep screen; flick again to wake straight back to your page) |
+| **Physical Power Slider (flick)** | **Real hardware suspend-to-RAM** via `powerd` (`goingToScreenSaver` → `SIGUSR1` displays CrossPoint's book-cover sleep screen; flick again to wake straight back to your page) |
 | **Physical QWERTY (`A–Z`, `Shift`, `Alt+Q..P` = `1–0`, `Alt+A..M` = symbols, `Sym`)** | Direct physical typing in search, rename, URL, and password fields |
-| **`Alt + Q` or `Shift + Back` or `Sym + Back`** | **Cleanly exit CrossPoint back to KUAL / Kindle OS** (`Alt+Q` is disabled inside text boxes so `Alt+Q` types `1`) |
+| **`Shift + U` or `Sym + U` (or `Alt + U`)** | **Direct USB Drive Mode** — mounts `/mnt/us` over USB via `volumd` without starting Amazon's Java UI; safely ejecting resumes CrossPoint immediately *(disabled inside text boxes)* |
+| **`Shift + Back` or `Sym + Back` (or `Alt + Q`)** | **Cleanly exit CrossPoint back to stock Kindle OS / KUAL** *(in Native Boot mode, starts stock Kindle OS cleanly)* |
 
 ---
 
@@ -49,7 +50,16 @@ Instead of replacing Amazon's locked bootloader or Linux 2.6.26 kernel, this por
    *(Or extract `dist/crosspoint-kindle3-kual.tar.gz` into `/mnt/us/extensions/`.)*
 3. Drop your `.epub`, `.txt`, `.xtc`, or `.bmp` files anywhere under `/mnt/us/` (for example `/mnt/us/books/`).
 4. Eject the Kindle, open **KUAL**, and select **CrossPoint Reader → Start CrossPoint Reader**.
-5. Press **`Alt + Q`** (or **`Shift + Back`**) at any time to exit cleanly and restore the stock Kindle interface.
+5. Press **`Shift + Back`** (or **`Sym + Back`**) at any time to exit cleanly and restore the stock Kindle interface.
+
+### Native Boot — Boot Directly into CrossPoint (Skip Amazon Kindle UI)
+You can make your Kindle Keyboard 3 boot straight into CrossPoint Reader in ~10–15 seconds without loading KUAL or Amazon's Java UI (`cvm`/`framework`):
+
+1. Open **KUAL → CrossPoint Reader → Enable Native Boot (Skip Kindle UI)** and restart the Kindle (**Menu → Settings → Menu → Restart**).
+2. **Sleep / Wake:** Flick the physical **Power slider** (or hold **Menu**) to display CrossPoint's book-cover sleep screen and enter real hardware suspend-to-RAM via `powerd`; flick again to wake straight back to your open page.
+3. **Add books over USB without Amazon's UI:** Press **`Shift + U`** (or **`Sym + U`**), plug in your USB cable, copy books to `/books/`, and safely eject — CrossPoint resumes automatically.
+4. **Return to stock Kindle OS anytime:** Press **`Shift + Back`** (or **`Sym + Back`**) to exit CrossPoint and start stock Kindle OS.
+5. **Restore stock boot:** Run **KUAL → CrossPoint Reader → Disable Native Boot (Restore Stock)** (or delete `/extensions/crosspoint/native_boot` over USB). `/etc/init.d/framework` is never modified — only the `/etc/rc5.d/S95framework` symlink is wrapped with automatic boot-loop fallback.
 
 ### Run via SSH (Optional)
 ```sh
@@ -116,11 +126,12 @@ kindle3-hal/
 
 kual-extension/crosspoint/
 ├── config.xml                          # KUAL extension metadata
-├── menu.json                           # KUAL menu (Start, No Framework, Debug, Enable/Disable Auto-Start)
+├── menu.json                           # KUAL menu (Start, No Framework, Debug, Enable/Disable Native Boot)
 └── bin/
-    ├── launch.sh                       # /var/tmp re-exec, cvm/volumd management, real powerd suspend-to-RAM loop
-    ├── autostart.sh                    # Safe boot auto-start script with USB escape hatches
-    └── autostart-ctl.sh                # One-click KUAL installer/uninstaller for /etc/rc5.d/S99crosspoint
+    ├── launch.sh                       # /var/tmp re-exec, powerd goingToScreenSaver->SIGUSR1 sleep loop, Shift+U volumd USB Drive Mode
+    ├── native-boot.sh                  # True native boot handoff (clears boot progressbar, boot-loop guard, launches without framework)
+    ├── autostart-ctl.sh                # One-click KUAL installer/uninstaller wrapping /etc/rc5.d/S95framework safely
+    └── autostart.sh                    # Legacy post-framework auto-start script
 ```
 
 ---

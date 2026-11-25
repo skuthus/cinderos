@@ -21,6 +21,12 @@ extern std::atomic<bool> quitRequested;
 
 namespace {
 
+volatile sig_atomic_t externalSleepRequested = 0;
+
+void handleSleepSignal(int) {
+  externalSleepRequested = 1;
+}
+
 void writeStr(const char *s) {
   if (!s) return;
   ssize_t ignored = write(STDERR_FILENO, s, std::strlen(s));
@@ -132,6 +138,7 @@ int main(int argc, char **argv) {
 
   std::signal(SIGINT, handleTermSignal);
   std::signal(SIGTERM, handleTermSignal);
+  std::signal(SIGUSR1, handleSleepSignal);
   std::signal(SIGPIPE, SIG_IGN);
 
   setup();
@@ -139,6 +146,13 @@ int main(int argc, char **argv) {
   while (!display.shouldQuit()) {
     gpio.beginFrame();
     loop();
+    if (externalSleepRequested) {
+      externalSleepRequested = 0;
+      std::fprintf(stderr, "[K3-POWER] received SIGUSR1 from powerd, entering sleep\n");
+      std::fflush(stderr);
+      enterDeepSleep(false);
+      break;
+    }
     if (gpio.consumeSimulatorSleepRequest()) {
       enterDeepSleep(false);
       break;

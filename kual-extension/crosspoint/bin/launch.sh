@@ -1,7 +1,22 @@
 #!/bin/sh
 # CrossPoint Reader launcher for Amazon Kindle Keyboard (3rd Generation)
-# Supports KUAL launch, safe boot auto-start (--framework-stop --boot),
-# and real hardware suspend-to-RAM sleep/wake via Kindle 3 powerd (exit code 42).
+# Supports:
+#   - KUAL launch (pauses cvm or stops framework with --framework-stop)
+#   - True Native Boot (--native-boot: framework never started; starts stock OS on exit)
+#   - Real hardware suspend-to-RAM via Kindle 3 powerd (exit code 42)
+#     triggered by BOTH physical Power slider (goingToScreenSaver -> SIGUSR1)
+#     and CrossPoint Menu hold / auto-sleep
+#   - Direct USB Drive Mode via volumd (Alt+U -> exit code 43)
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+# Portable command existence check (Kindle 3 BusyBox ash lacks `command -v`)
+has_cmd() {
+  for _d in /usr/bin /usr/sbin /bin /sbin /usr/local/bin /usr/local/sbin; do
+    [ -x "$_d/$1" ] && return 0
+  done
+  return 1
+}
 
 # Resolve real extension directory before re-executing from /var/tmp
 SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd -P)"
@@ -18,10 +33,12 @@ EXTDIR="$CROSSPOINT_EXTDIR"
 BIN="$EXTDIR/bin/crosspoint-kindle3"
 LOGFILE="$EXTDIR/crosspoint.log"
 PIDFILE="/var/tmp/crosspoint.pid"
+LWE_PIDFILE="/var/tmp/crosspoint-lwe.pid"
 
 DEBUG=0
 STOP_FRAMEWORK=0
 FROM_BOOT=0
+NATIVE_BOOT=0
 for arg in "$@"; do
   case "$arg" in
     --debug)
@@ -36,6 +53,11 @@ for arg in "$@"; do
     --boot)
       FROM_BOOT=1
       ;;
+    --native-boot)
+      NATIVE_BOOT=1
+      FROM_BOOT=1
+      STOP_FRAMEWORK=0
+      ;;
   esac
 done
 
@@ -49,7 +71,7 @@ fi
 echo $$ > "$PIDFILE"
 
 logmsg() {
-  if [ "$DEBUG" -eq 1 ]; then
+  if [ "$DEBUG" -eq 1 ] && [ -d "$EXTDIR" ]; then
     echo "[K3-LAUNCH] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$LOGFILE"
   fi
 }
@@ -57,6 +79,9 @@ logmsg() {
 if [ ! -f "$BIN" ]; then
   echo "CrossPoint binary not found: $BIN" >&2
   rm -f "$PIDFILE" /var/tmp/crosspoint-launch.sh 2>/dev/null || true
+  if [ "$NATIVE_BOOT" -eq 1 ] && [ -x /etc/init.d/framework ]; then
+    cd / && /etc/init.d/framework start </dev/null >/dev/null 2>&1 || true
+  fi
   exit 1
 fi
 
@@ -75,11 +100,14 @@ if [ "$FROM_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Ensure executable binary (copy to /var/tmp only if /mnt/us lacks +x / is noexec)
-RUNBIN="$BIN"
-if [ ! -x "$BIN" ]; then
-  cp -f "$BIN" /var/tmp/crosspoint-kindle3 && chmod 755 /var/tmp/crosspoint-kindle3 && RUNBIN="/var/tmp/crosspoint-kindle3"
-fi
+# Prepare executable binary (copy to /var/tmp only if /mnt/us lacks +x / is noexec)
+prepare_bin() {
+  RUNBIN="$BIN"
+  if [ ! -x "$BIN" ]; then
+    cp -f "$BIN" /var/tmp/crosspoint-kindle3 && chmod 755 /var/tmp/crosspoint-kindle3 && RUNBIN="/var/tmp/crosspoint-kindle3"
+  fi
+}
+prepare_bin
 
 # Default storage root to Kindle USB drive
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
@@ -89,8 +117,55 @@ CVM_STOPPED=0
 FRAMEWORK_STOPPED=0
 VOLUMD_STOPPED=0
 SCREENSAVER_HELD=0
+CP_PID=""
+WATCHER_PID=""
+
+start_sleep_watcher() {
+  _target_pid="$1"
+  rm -f "$LWE_PIDFILE"
+  # Physical Power slider on Kindle 3 is a PMIC event handled by powerd (not evdev).
+  # Listen for powerd's goingToScreenSaver event and signal CrossPoint (SIGUSR1) so it
+  # draws its book-cover sleep screen and exits with code 42 into real hardware suspend.
+  if has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
+    (
+      lipc-wait-event com.lab126.powerd goingToScreenSaver </dev/null >/dev/null 2>&1 &
+      _lwepid=$!
+      echo "$_lwepid" > "$LWE_PIDFILE"
+      wait "$_lwepid" 2>/dev/null || exit 0
+      rm -f "$LWE_PIDFILE"
+      if kill -0 "$_target_pid" 2>/dev/null; then
+        logmsg "powerd goingToScreenSaver detected; signaling CrossPoint pid=$_target_pid"
+        if has_cmd lipc-set-prop; then
+          lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
+        fi
+        kill -USR1 "$_target_pid" 2>/dev/null || true
+      fi
+    ) &
+    WATCHER_PID=$!
+  fi
+}
+
+stop_sleep_watcher() {
+  if [ -f "$LWE_PIDFILE" ]; then
+    _lwepid="$(cat "$LWE_PIDFILE" 2>/dev/null || true)"
+    [ -n "$_lwepid" ] && kill "$_lwepid" 2>/dev/null || true
+    rm -f "$LWE_PIDFILE"
+  fi
+  if [ -n "$WATCHER_PID" ]; then
+    kill "$WATCHER_PID" 2>/dev/null || true
+    wait "$WATCHER_PID" 2>/dev/null || true
+    WATCHER_PID=""
+  fi
+}
 
 cleanup() {
+  stop_sleep_watcher
+
+  if [ -n "$CP_PID" ] && kill -0 "$CP_PID" 2>/dev/null; then
+    kill "$CP_PID" 2>/dev/null || true
+    CP_PID=""
+  fi
+
   # Give exit chord keys a brief moment to release before resuming Kindle UI
   usleep 250000 2>/dev/null || true
 
@@ -101,15 +176,22 @@ cleanup() {
   fi
 
   # Re-enable screensaver / sleep daemon
-  if [ "$SCREENSAVER_HELD" -eq 1 ] && command -v lipc-set-prop >/dev/null 2>&1; then
+  if [ "$SCREENSAVER_HELD" -eq 1 ] && has_cmd lipc-set-prop; then
     lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
     SCREENSAVER_HELD=0
   fi
 
-  # Resume cvm or restart framework cleanly
-  if [ "$FRAMEWORK_STOPPED" -eq 1 ]; then
-    cd / && /etc/init.d/framework start >/dev/null 2>&1 || true
+  # Unlock keypad & fiveway before handing off to stock Kindle UI
+  [ -e /proc/keypad ] && echo unlock > /proc/keypad 2>/dev/null || true
+  [ -e /proc/fiveway ] && echo unlock > /proc/fiveway 2>/dev/null || true
+
+  # Resume cvm or start stock Kindle framework cleanly
+  if [ "$NATIVE_BOOT" -eq 1 ] || [ "$FRAMEWORK_STOPPED" -eq 1 ]; then
+    if [ -x /etc/init.d/framework ]; then
+      cd / && /etc/init.d/framework start </dev/null >/dev/null 2>&1 || true
+    fi
     FRAMEWORK_STOPPED=0
+    NATIVE_BOOT=0
   elif [ "$CVM_STOPPED" -eq 1 ]; then
     killall -CONT cvm 2>/dev/null || true
     CVM_STOPPED=0
@@ -124,7 +206,7 @@ cleanup() {
   if [ "$RUNBIN" = "/var/tmp/crosspoint-kindle3" ]; then
     rm -f /var/tmp/crosspoint-kindle3 2>/dev/null || true
   fi
-  rm -f "$PIDFILE" /var/tmp/crosspoint-launch.sh 2>/dev/null || true
+  rm -f "$PIDFILE" "$LWE_PIDFILE" /var/tmp/crosspoint-launch.sh /var/tmp/crosspoint-usb.log 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
@@ -132,25 +214,31 @@ trap cleanup EXIT INT TERM
 # Start fresh debug log on launch
 if [ "$DEBUG" -eq 1 ]; then
   : > "$LOGFILE"
-  logmsg "starting (stop_fw=$STOP_FRAMEWORK from_boot=$FROM_BOOT)"
+  logmsg "starting (native=$NATIVE_BOOT stop_fw=$STOP_FRAMEWORK from_boot=$FROM_BOOT)"
 fi
 
-# Prevent Kindle's powerd idle screensaver while CrossPoint is actively running
-if command -v lipc-set-prop >/dev/null 2>&1; then
-  lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null && SCREENSAVER_HELD=1
+# Keep powerd screensaver enabled (preventScreenSaver=0) so flicking the physical
+# Power slider fires goingToScreenSaver immediately (our sleep watcher catches it
+# and signals CrossPoint via SIGUSR1 to draw the book cover before suspend-to-RAM).
+if has_cmd lipc-set-prop && pidof powerd >/dev/null 2>&1; then
+  lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
+  SCREENSAVER_HELD=0
 fi
 
-# Pause Amazon's framework (or stop it completely if --framework-stop requested)
-if [ "$STOP_FRAMEWORK" -eq 1 ] && [ -x /etc/init.d/framework ]; then
-  trap "" TERM
-  /etc/init.d/framework stop >/dev/null 2>&1 && FRAMEWORK_STOPPED=1
-  trap cleanup EXIT INT TERM
-  # Safety fallback if cvm lingered during boot
-  if pidof cvm >/dev/null 2>&1; then
+# Pause Amazon's framework (or stop it completely if --framework-stop requested;
+# skipped in --native-boot because framework was never started)
+if [ "$NATIVE_BOOT" -eq 0 ]; then
+  if [ "$STOP_FRAMEWORK" -eq 1 ] && [ -x /etc/init.d/framework ]; then
+    trap "" TERM
+    /etc/init.d/framework stop >/dev/null 2>&1 && FRAMEWORK_STOPPED=1
+    trap cleanup EXIT INT TERM
+    # Safety fallback if cvm lingered during boot
+    if pidof cvm >/dev/null 2>&1; then
+      killall -STOP cvm 2>/dev/null && CVM_STOPPED=1
+    fi
+  elif pidof cvm >/dev/null 2>&1; then
     killall -STOP cvm 2>/dev/null && CVM_STOPPED=1
   fi
-elif pidof cvm >/dev/null 2>&1; then
-  killall -STOP cvm 2>/dev/null && CVM_STOPPED=1
 fi
 
 # Pause volumd so plugging in USB does not unmount /mnt/us while CrossPoint is open
@@ -166,7 +254,7 @@ do_hardware_sleep() {
   sync
   usleep 300000 2>/dev/null || true
 
-  if command -v lipc-set-prop >/dev/null 2>&1 && pidof powerd >/dev/null 2>&1; then
+  if has_cmd lipc-set-prop && has_cmd lipc-get-prop && pidof powerd >/dev/null 2>&1; then
     lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
     SCREENSAVER_HELD=0
 
@@ -178,12 +266,10 @@ do_hardware_sleep() {
       *[Ss]creen*[Ss]aver*|*[Ss]uspend*)
         ;;
       *)
-        if command -v powerd_test >/dev/null 2>&1; then
+        if has_cmd powerd_test; then
           powerd_test -p >/dev/null 2>&1 || true
-        else
-          lipc-set-prop -i com.lab126.powerd powerButton 1 2>/dev/null || true
         fi
-        usleep 250000 2>/dev/null || true
+        usleep 300000 2>/dev/null || true
         ;;
     esac
 
@@ -194,7 +280,7 @@ do_hardware_sleep() {
       *[Aa]ctive*)
         ;;
       *)
-        if command -v lipc-wait-event >/dev/null 2>&1; then
+        if has_cmd lipc-wait-event; then
           lipc-wait-event com.lab126.powerd outOfScreenSaver >/dev/null 2>&1 || sleep 2
         else
           echo mem > /sys/power/state 2>/dev/null || sleep 2
@@ -202,8 +288,8 @@ do_hardware_sleep() {
         ;;
     esac
 
-    logmsg "woke from hardware sleep"
-    lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null && SCREENSAVER_HELD=1
+    PSTATE="$(lipc-get-prop com.lab126.powerd state 2>/dev/null || true)"
+    logmsg "woke from hardware sleep (powerd state: $PSTATE)"
   else
     logmsg "powerd/lipc unavailable; using direct /sys/power/state mem"
     echo mem > /sys/power/state 2>/dev/null || sleep 2
@@ -215,23 +301,123 @@ do_hardware_sleep() {
   usleep 150000 2>/dev/null || true
 }
 
-# Main run / sleep-wake loop:
-#   exit 42 -> real hardware suspend-to-RAM, then relaunch straight back into book
+# Enter direct USB Drive Mode via volumd without starting Amazon's Java UI.
+# Releases all references to /mnt/us, signals volumd userstoreReadyToUnMount=1,
+# waits for safe ejection & remount, then returns to relaunch CrossPoint.
+do_usb_drive_mode() {
+  sync
+  cd / || true
+
+  USBLOG="/var/tmp/crosspoint-usb.log"
+  : > "$USBLOG"
+  usblog() {
+    [ "$DEBUG" -eq 1 ] && echo "[K3-USB] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$USBLOG"
+  }
+  usblog "entering USB drive mode"
+
+  if has_cmd eips; then
+    eips -c 2>/dev/null || true
+    eips 4 14 "CrossPoint Reader - USB Drive Mode" 2>/dev/null || true
+    eips 4 16 "Connect USB cable to transfer books." 2>/dev/null || true
+    eips 4 18 "Safely eject when done to resume." 2>/dev/null || true
+    eips 4 20 "(Resumes automatically in 60s if no USB)" 2>/dev/null || true
+  fi
+
+  # Resume volumd so it can unmount /mnt/us and export USB mass storage
+  if [ "$VOLUMD_STOPPED" -eq 1 ]; then
+    killall -CONT volumd 2>/dev/null || true
+    VOLUMD_STOPPED=0
+  fi
+
+  ENTERED_USB=0
+  if has_cmd lipc-get-prop && has_cmd lipc-set-prop && pidof volumd >/dev/null 2>&1; then
+    _i=0
+    while [ "$_i" -lt 60 ]; do
+      DM="$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null || echo 0)"
+      UA="$(lipc-get-prop com.lab126.volumd userstoreIsAvailable 2>/dev/null || echo 1)"
+      usblog "wait $_i: driveModeState=$DM userstoreIsAvailable=$UA"
+      if [ "$DM" = "1" ]; then
+        ENTERED_USB=1
+        break
+      fi
+      # On Kindle 3, volumd sets driveModeState=2 when USB is plugged in and waits
+      # for userstoreReadyToUnMount=1 before exporting /dev/mmcblk0p4 (driveModeState=1).
+      if [ "$DM" = "2" ] || [ "$UA" = "0" ]; then
+        usblog "volumd requesting unmount (dm=$DM); sending userstoreReadyToUnMount=1"
+        lipc-set-prop -i com.lab126.volumd userstoreReadyToUnMount 1 >/dev/null 2>&1 || true
+      fi
+      sleep 1
+      _i=$((_i + 1))
+    done
+
+    if [ "$ENTERED_USB" -eq 1 ]; then
+      usblog "USB drive mode ACTIVE; waiting for safe eject"
+      if has_cmd eips; then
+        eips 4 20 "                                          " 2>/dev/null || true
+        eips 4 20 "USB CONNECTED - Safely eject when done." 2>/dev/null || true
+      fi
+
+      # Wait until host safely ejects and volumd remounts /mnt/us
+      while true; do
+        DM="$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null || echo 0)"
+        UA="$(lipc-get-prop com.lab126.volumd userstoreIsAvailable 2>/dev/null || echo 0)"
+        if [ "$DM" = "0" ] && [ "$UA" = "1" ] && [ -f "$BIN" ]; then
+          break
+        fi
+        sleep 1
+      done
+      usblog "USB ejected and /mnt/us remounted"
+      sleep 1
+    else
+      usblog "USB drive mode timed out without entering drive mode"
+    fi
+  else
+    usblog "volumd or lipc unavailable"
+    sleep 2
+  fi
+
+  # Pause volumd again before returning to CrossPoint
+  if pidof volumd >/dev/null 2>&1; then
+    killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1
+  fi
+
+  cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
+  prepare_bin
+
+  if [ "$DEBUG" -eq 1 ] && [ -f "$USBLOG" ] && [ -d "$EXTDIR" ]; then
+    cat "$USBLOG" >> "$LOGFILE" 2>/dev/null || true
+  fi
+  rm -f "$USBLOG" 2>/dev/null || true
+}
+
+# Main run / sleep-wake / USB loop:
+#   exit 42 -> real hardware suspend-to-RAM via powerd, then relaunch straight back
+#   exit 43 -> direct USB Drive Mode via volumd, then relaunch straight back
 #   exit 0  -> clean quit back to Kindle OS / KUAL
 #   other   -> crash/error -> exit cleanly back to Kindle OS (never bootloop!)
 while true; do
   if [ "$DEBUG" -eq 1 ]; then
-    "$RUNBIN" >> "$LOGFILE" 2>&1
-    RC=$?
+    "$RUNBIN" >> "$LOGFILE" 2>&1 &
   else
-    "$RUNBIN" >/dev/null 2>&1
-    RC=$?
+    "$RUNBIN" >/dev/null 2>&1 &
   fi
+  CP_PID=$!
+
+  start_sleep_watcher "$CP_PID"
+  wait "$CP_PID"
+  RC=$?
+  CP_PID=""
+  stop_sleep_watcher
 
   logmsg "crosspoint exited with rc=$RC"
 
   if [ "$RC" -eq 42 ]; then
     do_hardware_sleep
+    continue
+  fi
+
+  if [ "$RC" -eq 43 ]; then
+    do_usb_drive_mode
     continue
   fi
 
