@@ -1,0 +1,12 @@
+[submodule "crosspoint-reader"]
+	path = crosspoint-reader
+	url = https://github.com/crosspoint-reader/crosspoint-reader.git
+[submodule "crosspoint-simulator"]
+	path = crosspoint-simulator
+	url = https://github.com/crosspoint-reader/crosspoint-simulator.git
+[submodule "deps/ArduinoJson"]
+	path = deps/ArduinoJson
+	url = https://github.com/bblanchon/ArduinoJson.git
+[submodule "deps/AnimatedGIF"]
+	path = deps/AnimatedGIF
+	url = https://github.com/bitbank2/AnimatedGIF.git

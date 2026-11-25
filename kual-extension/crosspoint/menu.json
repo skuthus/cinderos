@@ -1,0 +1,63 @@
+{
+  "items": [
+    {
+      "name": "CrossPoint Reader",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Start CrossPoint Reader",
+          "priority": 1,
+          "action": "./bin/launch.sh",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        },
+        {
+          "name": "Start CrossPoint (No Framework)",
+          "priority": 2,
+          "action": "./bin/launch.sh",
+          "params": "--framework-stop",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        },
+        {
+          "name": "Start CrossPoint (Debug Log)",
+          "priority": 3,
+          "action": "./bin/launch.sh",
+          "params": "--debug",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        },
+        {
+          "name": "Enable Auto-Start at Boot",
+          "priority": 4,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "enable",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        },
+        {
+          "name": "Disable Auto-Start at Boot",
+          "priority": 5,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "disable",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        },
+        {
+          "name": "Start CrossPoint (Inverted Polarity)",
+          "priority": 6,
+          "action": "./bin/launch.sh",
+          "params": "--normal-polarity",
+          "exitmenu": false,
+          "checked": true,
+          "status": false
+        }
+      ]
+    }
+  ]
+}
