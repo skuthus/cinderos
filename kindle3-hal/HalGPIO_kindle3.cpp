@@ -27,6 +27,10 @@
 
 extern std::atomic<bool> quitRequested;
 
+namespace kindle3::display {
+void forceFullRefresh();
+}
+
 namespace {
 
 constexpr int kNumButtons = 7;
@@ -329,6 +333,13 @@ void handleKindleKey(uint16_t code, int32_t value) {
     sync();
     quitRequested.store(true);
     _exit(43);
+  }
+
+  // Instant full-screen e-ink refresh shortcut: R (or Shift+R / Sym+R / Alt+G) outside text entry.
+  if (down && !textActive && (code == 19 || (altHeld && code == 34))) {
+    if (symHeld) symUsedAsChord = true;
+    kindle3::display::forceFullRefresh();
+    return;
   }
 
   // Physical QWERTY keyboard routing when KeyboardEntryActivity is active.

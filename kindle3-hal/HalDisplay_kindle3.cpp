@@ -237,10 +237,12 @@ void blitPortraitToFbDev(int x1, int y1, int x2, int y2, fx_type fx) {
 fx_type refreshModeToFx(HalDisplay::RefreshMode mode) {
   switch (mode) {
     case HalDisplay::FULL_REFRESH:
-      // fx_update_slow forces a full flash even when the driver thinks pixels match.
-      return fx_update_slow;
     case HalDisplay::HALF_REFRESH:
-      return fx_update_full;
+      // On Kindle 3 Lab126 einkfb, fx_update_full (1) is discarded when the framebuffer
+      // matches the previous buffer (SKIP_BUFFERS_EQUAL is only true for fx_update_slow).
+      // Passing fx_update_slow (3) forces a genuine flashing full refresh even on an
+      // unchanged screen (matches KOReader framebuffer_einkfb.lua).
+      return fx_update_slow;
     case HalDisplay::FAST_REFRESH:
     default:
       return fx_update_partial;
@@ -248,6 +250,14 @@ fx_type refreshModeToFx(HalDisplay::RefreshMode mode) {
 }
 
 }  // namespace
+
+namespace kindle3::display {
+void forceFullRefresh() {
+  std::lock_guard<std::mutex> lock(displayMutex);
+  std::fprintf(stderr, "[K3-DISP] manual full screen refresh (fx_update_slow)\n");
+  blitPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight, fx_update_slow);
+}
+}  // namespace kindle3::display
 
 HalDisplay::HalDisplay() { frameBufferStorage.fill(0xFF); }
 

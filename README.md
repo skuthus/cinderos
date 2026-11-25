@@ -25,6 +25,7 @@ Instead of replacing Amazon's locked bootloader or Linux 2.6.26 kernel, this por
 | **Menu / Aa** | CrossPoint Power / Menu button (short press = configurable e.g. Refresh, hold = sleep) |
 | **Physical Power Slider (flick)** | **Real hardware suspend-to-RAM** via `powerd` (`goingToScreenSaver` → `SIGUSR1` displays CrossPoint's book-cover sleep screen; flick again to wake straight back to your page) |
 | **Physical QWERTY (`A–Z`, `Shift`, `Alt+Q..P` = `1–0`, `Alt+A..M` = symbols, `Sym`)** | Direct physical typing in search, rename, URL, and password fields |
+| **`R`** *(outside text entry)* | **Instant full-screen e-ink refresh** (`fx_update_slow` flashing waveform to clear ghosting anywhere) |
 | **`Shift + U` or `Sym + U` (or `Alt + U`)** | **Direct USB Drive Mode** — mounts `/mnt/us` over USB via `volumd` without starting Amazon's Java UI; safely ejecting resumes CrossPoint immediately *(disabled inside text boxes)* |
 | **`Shift + Back` or `Sym + Back` (or `Alt + Q`)** | **Cleanly exit CrossPoint back to stock Kindle OS / KUAL** *(in Native Boot mode, starts stock Kindle OS cleanly)* |
 
