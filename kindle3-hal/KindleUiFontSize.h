@@ -115,3 +115,48 @@ inline std::vector<std::string> sizeOptionLabels() {
 }
 
 }  // namespace kindle3::uifont
+
+namespace kindle3::keyboard_ui {
+
+inline constexpr const char* kConfigPath = "/.crosspoint/onscreen_keyboard.txt";
+
+inline bool& enabledRef() {
+  static bool enabled = false;  // Default Off on Kindle Keyboard 3 (physical QWERTY)
+  return enabled;
+}
+
+inline bool& loadedRef() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline bool isOnScreenKeyboardEnabled() {
+  if (!loadedRef()) {
+    loadedRef() = true;
+    enabledRef() = false;
+    HalFile f;
+    if (Storage.openFileForRead("OSKB", kConfigPath, f)) {
+      char buf[8] = {};
+      const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+      f.close();
+      if (n > 0) {
+        enabledRef() = (buf[0] == '1');
+      }
+    }
+  }
+  return enabledRef();
+}
+
+inline void setOnScreenKeyboardEnabled(bool enabled) {
+  enabledRef() = enabled;
+  loadedRef() = true;
+
+  HalFile f;
+  if (Storage.openFileForWrite("OSKB", kConfigPath, f)) {
+    const uint8_t v[2] = {static_cast<uint8_t>(enabled ? '1' : '0'), '\n'};
+    f.write(v, sizeof(v));
+    f.close();
+  }
+}
+
+}  // namespace kindle3::keyboard_ui

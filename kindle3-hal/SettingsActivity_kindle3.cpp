@@ -191,6 +191,12 @@ void SettingsActivity::rebuildSettings() {
             "uiFontSize", StrId::STR_CAT_DISPLAY);
         uiSize.enumStringValues = kindle3::uifont::sizeOptionLabels();
         settings.push_back(std::move(uiSize));
+
+        settings.push_back(SettingInfo::DynamicEnum(
+            StrId::STR_KEYBOARD_LAYOUTS, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+            []() -> uint8_t { return kindle3::keyboard_ui::isOnScreenKeyboardEnabled() ? 1 : 0; },
+            [](uint8_t val) { kindle3::keyboard_ui::setOnScreenKeyboardEnabled(val != 0); },
+            "onScreenKeyboard", StrId::STR_CAT_DISPLAY));
       }
     }
   }
@@ -260,6 +266,8 @@ void SettingsActivity::rebuildRowItems() {
     fui::ListItem item;
     if (settings[i].key && std::strcmp(settings[i].key, "uiFontSize") == 0) {
       item.label = "UI Font Size";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "onScreenKeyboard") == 0) {
+      item.label = "On-Screen Keyboard";
     } else {
       item.label = I18N.get(settings[i].nameId);
     }

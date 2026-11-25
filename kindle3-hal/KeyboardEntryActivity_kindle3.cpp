@@ -9,6 +9,7 @@
 
 #include "HapticFeedback.h"
 #include "KindleKeyboardInput.h"
+#include "KindleUiFontSize.h"
 #include "activities/util/KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -17,6 +18,10 @@
 namespace fui = freeink::ui;
 
 namespace {
+
+// Temporary on-demand virtual symbol keyboard visibility when the user has
+// On-Screen Keyboard disabled in Settings and taps physical Sym inside text entry.
+bool tempVirtualKeyboardVisible = false;
 
 constexpr fui::ActionId ACTION_KEY = 1;
 constexpr int KEYBOARD_MIN_GAP = 6;
@@ -160,11 +165,13 @@ void KeyboardEntryActivity::onEnter() {
   touchRouter.holdMs = TOUCH_LONG_PRESS_MS;
   touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS;
   interactionsReady = false;
+  tempVirtualKeyboardVisible = false;
   kindle3::keyboard::setTextInputActive(true);
   requestUpdate();
 }
 
 void KeyboardEntryActivity::onExit() {
+  tempVirtualKeyboardVisible = false;
   kindle3::keyboard::setTextInputActive(false);
   Activity::onExit();
 }
@@ -562,10 +569,19 @@ void KeyboardEntryActivity::loop() {
         onComplete(text);
         return;
       case kindle3::keyboard::KeyEventType::ToggleSymbols:
-        symbols = !symbols;
-        shifted = false;
-        urlPanel = false;
-        clampSelection();
+        if (!kindle3::keyboard_ui::isOnScreenKeyboardEnabled()) {
+          tempVirtualKeyboardVisible = !tempVirtualKeyboardVisible;
+          symbols = tempVirtualKeyboardVisible;
+          shifted = false;
+          urlPanel = false;
+          cursorMode = false;
+          clampSelection();
+        } else {
+          symbols = !symbols;
+          shifted = false;
+          urlPanel = false;
+          clampSelection();
+        }
         physicalChanged = true;
         break;
       case kindle3::keyboard::KeyEventType::CursorLeft:
@@ -584,6 +600,40 @@ void KeyboardEntryActivity::loop() {
   }
   if (physicalChanged) {
     requestUpdate();
+  }
+
+  // When the on-screen virtual keyboard is hidden (default on Kindle Keyboard 3),
+  // route D-pad Left/Right to cursor movement, Confirm to submit, Up/Down to
+  // password visibility toggle, and Back to cancel.
+  const bool virtualKbVisible = kindle3::keyboard_ui::isOnScreenKeyboardEnabled() || tempVirtualKeyboardVisible;
+  if (!virtualKbVisible) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+      if (cursorPos > 0) {
+        cursorPos = utf8Prev(text, cursorPos);
+        requestUpdate();
+      }
+    }
+    if (mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+      if (cursorPos < text.length()) {
+        cursorPos = utf8Next(text, cursorPos);
+        requestUpdate();
+      }
+    }
+    if (inputType == InputType::Password &&
+        (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
+         mappedInput.wasPressed(MappedInputManager::Button::Down))) {
+      passwordVisible = !passwordVisible;
+      requestUpdate();
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      onComplete(text);
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      onCancel();
+      return;
+    }
+    return;
   }
 
   int tx = 0;
@@ -961,6 +1011,23 @@ void KeyboardEntryActivity::render(RenderLock&&) {
         renderer.drawCenteredText(SMALL_FONT_ID, hintLineY, passTip, true);
       }
     }
+  }
+
+  const bool virtualKbVisible = kindle3::keyboard_ui::isOnScreenKeyboardEnabled() || tempVirtualKeyboardVisible;
+  if (!virtualKbVisible) {
+    const int tipsLh = renderer.getLineHeight(SMALL_FONT_ID);
+    int tipY = inputStartY + inputHeight + lineHeight + metrics.verticalSpacing + 18;
+    renderer.drawCenteredText(SMALL_FONT_ID, tipY, "Enter / Select: Submit  |  Del: Backspace  |  Shift+Del: Clear",
+                              true);
+    tipY += tipsLh + 4;
+    if (isPassword) {
+      renderer.drawCenteredText(SMALL_FONT_ID, tipY,
+                                "Left/Right: Cursor  |  Up/Down: Show/Hide  |  Sym: Symbols  |  Back: Cancel", true);
+    } else {
+      renderer.drawCenteredText(SMALL_FONT_ID, tipY, "Left/Right: Cursor  |  Sym: Symbols  |  Back: Cancel", true);
+    }
+    renderer.displayBuffer();
+    return;
   }
 
   const fui::Rect kbRect = keyboardRect();
