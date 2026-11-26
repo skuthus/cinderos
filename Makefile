@@ -1,10 +1,12 @@
-# CrossPoint Reader port for Amazon Kindle Keyboard (3rd Generation / "Luigi")
+# CrossPoint Reader port for Amazon Kindle Keyboard 3 ("Luigi") & Kindle Voyage ("Icewine"/"Wario")
 #
 # Targets:
-#   make kindle3  -> build/crosspoint-kindle3       (static ARMv6 ELF binary for Kindle Keyboard 3)
-#   make sim      -> build/crosspoint-kindle3-sim   (x86_64 desktop SDL2 600x800 preview build)
-#   make package  -> dist/kual-extensions/crosspoint/ + dist/crosspoint-kindle3-kual.tar.gz
-#   make clean    -> remove build artifacts
+#   make kindle3         -> build/crosspoint-kindle3       (static ARMv5TE ELF binary for Kindle Keyboard 3)
+#   make voyage          -> build/crosspoint-voyage        (static ARMv7-A ELF binary for Kindle Voyage)
+#   make sim             -> build/crosspoint-kindle3-sim   (x86_64 desktop SDL2 600x800 preview build)
+#   make package         -> dist/kual-extensions/crosspoint/ + dist/crosspoint-kindle3-kual.tar.gz
+#   make package-voyage  -> dist/kual-extensions/crosspoint-voyage/ + dist/crosspoint-voyage-kual.tar.gz
+#   make clean           -> remove build artifacts
 
 ROOT        := $(CURDIR)
 CP          := crosspoint-reader
@@ -12,6 +14,7 @@ SIM         := crosspoint-simulator
 SDK         := $(CP)/freeink-sdk/libs
 DEPS        := deps
 HAL         := kindle3-hal
+VOYAGE_HAL  := kindle-voyage-hal
 ZIG         := $(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig
 
 # ---- Include Paths (kindle3-hal FIRST so it cleanly overlays simulator HALs) ----
@@ -69,14 +72,12 @@ COMMON_INCLUDES := \
 	-I$(CP)/lib/ZipFile
 
 # ---- Common Preprocessor Defines ----
-COMMON_DEFS := \
+COMMON_BASE_DEFS := \
 	-DSIMULATOR \
-	-DFREEINK_DEVICE_KINDLE3=1 \
 	-DBOARD_HAS_PSRAM=1 \
 	-DFREEINK_FONT_ENABLE_AUTOHINT=1 \
 	-DARDUINOJSON_ENABLE_ARDUINO_STRING=1 \
 	-DCROSSPOINT_SIMULATOR_PROJECT_WEBSERVER \
-	-DCROSSPOINT_VERSION=\"2.0.0-kindle3\" \
 	-DENABLE_SERIAL_LOG \
 	-DLOG_LEVEL=2 \
 	-DEINK_DISPLAY_SINGLE_BUFFER_MODE=1 \
@@ -89,6 +90,18 @@ COMMON_DEFS := \
 	-DDISABLE_FS_H_WARNING=1 \
 	-DDESTRUCTOR_CLOSES_FILE=1 \
 	-DCONTENT_EXTERNAL_MINIZ=1
+
+COMMON_DEFS := \
+	-DFREEINK_DEVICE_KINDLE3=1 \
+	-DCROSSPOINT_VERSION=\"2.0.0-kindle3\" \
+	$(COMMON_BASE_DEFS)
+
+VOYAGE_DEFS := \
+	-DFREEINK_DEVICE_KINDLE_VOYAGE=1 \
+	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
+	-DFREEINK_FONT_ENABLE_CFF=1 \
+	-DCROSSPOINT_VERSION=\"2.0.0-voyage\" \
+	$(COMMON_BASE_DEFS)
 
 COMMON_WARN := -Wno-deprecated-declarations -Wno-narrowing -Wno-unused-parameter -Wno-sign-compare -Wno-date-time
 
@@ -220,11 +233,73 @@ SIM_OBJS := \
 	$(patsubst %.cpp,$(SIM_BUILD)/%.o,$(SHARED_CPP) $(SIM_HAL_CPP)) \
 	$(patsubst %.c,$(SIM_BUILD)/%.o,$(SHARED_C))
 
-.PHONY: all kindle3 sim package clean
+# Kindle Voyage native HAL sources (mxcfb 1072x1448 + cyttsp4_mt touch + fsr_keypad PagePress + max77696 frontlight)
+VOYAGE_INCLUDES := -I$(VOYAGE_HAL) -I$(CP)/src/activities/reader -I$(CP)/src/activities/boot_sleep $(COMMON_INCLUDES)
+
+SIM_SHARED_NO_FL_CPP := $(filter-out $(SIM)/src/HalFrontlight.cpp $(SIM)/src/ESP.cpp,$(SIM_SHARED_CPP))
+
+VOYAGE_HAL_CPP := \
+	$(CP)/src/activities/util/KeyboardEntryActivity.cpp \
+	$(HAL)/HalClock_kindle3.cpp \
+	$(VOYAGE_HAL)/ESP_voyage.cpp \
+	$(VOYAGE_HAL)/HalPowerManager_voyage.cpp \
+	$(VOYAGE_HAL)/FirmwareBoardTag_voyage.cpp \
+	$(VOYAGE_HAL)/UITheme_voyage.cpp \
+	$(VOYAGE_HAL)/SdCardFontRegistry_voyage.cpp \
+	$(VOYAGE_HAL)/SdCardFontSystem_voyage.cpp \
+	$(VOYAGE_HAL)/SettingsActivity_voyage.cpp \
+	$(VOYAGE_HAL)/BootActivity_voyage.cpp \
+	$(VOYAGE_HAL)/SleepActivity_voyage.cpp \
+	$(VOYAGE_HAL)/EpubReaderActivity_voyage.cpp \
+	$(VOYAGE_HAL)/ReaderToolbarUi_voyage.cpp \
+	$(VOYAGE_HAL)/TextSettingsActivity_voyage.cpp \
+	$(VOYAGE_HAL)/TextSettingsPreview_voyage.cpp \
+	$(VOYAGE_HAL)/HalDisplay_voyage.cpp \
+	$(VOYAGE_HAL)/HalGPIO_voyage.cpp \
+	$(VOYAGE_HAL)/HalFrontlight_voyage.cpp \
+	$(VOYAGE_HAL)/HalWiFi_voyage.cpp \
+	$(VOYAGE_HAL)/voyage_main.cpp
+
+VOYAGE_APP_CPP := $(filter-out \
+	$(CP)/src/activities/boot_sleep/BootActivity.cpp \
+	$(CP)/src/activities/boot_sleep/SleepActivity.cpp \
+	$(CP)/src/activities/reader/EpubReaderActivity.cpp \
+	$(CP)/src/activities/reader/ReaderToolbarUi.cpp \
+	$(CP)/src/activities/settings/TextSettingsActivity.cpp \
+	$(CP)/src/activities/settings/TextSettingsPreview.cpp,$(CP_APP_CPP))
+
+VOYAGE_LIB_CPP := $(filter-out \
+	$(CP)/lib/EpdFont/SdCardFontRegistry.cpp,$(CP_LIB_CPP))
+
+VOYAGE_SHARED_CPP := $(VOYAGE_APP_CPP) $(VOYAGE_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_NO_FL_CPP)
+
+# ---- Target 3: Kindle Voyage (ARMv7-A i.MX6SL Cortex-A9 without NEON, static Linux musl) ----
+# NOTE: Freescale i.MX6SL ("Wario") is an ARMv7-A Cortex-A9 WITHOUT NEON (VFPv3-D16 only),
+# running Linux 3.0.35 EABI5. Targeting cortex_a9-neon gives full ARMv7 performance and
+# native ldrex/strex atomics with zero illegal NEON instructions.
+VOYAGE_BUILD    := build/voyage
+VOYAGE_BIN      := build/crosspoint-voyage
+VOYAGE_DEBUG    := build/crosspoint-voyage.debug
+VOYAGE_DROPBEAR := build/dropbear-voyage/dropbearmulti
+VOYAGE_CC       := $(ZIG) cc -target arm-linux-musleabi -mcpu=cortex_a9-neon
+VOYAGE_CXX      := $(ZIG) c++ -target arm-linux-musleabi -mcpu=cortex_a9-neon
+VOYAGE_CFLAGS   := -O2 -DKINDLE_VOYAGE_NATIVE=1 $(VOYAGE_DEFS) $(VOYAGE_INCLUDES) $(COMMON_WARN)
+VOYAGE_CXXFLAGS := -std=gnu++20 -O2 -DKINDLE_VOYAGE_NATIVE=1 -include $(HAL)/KindleCompat.h $(VOYAGE_DEFS) $(VOYAGE_INCLUDES) $(COMMON_WARN)
+VOYAGE_LDFLAGS  := -static -lpthread
+
+VOYAGE_OBJS := \
+	$(patsubst %.cpp,$(VOYAGE_BUILD)/%.o,$(VOYAGE_SHARED_CPP) $(VOYAGE_HAL_CPP)) \
+	$(patsubst %.c,$(VOYAGE_BUILD)/%.o,$(SHARED_C))
+
+.PHONY: all kindle3 voyage dropbear-voyage sim package package-voyage clean
 
 all: kindle3
 
 kindle3: $(K3_BIN)
+
+voyage: $(VOYAGE_BIN)
+
+dropbear-voyage: $(VOYAGE_DROPBEAR)
 
 sim: $(SIM_BIN)
 
@@ -242,6 +317,54 @@ $(K3_BUILD)/%.o: %.cpp
 $(K3_BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(K3_CC) $(K3_CFLAGS) -c $< -o $@
+
+$(VOYAGE_BIN): $(VOYAGE_OBJS)
+	@mkdir -p $(dir $@)
+	$(VOYAGE_CXX) $(VOYAGE_OBJS) -o $(VOYAGE_DEBUG) $(VOYAGE_LDFLAGS)
+	$(ZIG) objcopy --strip-all $(VOYAGE_DEBUG) $@
+	@echo "Built Kindle Voyage ARM binary: $@ (symbols: $(VOYAGE_DEBUG))"
+	@ls -lh $@ $(VOYAGE_DEBUG)
+
+# Ensure Voyage's 32-bit DirectPixelWriter.h is used by all EPUB image decoders (avoids 16-bit fb index wrap at 1448x1072)
+$(VOYAGE_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(VOYAGE_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	sed 's|#include "DirectPixelWriter.h"|#include "Epub/converters/DirectPixelWriter.h"|' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(VOYAGE_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(VOYAGE_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -c $< -o $@
+
+# Inject Kindle Voyage reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
+$(VOYAGE_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(VOYAGE_HAL)/VoyageTextTone.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "VoyageTextTone.h"@' \
+	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle_voyage::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Inject Kindle Voyage ebook-only Library & File Browser filter (toggled by Settings -> General -> Show All Files)
+$(VOYAGE_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(VOYAGE_HAL)/VoyageFileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "VoyageFileFilter.h"@' \
+	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle_voyage::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle_voyage::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(VOYAGE_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(VOYAGE_HAL)/VoyageFileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "VoyageFileFilter.h"@' \
+	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle_voyage::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
+	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle_voyage::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
+	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(VOYAGE_BUILD)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -c $< -o $@
+
+$(VOYAGE_BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(VOYAGE_CC) $(VOYAGE_CFLAGS) -c $< -o $@
 
 $(SIM_BIN): $(SIM_OBJS)
 	@mkdir -p $(dir $@)
@@ -266,6 +389,52 @@ package: $(K3_BIN)
 	tar -czf dist/crosspoint-kindle3-kual.tar.gz -C dist/kual-extensions crosspoint
 	@echo "Packaged KUAL extension: dist/crosspoint-kindle3-kual.tar.gz"
 	@ls -lh dist/crosspoint-kindle3-kual.tar.gz
+
+$(VOYAGE_DROPBEAR): scripts/build-dropbear-voyage.sh
+	bash scripts/build-dropbear-voyage.sh
+
+package-voyage: $(VOYAGE_BIN) $(VOYAGE_DROPBEAR)
+	@rm -rf dist/kual-extensions/crosspoint-voyage
+	@mkdir -p dist/kual-extensions/crosspoint-voyage/bin \
+		dist/kual-extensions/crosspoint-voyage/fonts/ui \
+		dist/kual-extensions/crosspoint-voyage/fonts/reader \
+		dist/kual-extensions/crosspoint-voyage/fonts/preloaded/NotoSerif \
+		dist/kual-extensions/crosspoint-voyage/fonts/preloaded/OpenDyslexic \
+		dist/kual-extensions/crosspoint-voyage/fonts/preloaded/Ubuntu
+	cp -r kual-extension/crosspoint-voyage/* dist/kual-extensions/crosspoint-voyage/
+	cp $(VOYAGE_BIN) dist/kual-extensions/crosspoint-voyage/bin/crosspoint-voyage
+	cp $(VOYAGE_DROPBEAR) dist/kual-extensions/crosspoint-voyage/bin/dropbear
+	cp $(CP)/lib/EpdFont/builtinFonts/source/Ubuntu/Ubuntu-Regular.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/Ubuntu/Ubuntu-Bold.ttf \
+	   dist/kual-extensions/crosspoint-voyage/fonts/ui/
+	cp $(CP)/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-Regular.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-Bold.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-Italic.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-BoldItalic.ttf \
+	   dist/kual-extensions/crosspoint-voyage/fonts/reader/
+	cp $(CP)/lib/EpdFont/builtinFonts/source/NotoSerif/NotoSerif-Regular.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSerif/NotoSerif-Bold.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSerif/NotoSerif-Italic.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/NotoSerif/NotoSerif-BoldItalic.ttf \
+	   dist/kual-extensions/crosspoint-voyage/fonts/preloaded/NotoSerif/
+	cp $(CP)/lib/EpdFont/builtinFonts/source/OpenDyslexic/OpenDyslexic-Regular.otf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/OpenDyslexic/OpenDyslexic-Bold.otf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/OpenDyslexic/OpenDyslexic-Italic.otf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/OpenDyslexic/OpenDyslexic-BoldItalic.otf \
+	   dist/kual-extensions/crosspoint-voyage/fonts/preloaded/OpenDyslexic/
+	cp $(CP)/lib/EpdFont/builtinFonts/source/Ubuntu/Ubuntu-Regular.ttf \
+	   $(CP)/lib/EpdFont/builtinFonts/source/Ubuntu/Ubuntu-Bold.ttf \
+	   dist/kual-extensions/crosspoint-voyage/fonts/preloaded/Ubuntu/
+	chmod +x dist/kual-extensions/crosspoint-voyage/bin/*.sh dist/kual-extensions/crosspoint-voyage/bin/crosspoint-voyage
+	@if [ -f dist/kual-extensions/crosspoint-voyage/bin/dropbear ]; then \
+		chmod +x dist/kual-extensions/crosspoint-voyage/bin/dropbear; \
+	fi
+	@rm -rf dist/stage-voyage && mkdir -p dist/stage-voyage
+	cp -r dist/kual-extensions/crosspoint-voyage dist/stage-voyage/crosspoint
+	tar -czf dist/crosspoint-voyage-kual.tar.gz -C dist/stage-voyage crosspoint
+	@rm -rf dist/stage-voyage
+	@echo "Packaged Kindle Voyage KUAL extension: dist/crosspoint-voyage-kual.tar.gz"
+	@ls -lh dist/crosspoint-voyage-kual.tar.gz
 
 clean:
 	rm -rf build dist

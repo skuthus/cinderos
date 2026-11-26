@@ -4,6 +4,7 @@ dist/
 
 # Downloaded Zig cross-compiler toolchain (fetched by scripts/setup.sh)
 toolchain/
+deps/*.tar.*
 
 # Editor / OS temporary files
 *.swp

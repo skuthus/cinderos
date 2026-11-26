@@ -31,5 +31,5 @@ echo "==> Generating CrossPoint i18n and embedded HTML headers..."
 )
 
 echo "==> Setup complete! Build with:"
-echo "    make -j\$(nproc) kindle3"
-echo "    make package"
+echo "    Kindle Keyboard 3:  make -j\$(nproc) kindle3 && make package"
+echo "    Kindle Voyage:      make -j\$(nproc) voyage && make package-voyage"
