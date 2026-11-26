@@ -622,7 +622,13 @@ unsigned long HalGPIO::getHeldTime() const {
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const {
   if (!buttonDown[BTN_POWER]) return 0;
-  return millis() - buttonPressTime[BTN_POWER];
+  // Kindle Keyboard 3 has a dedicated physical Power slider for hardware sleep
+  // (handled via powerd goingToScreenSaver -> SIGUSR1). Cap BTN_POWER (Menu/Aa)
+  // held duration below PowerButtonInput::LONG_PRESS_MS (400ms) so holding Menu
+  // does not sleep by default, while preserving configurable short-press actions
+  // (including explicit Short Power Button = Sleep, which uses a 10ms threshold).
+  const unsigned long held = millis() - buttonPressTime[BTN_POWER];
+  return held > 350 ? 350 : held;
 }
 
 bool HalGPIO::rawInputActive() {

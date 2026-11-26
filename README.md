@@ -22,7 +22,7 @@ Instead of replacing Amazon's locked bootloader or Linux 2.6.26 kernel, this por
 | **5-way Center Press / Enter / Space** | Confirm / Select *(inside text entry: physical QWERTY typing!)* |
 | **Back / Del** | Back *(inside text entry: `Del` = Backspace, `Shift/Alt+Del` = Clear All)* |
 | **Home** | CrossPoint Home Key (tap / double-tap / long-press configurable in Settings) |
-| **Menu / Aa** | CrossPoint Power / Menu button (short press = configurable e.g. Refresh, hold = sleep) |
+| **Menu / Aa** | CrossPoint Power / Menu button (configurable in Settings → Controls → Power Button; hold-to-sleep disabled by default) |
 | **Physical Power Slider (flick)** | **Real hardware suspend-to-RAM** via `powerd` (`goingToScreenSaver` → `SIGUSR1` displays CrossPoint's book-cover sleep screen; flick again to wake straight back to your page) |
 | **Physical QWERTY (`A–Z`, `Shift`, `Alt+Q..P` = `1–0`, `Alt+A..M` = symbols, `Sym`)** | Direct physical typing in search, rename, URL, and password fields |
 | **`R`** *(outside text entry)* | **Instant full-screen e-ink refresh** (`fx_update_slow` flashing waveform to clear ghosting anywhere) |
