@@ -283,8 +283,25 @@ do_hardware_sleep() {
   fi
 
   if [ "$USE_DIRECT_MEM" -eq 1 ]; then
-    logmsg "entering immediate /sys/power/state mem suspend"
-    echo mem > /sys/power/state 2>/dev/null || sleep 2
+    # Ensure Hall-effect magnetic cover sensor can wake the SoC when opened
+    [ -w /sys/devices/system/wario_hall/wario_hall0/hall_enable ] && echo 1 > /sys/devices/system/wario_hall/wario_hall0/hall_enable 2>/dev/null || true
+    [ -w /sys/devices/platform/wario_hall/power/wakeup ] && echo enabled > /sys/devices/platform/wario_hall/power/wakeup 2>/dev/null || true
+    SLEEP_BY_COVER="$(cat /sys/devices/system/wario_hall/wario_hall0/hall_detect 2>/dev/null || echo 0)"
+    logmsg "entering immediate /sys/power/state mem suspend (hall_detect=$SLEEP_BY_COVER)"
+    while true; do
+      echo mem > /sys/power/state 2>/dev/null || { sleep 2; break; }
+      # If we slept with the magnetic cover closed and woke due to a background
+      # RTC/charger IRQ while the cover is STILL closed, stay asleep.
+      if [ "$SLEEP_BY_COVER" = "1" ]; then
+        usleep 150000 2>/dev/null || true
+        HALL_NOW="$(cat /sys/devices/system/wario_hall/wario_hall0/hall_detect 2>/dev/null || echo 0)"
+        if [ "$HALL_NOW" = "1" ]; then
+          logmsg "spurious wake while magnetic cover still closed; returning to suspend"
+          continue
+        fi
+      fi
+      break
+    done
   fi
 
   logmsg "woke from hardware sleep"

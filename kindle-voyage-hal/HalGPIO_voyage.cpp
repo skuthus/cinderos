@@ -115,6 +115,10 @@ bool lastComputerConnected = false;
 int computerConnectedStreak = 0;
 unsigned long lastUsbPollMs = 0;
 
+bool lastHallCoverClosed = false;
+int hallClosedStreak = 0;
+unsigned long lastHallPollMs = 0;
+
 std::vector<ScriptEvent> scriptEvents;
 bool scriptParsed = false;
 
@@ -459,6 +463,41 @@ bool readComputerConnectedSysfs() {
   return false;
 }
 
+// True when Kindle Voyage's Hall-effect sensor detects a closed magnetic cover.
+bool readHallCoverClosedSysfs() {
+  int v = 0;
+  if (readSysfsInt("/sys/devices/system/wario_hall/wario_hall0/hall_detect", v)) return v != 0;
+  return false;
+}
+
+void pollVoyageHallCover() {
+  const unsigned long now = millis();
+  if (now - lastHallPollMs < 120) return;
+  lastHallPollMs = now;
+
+  const bool closed = readHallCoverClosedSysfs();
+  if (now < 1200) {
+    // Let post-wake Hall transitions settle before arming cover-close sleep.
+    lastHallCoverClosed = closed;
+    hallClosedStreak = 0;
+    return;
+  }
+
+  if (closed) {
+    if (!lastHallCoverClosed) {
+      if (++hallClosedStreak >= 2) {
+        lastHallCoverClosed = true;
+        hallClosedStreak = 0;
+        std::fprintf(stderr, "[KV-HALL] magnetic cover closed (hall_detect=1), requesting sleep\n");
+        sleepRequested = true;
+      }
+    }
+  } else {
+    lastHallCoverClosed = false;
+    hallClosedStreak = 0;
+  }
+}
+
 void pollVoyageUsbState() {
   const unsigned long now = millis();
   if (now - lastUsbPollMs < 1000) return;
@@ -555,6 +594,10 @@ void HalGPIO::begin() {
   usbStateChanged = false;
   usbHandoffRequested = false;
   lastUsbPollMs = millis();
+
+  lastHallCoverClosed = readHallCoverClosedSysfs();
+  hallClosedStreak = 0;
+  lastHallPollMs = millis();
 }
 
 void HalGPIO::beginFrame() {
@@ -619,6 +662,7 @@ void HalGPIO::update() {
     touchState.longPressThisFrame = true;
   }
 
+  pollVoyageHallCover();
   pollVoyageUsbState();
 }
 
