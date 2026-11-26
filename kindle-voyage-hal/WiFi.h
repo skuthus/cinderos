@@ -143,3 +143,9 @@ public:
 };
 
 extern WiFiClass WiFi;
+
+namespace kindle_voyage::wifi {
+bool isRadioEnabled();
+void setRadioEnabled(bool enabled);
+std::string radioStatusSummary();
+}  // namespace kindle_voyage::wifi

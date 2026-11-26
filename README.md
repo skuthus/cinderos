@@ -29,6 +29,7 @@ Instead of replacing Amazon's locked bootloader or kernel, each target compiles 
 | **Physical Power Button / Magnetic Cover** | **Real hardware suspend-to-RAM** with CrossPoint's book-cover sleep screen; press again or open cover to wake immediately |
 | **Plug in USB Cable** | **Auto-USB Drive Mode** — cleanly exits to Kindle USB export; safely ejecting resumes CrossPoint automatically |
 | **Settings → General → Restart / Exit / Reboot** | Reload CrossPoint (picks up updated binaries over SSH), exit back to stock Kindle OS, or reboot Kindle |
+| **Settings → Network → Wi-Fi** | Toggle Kindle Voyage hardware Wi-Fi radio On/Off (real Airplane Mode / battery saving; stops SSH when Off) |
 | **Settings → Network → Wi-Fi SSH Server** | Toggle standalone Wi-Fi SSH (`ssh root@<kindle-ip> -p 2222`, blank password; falls back to `2223` if `2222` is occupied) |
 
 ### Custom Fonts on Kindle Voyage

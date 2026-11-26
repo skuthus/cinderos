@@ -63,6 +63,7 @@ bool parseMac(const std::string &s, std::array<uint8_t, 6> &out) {
 
 void ensureKindleWifiEnabled() {
   if (access("/usr/bin/lipc-set-prop", X_OK) == 0) {
+    runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.cmd wirelessEnable 1 2>/dev/null");
     runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.wifid enable 1 2>/dev/null");
   }
 }
@@ -466,3 +467,45 @@ uint8_t *WiFiClass::BSSID(uint8_t *bssid) {
 int32_t WiFiClass::channel() { return status() == WL_CONNECTED ? 6 : 0; }
 
 String WiFiClass::getHostname() { return String("kindle-voyage"); }
+
+namespace kindle_voyage::wifi {
+
+bool isRadioEnabled() {
+  if (access("/usr/bin/lipc-get-prop", X_OK) != 0) {
+    return WiFi.status() == WL_CONNECTED;
+  }
+  const std::string wireless =
+      stripBrackets(runCmdCapture("/usr/bin/lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null"));
+  if (wireless == "0") return false;
+  const std::string wifid = stripBrackets(runCmdCapture("/usr/bin/lipc-get-prop com.lab126.wifid enable 2>/dev/null"));
+  if (wifid == "0") return false;
+  return true;
+}
+
+void setRadioEnabled(bool enabled) {
+  if (access("/usr/bin/lipc-set-prop", X_OK) == 0) {
+    if (enabled) {
+      runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.cmd wirelessEnable 1 2>/dev/null");
+      runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.wifid enable 1 2>/dev/null");
+      if (access("/usr/bin/wpa_cli", X_OK) == 0) {
+        runCmdCapture("/usr/bin/wpa_cli -i wlan0 reconnect 2>/dev/null");
+      }
+    } else {
+      runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.cmd wirelessEnable 0 2>/dev/null");
+      runCmdCapture("/usr/bin/lipc-set-prop -i com.lab126.wifid enable 0 2>/dev/null");
+    }
+  }
+}
+
+std::string radioStatusSummary() {
+  if (!isRadioEnabled()) return "Off";
+  if (WiFi.status() == WL_CONNECTED) {
+    const String s = WiFi.SSID();
+    if (s.length() > 0) {
+      return std::string("On (") + s.c_str() + ")";
+    }
+  }
+  return "On";
+}
+
+}  // namespace kindle_voyage::wifi

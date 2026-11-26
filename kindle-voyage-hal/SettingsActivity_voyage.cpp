@@ -252,6 +252,11 @@ void SettingsActivity::rebuildSettings() {
 
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
+  if (section == SettingsSection::Network) {
+    SettingInfo wifiToggle = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+    wifiToggle.key = "voyageWifiToggle";
+    settings.push_back(std::move(wifiToggle));
+  }
   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
   if (section == SettingsSection::Network) {
     SettingInfo sshSetting = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
@@ -319,6 +324,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Exit to Kindle";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageRebootKindle") == 0) {
       item.label = "Reboot Kindle";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "voyageWifiToggle") == 0) {
+      item.label = "Wi-Fi";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageSshServer") == 0) {
       item.label = "Wi-Fi SSH Server";
     } else {
@@ -373,6 +380,17 @@ void SettingsActivity::toggleSelectedSetting() {
   }
 
   const auto& setting = settings[selectedSetting];
+
+  // Hardware Wi-Fi radio On/Off toggle (Settings -> Network)
+  if (setting.key && std::strcmp(setting.key, "voyageWifiToggle") == 0) {
+    const bool nextOn = !kindle_voyage::wifi::isRadioEnabled();
+    if (!nextOn) {
+      runVoyageSshCtl("stop");
+    }
+    kindle_voyage::wifi::setRadioEnabled(nextOn);
+    requestUpdate();
+    return;
+  }
 
   // Standalone built-in Dropbear Wi-Fi SSH server toggle (Settings -> Network)
   if (setting.key && std::strcmp(setting.key, "voyageSshServer") == 0) {
@@ -737,6 +755,9 @@ void SettingsActivity::openSleepTimeoutPicker() {
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.key && std::strcmp(setting.key, "uiFontSize") == 0) {
     return std::to_string(kindle3::uifont::getSize()) + " pt";
+  }
+  if (setting.key && std::strcmp(setting.key, "voyageWifiToggle") == 0) {
+    return kindle_voyage::wifi::radioStatusSummary();
   }
   if (setting.key && std::strcmp(setting.key, "voyageSshServer") == 0) {
     return formatVoyageSshStatus(runVoyageSshCtl("status"));
