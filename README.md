@@ -64,9 +64,9 @@ Place custom `.ttf` / `.otf` / `.ttc` font families under **`/mnt/us/.fonts/<Fam
 ## Amazon Kindle Keyboard (3rd Generation)
 
 ### Hardware Integration
-- **Display:** `/dev/fb0` (600×800 Pearl E-Ink, 4bpp packed grayscale) via Lab126 `einkfb` `FBIO_EINK_UPDATE_DISPLAY_AREA` ioctls with single-pass 4-level grayscale rendering and partial/full waveform refresh modes.
-- **Input:** `/dev/input/event*` (`evdev`) with full Kindle Keyboard 3 FW 3.x (and FW 2.x fallback) key mappings and physical QWERTY text entry.
-- **Fonts:** Full `.cpfont` SD card font support AND native FreeType `.ttf`/`.otf`/`.ttc` vector font rendering with auto-hinting (`BOARD_HAS_PSRAM=1`, `FREEINK_FONT_ENABLE_AUTOHINT=1`) from `/mnt/us/fonts/` or `/mnt/us/.fonts/`.
+- **Display:** `/dev/fb0` (600×800 Pearl E-Ink, 4bpp packed grayscale) via Lab126 `einkfb` `FBIO_EINK_UPDATE_DISPLAY_AREA` ioctls with direct row-major white-skipping 4bpp blitting, single-pass 4-level grayscale rendering (`STRIP_ROWS = gh`), background e-ink `ioctl` worker thread (overlapping saves & input with glass refresh), fast DU `fx_update_fast` (~220 ms) for B/W UI menus/non-AA pages, and `fx_update_partial` / `fx_update_full` / `fx_update_slow` (`R`) waveforms.
+- **Input & Power Efficiency:** `/dev/input/event*` (`evdev`) with `poll()` instant hardware button wake, full Kindle Keyboard 3 FW 3.x (and FW 2.x fallback) key mappings, physical QWERTY text entry, and fast-ramping tuned `ondemand` CPU scaling (drops back to low-voltage 266 MHz between page turns for long battery life).
+- **Fonts:** Full `.cpfont` SD card font support AND native FreeType `.ttf`/`.otf`/`.ttc` vector font rendering with auto-hinting (`BOARD_HAS_PSRAM=1`, `FREEINK_FONT_ENABLE_AUTOHINT=1`) and full in-RAM font residency (≤ 4 MB) from `/mnt/us/fonts/` or `/mnt/us/.fonts/`.
 - **Storage & Power:** `/mnt/us` storage root, `/sys/devices/system/luigi_battery/luigi_battery0/battery_capacity`, and `/sys/devices/platform/fsl-usb2-udc/charging`.
 - **Crypto:** Self-contained RFC 1321 MD5, RFC 3174 SHA-1, and FIPS 180-4 SHA-256 (zero external OpenSSL dependency).
 

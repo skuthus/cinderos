@@ -19,6 +19,10 @@ extern void enterDeepSleep(bool fromTimeout = false);
 extern HalDisplay display;
 extern std::atomic<bool> quitRequested;
 
+namespace kindle3::input {
+void waitForEvents(int timeoutMs);
+}
+
 namespace {
 
 volatile sig_atomic_t externalSleepRequested = 0;
@@ -158,7 +162,7 @@ int main(int argc, char **argv) {
       break;
     }
     display.presentIfNeeded();
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    kindle3::input::waitForEvents(15);
   }
 
   _exit(SimulatorLifecycle::exitCode());

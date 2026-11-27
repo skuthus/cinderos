@@ -786,12 +786,25 @@ bool SdCardFontSystem::openTtfSource(TtfSource& s, const std::string& path) {
     f.close();
     return false;
   }
+  // Kindle Keyboard 3 has 256 MB RAM: load fonts <= 4 MB completely resident in RAM
+  // so FreeType glyph rasterization and chapter layout do zero FUSE+vfat flash I/O.
+  static constexpr size_t kMaxResidentFontBytes = 4 * 1024 * 1024;
+  if (len <= kMaxResidentFontBytes && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > len + 256 * 1024) {
+    s.bytes.resize(len);
+    if (f.seek(0) && static_cast<size_t>(f.read(s.bytes.data(), len)) == len) {
+      f.close();
+      s.streamed = false;
+      s.size = static_cast<unsigned long>(len);
+      s.present = true;
+      LOG_DBG("SDFS", "Loaded resident TTF %s (%u KB) into RAM", path.c_str(), static_cast<unsigned>(len / 1024));
+      return true;
+    }
+    freeink::font::PsramVector<uint8_t>().swap(s.bytes);
+  }
+
   s.file = std::move(f);  // kept open; prefixRead() reads it on demand
   s.streamed = true;
-  // Cache the font's lookup/metric prefix (cmap, loca, hmtx before glyf) in
-  // PSRAM so each glyph load only needs one SD read. Read the font header
-  // first to calculate the prefix size (capped at 1 MB) and allocate just that
-  // amount of memory to to the prefix, only when there is enough free PSRAM
+  // Fallback for very large (>4 MB CJK) fonts: cache the lookup/metric prefix in RAM.
   static constexpr size_t kStreamPrefix = 1024 * 1024;
   const size_t prefix = computeTtfPrefixBytes(s.file, len, kStreamPrefix);
   if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > prefix + 256 * 1024) {

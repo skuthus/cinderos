@@ -12,11 +12,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 std::atomic<bool> quitRequested{false};
@@ -29,11 +32,18 @@ using namespace kindle3::einkfb;
 constexpr int kPhysWidth = HalDisplay::DISPLAY_HEIGHT;   // 600
 constexpr int kPhysHeight = HalDisplay::DISPLAY_WIDTH;   // 800
 
-// 8-bit grayscale levels for internal composition and PGM dumps (255 = white, 0 = black).
+// 8-bit grayscale levels for PGM capture and 8bpp fallback (255 = white, 0 = black).
 constexpr uint8_t kGrayWhite = 255;
 constexpr uint8_t kGrayLight = 192;
 constexpr uint8_t kGrayDark = 96;
 constexpr uint8_t kGrayBlack = 0;
+
+// 4-bit Pearl grayscale levels before polarity inversion (15 = white, 0 = black).
+// Lab126 einkfb polarity inverts nibbles (0x0 = white, 0xF = black).
+constexpr uint8_t kNibbleWhite = 15;
+constexpr uint8_t kNibbleLight = 11;
+constexpr uint8_t kNibbleDark = 5;
+constexpr uint8_t kNibbleBlack = 0;
 
 struct GrayscaleState {
   std::array<uint8_t, HalDisplay::BUFFER_SIZE> bwBase{};
@@ -58,19 +68,110 @@ struct EinkFbDevice {
   bool initialized = false;
 };
 
+EinkFbDevice fbDev;
+
+// Dedicated 1-slot worker thread for blocking FBIO_EINK_UPDATE_DISPLAY_AREA ioctls.
+// Lets CrossPoint save progress.bin, run chapter prewarm, and poll page-turn buttons
+// in parallel while the Broadsheet controller drives the e-ink glass (~400-500 ms).
+struct AsyncRefreshWorker {
+  std::mutex mtx;
+  std::condition_variable cv;
+  std::thread worker;
+  bool started = false;
+  bool stop = false;
+  bool pending = false;
+  bool busy = false;
+  update_area_t area{};
+
+  void ensureStarted() {
+    if (started) return;
+    started = true;
+    worker = std::thread([this] { run(); });
+  }
+
+  void run() {
+    std::unique_lock<std::mutex> lock(mtx);
+    while (true) {
+      cv.wait(lock, [this] { return stop || pending; });
+      if (stop && !pending) break;
+      const update_area_t job = area;
+      pending = false;
+      busy = true;
+      lock.unlock();
+
+      if (fbDev.fd >= 0) {
+        update_area_t local = job;
+        if (ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY_AREA, &local) != 0) {
+          ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(local.which_fx));
+        }
+      }
+
+      lock.lock();
+      busy = false;
+      cv.notify_all();
+    }
+  }
+
+  void waitIdle() {
+    std::unique_lock<std::mutex> lock(mtx);
+    cv.wait(lock, [this] { return !pending && !busy; });
+  }
+
+  void submit(const update_area_t &job, bool synchronous) {
+    ensureStarted();
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      area = job;
+      pending = true;
+    }
+    cv.notify_one();
+    if (synchronous) {
+      waitIdle();
+    }
+  }
+
+  void shutdown() {
+    if (!started) return;
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      stop = true;
+    }
+    cv.notify_one();
+    if (worker.joinable()) worker.join();
+    started = false;
+    stop = false;
+    pending = false;
+    busy = false;
+  }
+};
+
 std::mutex displayMutex;
 GrayscaleState gsState;
 std::array<uint8_t, HalDisplay::BUFFER_SIZE> frameBufferStorage{};
 bool frameBufferLent = false;
-EinkFbDevice fbDev;
-// Portrait 8-bit shadow buffer (600x800) used for framebuffer packing and PGM capture.
+AsyncRefreshWorker refreshWorker;
+// Portrait 8-bit shadow buffer (600x800) populated only for PGM capture or 8bpp fallback.
 std::array<uint8_t, kPhysWidth * kPhysHeight> portraitGray{};
 std::atomic<int> dumpFrameCounter{0};
 
-inline bool getBit(const uint8_t *buffer, int x, int y) {
-  const int byteIdx = (y * HalDisplay::DISPLAY_WIDTH + x) / 8;
-  const int bitIdx = 7 - (x & 7);
-  return (buffer[byteIdx] & (1u << bitIdx)) != 0;
+bool dumpRequested() {
+  static const bool enabled = [] {
+    const char *p = std::getenv("CROSSPOINT_K3_DUMP_FB");
+    return p && *p;
+  }();
+  return enabled;
+}
+
+bool profileEnabled() {
+  static const bool enabled = [] {
+    const char *p = std::getenv("CROSSPOINT_K3_PROFILE");
+    return p && p[0] == '1';
+  }();
+  return enabled;
+}
+
+inline uint8_t encodeNibble(uint8_t grayNibble) {
+  return fbDev.invertFbPolarity ? static_cast<uint8_t>(0x0Fu - grayNibble) : grayNibble;
 }
 
 void clearGrayscalePlanes() {
@@ -97,67 +198,238 @@ void copyPlane(std::array<uint8_t, HalDisplay::BUFFER_SIZE> &dst, const uint8_t 
   valid = true;
 }
 
-// Convert CrossPoint's 800x600 1bpp panel buffer to 600x800 portrait 8-bit gray.
-// CrossPoint stores Portrait rotated 90 deg CCW (phyX = ly, phyY = 599 - lx),
-// so rotating 90 deg CW restores physical portrait (and preserves all 4 orientations).
+// Fast sequential row-major B/W blitter directly into Kindle 3's 4bpp /dev/fb0.
+// CrossPoint stores Portrait rotated 90 deg CCW (phyX = fbY, phyY = 599 - fbX).
+// Walking phyY sequentially keeps all source reads L1-cache-resident and skips
+// 8-pixel pure-white runs (~90% of a typical book page) in a single check.
+void renderBwDirectToFb4(const uint8_t *fb, bool invert) {
+  const uint8_t bgNib = encodeNibble(invert ? kNibbleBlack : kNibbleWhite);
+  const uint8_t fgNib = encodeNibble(invert ? kNibbleWhite : kNibbleBlack);
+  const uint8_t bgByte = static_cast<uint8_t>((bgNib << 4) | bgNib);
+  const int stride = fbDev.lineLength;
+  const int copyH = std::min(fbDev.yres, kPhysHeight);
+  std::memset(fbDev.map, bgByte, static_cast<size_t>(stride) * copyH);
+
+  uint8_t *dstBase = fbDev.map;
+  for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+    const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+    if (fbX >= fbDev.xres) continue;
+    const int dstColByte = fbX >> 1;
+    const bool highNib = (fbX & 1) == 0;
+    const uint8_t nibMask = highNib ? 0x0Fu : 0xF0u;
+    const uint8_t fgShifted = highNib ? static_cast<uint8_t>(fgNib << 4) : fgNib;
+    const uint8_t *srcRow = fb + static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+
+    for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+      const uint8_t b = srcRow[byteCol];
+      if (b == 0xFF) continue;
+      const int baseFbY = byteCol << 3;
+      uint8_t inv = static_cast<uint8_t>(~b);
+      while (inv) {
+        const int bit = __builtin_clz(static_cast<unsigned int>(inv)) - (sizeof(unsigned int) * 8 - 8);
+        const int fbY = baseFbY + bit;
+        if (fbY < copyH) {
+          uint8_t &dst = dstBase[static_cast<size_t>(fbY) * stride + dstColByte];
+          dst = static_cast<uint8_t>((dst & nibMask) | fgShifted);
+        }
+        inv &= static_cast<uint8_t>(~(0x80u >> bit));
+      }
+    }
+  }
+}
+
+// Fast sequential row-major 4-level grayscale blitter directly into Kindle 3's 4bpp /dev/fb0.
+// Eliminates the 480 KB portraitGray intermediate buffer and 1.44M vertical-stride cache misses.
+void renderGrayDirectToFb4(bool invert) {
+  const uint8_t *bwBase = gsState.bwBaseValid ? gsState.bwBase.data() : frameBufferStorage.data();
+  const uint8_t *lsbData = gsState.lsbValid ? gsState.lsbPlane.data() : nullptr;
+  const uint8_t *msbData = gsState.msbValid ? gsState.msbPlane.data() : nullptr;
+  const int stride = fbDev.lineLength;
+  const int copyH = std::min(fbDev.yres, kPhysHeight);
+  uint8_t *dstBase = fbDev.map;
+
+  if (!gsState.absolute) {
+    const uint8_t nBg = encodeNibble(invert ? kNibbleBlack : kNibbleWhite);
+    const uint8_t nBlack = encodeNibble(invert ? kNibbleWhite : kNibbleBlack);
+    const uint8_t nDark = encodeNibble(invert ? static_cast<uint8_t>(15 - kNibbleDark) : kNibbleDark);
+    const uint8_t nLight = encodeNibble(invert ? static_cast<uint8_t>(15 - kNibbleLight) : kNibbleLight);
+    // LUT indexed by (msb << 1) | lsb for ink pixels (bw bit == 0):
+    //   00 -> Black, 01 -> Dark, 10 -> Light, 11 -> Dark
+    const uint8_t lutLow[4] = {nBlack, nDark, nLight, nDark};
+    const uint8_t lutHigh[4] = {static_cast<uint8_t>(nBlack << 4), static_cast<uint8_t>(nDark << 4),
+                                static_cast<uint8_t>(nLight << 4), static_cast<uint8_t>(nDark << 4)};
+
+    std::memset(dstBase, static_cast<uint8_t>((nBg << 4) | nBg), static_cast<size_t>(stride) * copyH);
+
+    for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+      const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+      if (fbX >= fbDev.xres) continue;
+      const int dstColByte = fbX >> 1;
+      const bool highNib = (fbX & 1) == 0;
+      const uint8_t nibMask = highNib ? 0x0Fu : 0xF0u;
+      const uint8_t *lut = highNib ? lutHigh : lutLow;
+
+      const size_t rowOff = static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+      const uint8_t *bwRow = bwBase + rowOff;
+      const uint8_t *lsbRow = lsbData ? (lsbData + rowOff) : nullptr;
+      const uint8_t *msbRow = msbData ? (msbData + rowOff) : nullptr;
+
+      for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+        const uint8_t bwByte = bwRow[byteCol];
+        if (bwByte == 0xFF) continue;  // All 8 pixels pure white (already filled)
+        const uint8_t lsbByte = lsbRow ? lsbRow[byteCol] : 0;
+        const uint8_t msbByte = msbRow ? msbRow[byteCol] : 0;
+        const int baseFbY = byteCol << 3;
+        uint8_t inkMask = static_cast<uint8_t>(~bwByte);
+        while (inkMask) {
+          const int bit = __builtin_clz(static_cast<unsigned int>(inkMask)) - (sizeof(unsigned int) * 8 - 8);
+          const int fbY = baseFbY + bit;
+          if (fbY < copyH) {
+            const uint8_t m = static_cast<uint8_t>(0x80u >> bit);
+            const uint8_t idx = static_cast<uint8_t>(((msbByte & m) ? 2 : 0) | ((lsbByte & m) ? 1 : 0));
+            uint8_t &dst = dstBase[static_cast<size_t>(fbY) * stride + dstColByte];
+            dst = static_cast<uint8_t>((dst & nibMask) | lut[idx]);
+          }
+          inkMask &= static_cast<uint8_t>(~(0x80u >> bit));
+        }
+      }
+    }
+    return;
+  }
+
+  // Absolute 2-bit plane mode (images / book covers):
+  const uint8_t rawAbs[4] = {kNibbleBlack, kNibbleDark, kNibbleLight, kNibbleWhite};
+  uint8_t absLow[4];
+  uint8_t absHigh[4];
+  for (int i = 0; i < 4; ++i) {
+    const uint8_t n = encodeNibble(invert ? static_cast<uint8_t>(15 - rawAbs[i]) : rawAbs[i]);
+    absLow[i] = n;
+    absHigh[i] = static_cast<uint8_t>(n << 4);
+  }
+  const uint8_t whiteByte = static_cast<uint8_t>(absHigh[3] | absLow[3]);
+  std::memset(dstBase, whiteByte, static_cast<size_t>(stride) * copyH);
+
+  for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+    const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+    if (fbX >= fbDev.xres) continue;
+    const int dstColByte = fbX >> 1;
+    const bool highNib = (fbX & 1) == 0;
+    const uint8_t nibMask = highNib ? 0x0Fu : 0xF0u;
+    const uint8_t *lut = highNib ? absHigh : absLow;
+
+    const size_t rowOff = static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+    const uint8_t *lsbRow = lsbData ? (lsbData + rowOff) : nullptr;
+    const uint8_t *msbRow = msbData ? (msbData + rowOff) : nullptr;
+
+    for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+      const uint8_t lsbByte = lsbRow ? lsbRow[byteCol] : 0;
+      const uint8_t msbByte = msbRow ? msbRow[byteCol] : 0;
+      if ((lsbByte & msbByte) == 0xFF) continue;  // All 8 pixels pure white (3)
+      const int baseFbY = byteCol << 3;
+      for (int bit = 0; bit < 8; ++bit) {
+        const int fbY = baseFbY + bit;
+        if (fbY >= copyH) break;
+        const uint8_t m = static_cast<uint8_t>(0x80u >> bit);
+        const uint8_t val = static_cast<uint8_t>(((lsbByte & m) ? 1 : 0) | ((msbByte & m) ? 2 : 0));
+        if (val == 3) continue;
+        uint8_t &dst = dstBase[static_cast<size_t>(fbY) * stride + dstColByte];
+        dst = static_cast<uint8_t>((dst & nibMask) | lut[val]);
+      }
+    }
+  }
+}
+
+// Row-major sequential portraitGray composition (used only for PGM dumps or 8bpp fallback).
 void renderBwToPortrait(const uint8_t *fb, bool invert) {
-  for (int fbY = 0; fbY < kPhysHeight; ++fbY) {
-    const int phyX = fbY;
-    const int byteCol = phyX >> 3;
-    const uint8_t mask = static_cast<uint8_t>(1u << (7 - (phyX & 7)));
-    uint8_t *dstRow = portraitGray.data() + fbY * kPhysWidth;
-    for (int fbX = 0; fbX < kPhysWidth; ++fbX) {
-      const int phyY = (HalDisplay::DISPLAY_HEIGHT - 1) - fbX;
-      const bool white = (fb[phyY * HalDisplay::DISPLAY_WIDTH_BYTES + byteCol] & mask) != 0;
-      dstRow[fbX] = (white != invert) ? kGrayWhite : kGrayBlack;
+  const uint8_t bg = invert ? kGrayBlack : kGrayWhite;
+  const uint8_t fg = invert ? kGrayWhite : kGrayBlack;
+  std::memset(portraitGray.data(), bg, portraitGray.size());
+  uint8_t *dstBase = portraitGray.data();
+  for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+    const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+    const uint8_t *srcRow = fb + static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+    for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+      const uint8_t b = srcRow[byteCol];
+      if (b == 0xFF) continue;
+      const int baseFbY = byteCol << 3;
+      uint8_t inv = static_cast<uint8_t>(~b);
+      while (inv) {
+        const int bit = __builtin_clz(static_cast<unsigned int>(inv)) - (sizeof(unsigned int) * 8 - 8);
+        const int fbY = baseFbY + bit;
+        if (fbY < kPhysHeight) dstBase[static_cast<size_t>(fbY) * kPhysWidth + fbX] = fg;
+        inv &= static_cast<uint8_t>(~(0x80u >> bit));
+      }
     }
   }
 }
 
 void renderGrayToPortrait(bool invert) {
   const uint8_t *bwBase = gsState.bwBaseValid ? gsState.bwBase.data() : frameBufferStorage.data();
-  for (int fbY = 0; fbY < kPhysHeight; ++fbY) {
-    const int phyX = fbY;
-    uint8_t *dstRow = portraitGray.data() + fbY * kPhysWidth;
-    for (int fbX = 0; fbX < kPhysWidth; ++fbX) {
-      const int phyY = (HalDisplay::DISPLAY_HEIGHT - 1) - fbX;
-      const bool baseWhite = getBit(bwBase, phyX, phyY);
-      const bool lsbActive = gsState.lsbValid && getBit(gsState.lsbPlane.data(), phyX, phyY);
-      const bool msbActive = gsState.msbValid && getBit(gsState.msbPlane.data(), phyX, phyY);
+  const uint8_t *lsbData = gsState.lsbValid ? gsState.lsbPlane.data() : nullptr;
+  const uint8_t *msbData = gsState.msbValid ? gsState.msbPlane.data() : nullptr;
+  uint8_t *dstBase = portraitGray.data();
 
-      uint8_t level = kGrayWhite;
-      if (gsState.absolute) {
-        const uint8_t value = static_cast<uint8_t>((lsbActive ? 1 : 0) | (msbActive ? 2 : 0));
-        switch (value) {
-          case 0:
-            level = kGrayBlack;
-            break;
-          case 1:
-            level = kGrayDark;
-            break;
-          case 2:
-            level = kGrayLight;
-            break;
-          default:
-            level = kGrayWhite;
-            break;
-        }
-      } else if (!baseWhite) {
-        if (msbActive) {
-          level = lsbActive ? kGrayDark : kGrayLight;
-        } else if (lsbActive) {
-          level = kGrayDark;
-        } else {
-          level = kGrayBlack;
+  if (!gsState.absolute) {
+    const uint8_t bg = invert ? kGrayBlack : kGrayWhite;
+    const uint8_t cBlack = invert ? kGrayWhite : kGrayBlack;
+    const uint8_t cDark = invert ? static_cast<uint8_t>(255 - kGrayDark) : kGrayDark;
+    const uint8_t cLight = invert ? static_cast<uint8_t>(255 - kGrayLight) : kGrayLight;
+    const uint8_t lut[4] = {cBlack, cDark, cLight, cDark};
+    std::memset(dstBase, bg, portraitGray.size());
+
+    for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+      const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+      const size_t rowOff = static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+      const uint8_t *bwRow = bwBase + rowOff;
+      const uint8_t *lsbRow = lsbData ? (lsbData + rowOff) : nullptr;
+      const uint8_t *msbRow = msbData ? (msbData + rowOff) : nullptr;
+      for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+        const uint8_t bwByte = bwRow[byteCol];
+        if (bwByte == 0xFF) continue;
+        const uint8_t lsbByte = lsbRow ? lsbRow[byteCol] : 0;
+        const uint8_t msbByte = msbRow ? msbRow[byteCol] : 0;
+        const int baseFbY = byteCol << 3;
+        uint8_t inkMask = static_cast<uint8_t>(~bwByte);
+        while (inkMask) {
+          const int bit = __builtin_clz(static_cast<unsigned int>(inkMask)) - (sizeof(unsigned int) * 8 - 8);
+          const int fbY = baseFbY + bit;
+          if (fbY < kPhysHeight) {
+            const uint8_t m = static_cast<uint8_t>(0x80u >> bit);
+            const uint8_t idx = static_cast<uint8_t>(((msbByte & m) ? 2 : 0) | ((lsbByte & m) ? 1 : 0));
+            dstBase[static_cast<size_t>(fbY) * kPhysWidth + fbX] = lut[idx];
+          }
+          inkMask &= static_cast<uint8_t>(~(0x80u >> bit));
         }
       }
-      if (invert) level = static_cast<uint8_t>(255 - level);
-      dstRow[fbX] = level;
+    }
+    return;
+  }
+
+  static constexpr uint8_t kAbsLut[4] = {kGrayBlack, kGrayDark, kGrayLight, kGrayWhite};
+  for (int phyY = 0; phyY < HalDisplay::DISPLAY_HEIGHT; ++phyY) {
+    const int fbX = (HalDisplay::DISPLAY_HEIGHT - 1) - phyY;
+    const size_t rowOff = static_cast<size_t>(phyY) * HalDisplay::DISPLAY_WIDTH_BYTES;
+    const uint8_t *lsbRow = lsbData ? (lsbData + rowOff) : nullptr;
+    const uint8_t *msbRow = msbData ? (msbData + rowOff) : nullptr;
+    for (int byteCol = 0; byteCol < HalDisplay::DISPLAY_WIDTH_BYTES; ++byteCol) {
+      const uint8_t lsbByte = lsbRow ? lsbRow[byteCol] : 0;
+      const uint8_t msbByte = msbRow ? msbRow[byteCol] : 0;
+      const int baseFbY = byteCol << 3;
+      for (int bit = 0; bit < 8; ++bit) {
+        const int fbY = baseFbY + bit;
+        if (fbY >= kPhysHeight) break;
+        const uint8_t m = static_cast<uint8_t>(0x80u >> bit);
+        const uint8_t val = static_cast<uint8_t>(((lsbByte & m) ? 1 : 0) | ((msbByte & m) ? 2 : 0));
+        uint8_t level = kAbsLut[val];
+        if (invert) level = static_cast<uint8_t>(255 - level);
+        dstBase[static_cast<size_t>(fbY) * kPhysWidth + fbX] = level;
+      }
     }
   }
 }
 
 void dumpPortraitPgmIfRequested() {
+  if (!dumpRequested()) return;
   const char *prefix = std::getenv("CROSSPOINT_K3_DUMP_FB");
   if (!prefix || !*prefix) return;
 
@@ -179,9 +451,7 @@ void dumpPortraitPgmIfRequested() {
   }
 }
 
-void blitPortraitToFbDev(int x1, int y1, int x2, int y2, fx_type fx) {
-  dumpPortraitPgmIfRequested();
-
+void submitFbUpdate(int x1, int y1, int x2, int y2, fx_type fx, bool synchronous) {
   if (fbDev.fd < 0 || !fbDev.map) return;
 
   x1 = std::max(0, std::min(x1, fbDev.xres));
@@ -190,12 +460,21 @@ void blitPortraitToFbDev(int x1, int y1, int x2, int y2, fx_type fx) {
   y2 = std::max(y1, std::min(y2, fbDev.yres));
   if (x1 >= x2 || y1 >= y2) return;
 
+  update_area_t area{};
+  area.x1 = x1;
+  area.y1 = y1;
+  area.x2 = x2;
+  area.y2 = y2;
+  area.which_fx = fx;
+  area.buffer = nullptr;
+  refreshWorker.submit(area, synchronous);
+}
+
+void copyPortraitToFbDev(int x1, int y1, int x2, int y2) {
+  if (fbDev.fd < 0 || !fbDev.map) return;
   const int copyW = std::min(x2, kPhysWidth);
   const int copyH = std::min(y2, kPhysHeight);
-
   if (fbDev.bpp == 4) {
-    // Kindle 3 native 4bpp packed: 2 pixels/byte, high nibble = even x, low nibble = odd x.
-    // Standard Lab126 einkfb polarity: 0x0 = white, 0xF = black.
     const int xStartEven = x1 & ~1;
     for (int y = y1; y < copyH; ++y) {
       const uint8_t *src = portraitGray.data() + y * kPhysWidth;
@@ -219,18 +498,48 @@ void blitPortraitToFbDev(int x1, int y1, int x2, int y2, fx_type fx) {
       }
     }
   }
+}
 
-  update_area_t area{};
-  area.x1 = x1;
-  area.y1 = y1;
-  area.x2 = x2;
-  area.y2 = y2;
-  area.which_fx = fx;
-  area.buffer = nullptr;
+void presentBwFrame(const uint8_t *fb, bool invert, int x1, int y1, int x2, int y2, fx_type fx, bool synchronous) {
+  const auto t0 = profileEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  // Ensure any previous e-ink ioctl has latched the previous framebuffer before mutating fbDev.map.
+  refreshWorker.waitIdle();
 
-  if (ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY_AREA, &area) != 0) {
-    // Fallback to whole-screen update ioctl if area update fails.
-    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx));
+  if (fbDev.fd >= 0 && fbDev.map && fbDev.bpp == 4 && !dumpRequested()) {
+    renderBwDirectToFb4(fb, invert);
+  } else {
+    renderBwToPortrait(fb, invert);
+    dumpPortraitPgmIfRequested();
+    copyPortraitToFbDev(x1, y1, x2, y2);
+  }
+
+  submitFbUpdate(x1, y1, x2, y2, fx, synchronous);
+  if (profileEnabled()) {
+    const auto dt =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "[K3-DISP] bw fx=%d sync=%d blit+submit=%lldms\n", static_cast<int>(fx), synchronous ? 1 : 0,
+                 static_cast<long long>(dt));
+  }
+}
+
+void presentGrayFrame(bool invert, fx_type fx, bool synchronous) {
+  const auto t0 = profileEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  refreshWorker.waitIdle();
+
+  if (fbDev.fd >= 0 && fbDev.map && fbDev.bpp == 4 && !dumpRequested()) {
+    renderGrayDirectToFb4(invert);
+  } else {
+    renderGrayToPortrait(invert);
+    dumpPortraitPgmIfRequested();
+    copyPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight);
+  }
+
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx, synchronous);
+  if (profileEnabled()) {
+    const auto dt =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "[K3-DISP] gray fx=%d sync=%d blit+submit=%lldms\n", static_cast<int>(fx), synchronous ? 1 : 0,
+                 static_cast<long long>(dt));
   }
 }
 
@@ -238,11 +547,9 @@ fx_type refreshModeToFx(HalDisplay::RefreshMode mode) {
   switch (mode) {
     case HalDisplay::FULL_REFRESH:
     case HalDisplay::HALF_REFRESH:
-      // On Kindle 3 Lab126 einkfb, fx_update_full (1) is discarded when the framebuffer
-      // matches the previous buffer (SKIP_BUFFERS_EQUAL is only true for fx_update_slow).
-      // Passing fx_update_slow (3) forces a genuine flashing full refresh even on an
-      // unchanged screen (matches KOReader framebuffer_einkfb.lua).
-      return fx_update_slow;
+      // fx_update_full (1) is faster than fx_update_slow (3) whenever page contents
+      // changed; forceFullRefresh() uses fx_update_slow (3) for same-frame clears.
+      return fx_update_full;
     case HalDisplay::FAST_REFRESH:
     default:
       return fx_update_partial;
@@ -255,13 +562,15 @@ namespace kindle3::display {
 void forceFullRefresh() {
   std::lock_guard<std::mutex> lock(displayMutex);
   std::fprintf(stderr, "[K3-DISP] manual full screen refresh (fx_update_slow)\n");
-  blitPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight, fx_update_slow);
+  refreshWorker.waitIdle();
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_slow, true);
 }
 }  // namespace kindle3::display
 
 HalDisplay::HalDisplay() { frameBufferStorage.fill(0xFF); }
 
 HalDisplay::~HalDisplay() {
+  refreshWorker.shutdown();
   std::lock_guard<std::mutex> lock(displayMutex);
   if (fbDev.map && fbDev.map != MAP_FAILED) {
     munmap(fbDev.map, fbDev.mapSize);
@@ -289,7 +598,7 @@ void HalDisplay::begin() {
     fbDev.invertFbPolarity = (std::strcmp(pol, "normal") != 0);
   }
 
-  fbDev.fd = open(fbPath, O_RDWR);
+  fbDev.fd = open(fbPath, O_RDWR | O_CLOEXEC);
   if (fbDev.fd < 0) {
     std::fprintf(stderr, "[K3-DISP] %s unavailable (running headless / PGM dump mode)\n", fbPath);
     return;
@@ -376,7 +685,7 @@ void HalDisplay::displayBuffer(RefreshMode mode, bool turnOffScreen) { refreshDi
 
 void HalDisplay::displayBufferAsync(RefreshMode mode) { refreshDisplay(mode, false); }
 
-void HalDisplay::waitRefreshComplete() {}
+void HalDisplay::waitRefreshComplete() { refreshWorker.waitIdle(); }
 
 bool HalDisplay::supportsAsyncRefresh() const { return false; }
 
@@ -385,13 +694,13 @@ void HalDisplay::displayWindow(int x, int y, int w, int h) {
   const uint8_t *fb = getFrameBuffer();
   if (!fb) return;
   snapshotBwBase(fb);
-  renderBwToPortrait(fb, inverted);
   // Map panel-memory rect (x, y, w, h) in 800x600 -> portrait (fbX, fbY) in 600x800.
   const int fbX1 = std::max(0, static_cast<int>(DISPLAY_HEIGHT) - (y + h));
   const int fbX2 = std::min(kPhysWidth, static_cast<int>(DISPLAY_HEIGHT) - y);
   const int fbY1 = std::max(0, x);
   const int fbY2 = std::min(kPhysHeight, x + w);
-  blitPortraitToFbDev(fbX1, fbY1, fbX2, fbY2, fx_update_partial);
+  // Small B/W partial window updates (cursor/keyboard) use fx_update_fast for snappier response.
+  presentBwFrame(fb, inverted, fbX1, fbY1, fbX2, fbY2, fx_update_fast, false);
   sim_screen_text::flush();
 }
 
@@ -400,8 +709,12 @@ void HalDisplay::refreshDisplay(RefreshMode mode, bool /*turnOffScreen*/) {
   const uint8_t *fb = getFrameBuffer();
   if (!fb) return;
   snapshotBwBase(fb);
-  renderBwToPortrait(fb, inverted);
-  blitPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight, refreshModeToFx(mode));
+  // Pure B/W screens (UI menus, lists, keyboard, and non-AA reading pages) have only
+  // black & white pixels, so fx_update_fast (~220ms DU waveform) is ~2x faster than
+  // fx_update_partial (~450ms) while FULL/HALF refreshes still use crisp fx_update_full.
+  const fx_type fx = (mode == FAST_REFRESH) ? fx_update_fast : refreshModeToFx(mode);
+  const bool syncWait = (mode == FULL_REFRESH);
+  presentBwFrame(fb, inverted, 0, 0, kPhysWidth, kPhysHeight, fx, syncWait);
   sim_screen_text::flush();
 }
 
@@ -409,7 +722,10 @@ void HalDisplay::presentIfNeeded() {}
 
 bool HalDisplay::shouldQuit() const { return quitRequested.load(); }
 
-void HalDisplay::deepSleep() {}
+void HalDisplay::deepSleep() {
+  // Ensure the sleep-screen waveform finishes driving to the e-ink glass before powerd suspends RAM.
+  refreshWorker.waitIdle();
+}
 
 uint8_t *HalDisplay::getFrameBuffer() const {
   if (frameBufferLent) return nullptr;
@@ -483,9 +799,9 @@ void HalDisplay::cleanupGrayscaleBuffers(const uint8_t *bwBuffer) {
 
 void HalDisplay::displayGrayBuffer(bool /*turnOffScreen*/, const unsigned char * /*lut*/, bool /*factoryMode*/) {
   std::lock_guard<std::mutex> lock(displayMutex);
-  renderGrayToPortrait(inverted);
-  // Push composed 4-level grayscale onto Kindle 3's 4bpp Pearl display in a single refresh.
-  blitPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight, refreshModeToFx(gsState.pendingRefreshMode));
+  const fx_type fx = refreshModeToFx(gsState.pendingRefreshMode);
+  const bool syncWait = (gsState.pendingRefreshMode == FULL_REFRESH);
+  presentGrayFrame(inverted, fx, syncWait);
   gsState.pendingRefreshMode = FAST_REFRESH;
 }
 
@@ -504,6 +820,8 @@ void HalDisplay::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t *rows, ui
   }
 }
 
+// Combined single-pass full-frame strip uploads (STRIP_ROWS = gh via K3 Makefile hook):
+// 1 BW + 1 LSB + 1 MSB pass total (instead of 17) AND zero double-refresh on periodic cleanups.
 bool HalDisplay::supportsStripGrayscale() const { return true; }
 bool HalDisplay::supportsAsyncGrayscaleBase() const { return false; }
 bool HalDisplay::combinesGrayscaleBase() const { return true; }

@@ -210,8 +210,8 @@ K3_BIN     := build/crosspoint-kindle3
 K3_DEBUG   := build/crosspoint-kindle3.debug
 K3_CC      := $(ZIG) cc -target arm-linux-musleabi -mcpu=arm926ej_s
 K3_CXX     := $(ZIG) c++ -target arm-linux-musleabi -mcpu=arm926ej_s
-K3_CFLAGS  := -O2 -DKINDLE3_NATIVE=1 $(COMMON_DEFS) $(COMMON_INCLUDES) $(COMMON_WARN)
-K3_CXXFLAGS:= -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -include $(HAL)/KindleCompat.h $(COMMON_DEFS) $(COMMON_INCLUDES) $(COMMON_WARN)
+K3_CFLAGS  := -O2 -DKINDLE3_NATIVE=1 $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
+K3_CXXFLAGS:= -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -include $(HAL)/KindleCompat.h $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
 K3_LDFLAGS := -static -lpthread
 
 K3_OBJS := \
@@ -310,6 +310,11 @@ $(K3_BIN): $(K3_OBJS)
 	$(ZIG) objcopy --strip-all $(K3_DEBUG) $@
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
+
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp
+	@mkdir -p $(dir $@)
+	python3 -c 'import sys; s = open(sys.argv[1]).read(); a = "constexpr int STRIP_ROWS = 80;\n    const int gh = renderer.getDisplayHeight();"; b = "const int gh = renderer.getDisplayHeight();\n    const int STRIP_ROWS = gh;"; c = "constexpr unsigned long kMinManualTurnGapMs = 200;"; d = "constexpr unsigned long kMinManualTurnGapMs = 40;"; assert a in s and c in s, "K3 EpubReaderActivity hook mismatch"; s = s.replace(a, b, 1).replace(c, d, 1); open(sys.argv[2], "w").write(s)' $< $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(K3_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)

@@ -91,7 +91,7 @@ void openEvdevDevices() {
       size_t end = spec.find(':', start);
       std::string path = spec.substr(start, end == std::string::npos ? std::string::npos : end - start);
       if (!path.empty()) {
-        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+        int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0) evdevFds.push_back(fd);
       }
       if (end == std::string::npos) break;
@@ -104,7 +104,7 @@ void openEvdevDevices() {
   for (int idx = 0; idx < 8; ++idx) {
     char path[32];
     std::snprintf(path, sizeof(path), "/dev/input/event%d", idx);
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) continue;
     if (!hasEvKeySupport(fd)) {
       close(fd);
@@ -485,6 +485,23 @@ void pollKindleUsbState() {
 
 }  // namespace
 
+namespace kindle3::input {
+void waitForEvents(int timeoutMs) {
+  if (evdevFds.empty()) {
+    usleep(static_cast<useconds_t>(timeoutMs > 0 ? timeoutMs : 10) * 1000u);
+    return;
+  }
+  struct pollfd pfds[8];
+  const size_t n = evdevFds.size() < 8 ? evdevFds.size() : 8;
+  for (size_t i = 0; i < n; ++i) {
+    pfds[i].fd = evdevFds[i];
+    pfds[i].events = POLLIN;
+    pfds[i].revents = 0;
+  }
+  poll(pfds, static_cast<nfds_t>(n), timeoutMs);
+}
+}  // namespace kindle3::input
+
 void HalGPIO::begin() {
   openEvdevDevices();
   parseTestScriptIfNeeded();
@@ -649,6 +666,8 @@ bool HalGPIO::consumeSimulatorSleepRequest() {
 }
 
 void HalGPIO::startDeepSleep() {
+  // Ensure any in-flight async e-ink sleep-screen waveform finishes before suspend.
+  display.waitRefreshComplete();
   // Exit with code 42 so launch.sh puts the Kindle Keyboard 3 into real
   // hardware suspend-to-RAM via powerd (preserving CrossPoint's sleep screen)
   // and relaunches CrossPoint instantly on wake.

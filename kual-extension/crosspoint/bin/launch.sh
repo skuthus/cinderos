@@ -117,8 +117,44 @@ CVM_STOPPED=0
 FRAMEWORK_STOPPED=0
 VOLUMD_STOPPED=0
 SCREENSAVER_HELD=0
+ORIG_CPU_GOV=""
+ORIG_UP_THRESH=""
+ORIG_SAMP_RATE=""
 CP_PID=""
 WATCHER_PID=""
+
+CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+ONDEMAND_DIR="/sys/devices/system/cpu/cpu0/cpufreq/ondemand"
+
+boost_cpu_governor() {
+  if [ -w "$CPU_GOV_PATH" ]; then
+    [ -z "$ORIG_CPU_GOV" ] && ORIG_CPU_GOV="$(cat "$CPU_GOV_PATH" 2>/dev/null || true)"
+    echo ondemand > "$CPU_GOV_PATH" 2>/dev/null || true
+  fi
+  if [ -d "$ONDEMAND_DIR" ]; then
+    if [ -w "$ONDEMAND_DIR/up_threshold" ]; then
+      [ -z "$ORIG_UP_THRESH" ] && ORIG_UP_THRESH="$(cat "$ONDEMAND_DIR/up_threshold" 2>/dev/null || true)"
+      echo 20 > "$ONDEMAND_DIR/up_threshold" 2>/dev/null || true
+    fi
+    if [ -w "$ONDEMAND_DIR/sampling_rate" ]; then
+      [ -z "$ORIG_SAMP_RATE" ] && ORIG_SAMP_RATE="$(cat "$ONDEMAND_DIR/sampling_rate" 2>/dev/null || true)"
+      _min_rate="$(cat "$ONDEMAND_DIR/sampling_rate_min" 2>/dev/null || echo 20000)"
+      [ -n "$_min_rate" ] && echo "$_min_rate" > "$ONDEMAND_DIR/sampling_rate" 2>/dev/null || true
+    fi
+  fi
+}
+
+restore_cpu_governor() {
+  if [ -d "$ONDEMAND_DIR" ]; then
+    [ -n "$ORIG_UP_THRESH" ] && [ -w "$ONDEMAND_DIR/up_threshold" ] && \
+      echo "$ORIG_UP_THRESH" > "$ONDEMAND_DIR/up_threshold" 2>/dev/null || true
+    [ -n "$ORIG_SAMP_RATE" ] && [ -w "$ONDEMAND_DIR/sampling_rate" ] && \
+      echo "$ORIG_SAMP_RATE" > "$ONDEMAND_DIR/sampling_rate" 2>/dev/null || true
+  fi
+  if [ -n "$ORIG_CPU_GOV" ] && [ -w "$CPU_GOV_PATH" ]; then
+    echo "$ORIG_CPU_GOV" > "$CPU_GOV_PATH" 2>/dev/null || true
+  fi
+}
 
 start_sleep_watcher() {
   _target_pid="$1"
@@ -165,6 +201,9 @@ cleanup() {
     kill "$CP_PID" 2>/dev/null || true
     CP_PID=""
   fi
+
+  # Restore stock CPU frequency governor before handing back to Kindle OS
+  restore_cpu_governor
 
   # Give exit chord keys a brief moment to release before resuming Kindle UI
   usleep 250000 2>/dev/null || true
@@ -246,11 +285,14 @@ if pidof volumd >/dev/null 2>&1; then
   killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1
 fi
 
+boost_cpu_governor
+
 cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
 
 # Enter real Kindle 3 hardware suspend-to-RAM via powerd, preserving CrossPoint's
 # rendered book-cover sleep screen on /dev/fb0, and block until hardware wake.
 do_hardware_sleep() {
+  restore_cpu_governor
   sync
   usleep 300000 2>/dev/null || true
 
@@ -298,6 +340,7 @@ do_hardware_sleep() {
   # Unlock keypad & fiveway after resume and let wake key bounce settle
   [ -e /proc/keypad ] && echo unlock > /proc/keypad 2>/dev/null || true
   [ -e /proc/fiveway ] && echo unlock > /proc/fiveway 2>/dev/null || true
+  boost_cpu_governor
   usleep 150000 2>/dev/null || true
 }
 
