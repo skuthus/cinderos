@@ -12,6 +12,7 @@
 namespace kindle_voyage::file_filter {
 
 inline constexpr const char* kConfigPath = "/.crosspoint/show_all_files.txt";
+inline constexpr const char* kKindleBooksConfigPath = "/.crosspoint/show_kindle_books.txt";
 
 inline bool& showAllRef() {
   static bool enabled = false;  // Default Off: hide non-ebook files & Kindle system clutter
@@ -19,6 +20,16 @@ inline bool& showAllRef() {
 }
 
 inline bool& loadedRef() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline bool& showKindleBooksRef() {
+  static bool enabled = true;  // Default On: show cataloged Kindle Store books with handoff
+  return enabled;
+}
+
+inline bool& kindleBooksLoadedRef() {
   static bool loaded = false;
   return loaded;
 }
@@ -45,6 +56,34 @@ inline void setShowAllFiles(bool enabled) {
   loadedRef() = true;
   HalFile f;
   if (Storage.openFileForWrite("VFLT", kConfigPath, f)) {
+    const uint8_t v[2] = {static_cast<uint8_t>(enabled ? '1' : '0'), '\n'};
+    f.write(v, sizeof(v));
+    f.close();
+  }
+}
+
+inline bool isShowKindleBooks() {
+  if (!kindleBooksLoadedRef()) {
+    kindleBooksLoadedRef() = true;
+    showKindleBooksRef() = true;
+    HalFile f;
+    if (Storage.openFileForRead("VFLT", kKindleBooksConfigPath, f)) {
+      char buf[8] = {};
+      const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+      f.close();
+      if (n > 0) {
+        showKindleBooksRef() = (buf[0] != '0');
+      }
+    }
+  }
+  return showKindleBooksRef();
+}
+
+inline void setShowKindleBooks(bool enabled) {
+  showKindleBooksRef() = enabled;
+  kindleBooksLoadedRef() = true;
+  HalFile f;
+  if (Storage.openFileForWrite("VFLT", kKindleBooksConfigPath, f)) {
     const uint8_t v[2] = {static_cast<uint8_t>(enabled ? '1' : '0'), '\n'};
     f.write(v, sizeof(v));
     f.close();
@@ -117,7 +156,7 @@ inline bool isSkippedLibraryDir(const std::string_view relPath) {
 
 inline bool isAllowedLibraryExtension(const std::string_view path) {
   if (isEbookExtension(path)) return true;
-  if (kindle_voyage::kindle_books::isCatalogedKindleBook(path)) return true;
+  if (isShowKindleBooks() && kindle_voyage::kindle_books::isCatalogedKindleBook(path)) return true;
   if (!isShowAllFiles()) return false;
   return FsHelpers::hasTxtExtension(path) || FsHelpers::hasMarkdownExtension(path);
 }
@@ -138,6 +177,7 @@ inline bool shouldShowDirectory(const std::string& basepath, const char* dirName
 inline bool shouldShowFile(const std::string_view filename) {
   if (isEbookExtension(filename)) return true;
   if (kindle_voyage::kindle_books::isKindleBookExtension(filename)) {
+    if (!isShowKindleBooks() && !isShowAllFiles()) return false;
     // Hide AppleDouble (._*) and .sdr metadata.kfx sidecar files.
     if (!filename.empty() && filename.front() == '.') return false;
     if (equalsLowerAscii(filename, "metadata.kfx")) return false;

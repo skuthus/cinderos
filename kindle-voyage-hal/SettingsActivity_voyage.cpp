@@ -250,6 +250,11 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
 
+  if (section == SettingsSection::Library) {
+    SettingInfo kindleBooksToggle = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+    kindleBooksToggle.key = "voyageShowKindleBooks";
+    settings.push_back(std::move(kindleBooksToggle));
+  }
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
   if (section == SettingsSection::Network) {
@@ -316,6 +321,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Font Weight";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageTextContrast") == 0) {
       item.label = "Text Contrast";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "voyageShowKindleBooks") == 0) {
+      item.label = "Show Kindle Books";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageShowAllFiles") == 0) {
       item.label = "Show All Files";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageRestartCrossPoint") == 0) {
@@ -395,6 +402,15 @@ void SettingsActivity::toggleSelectedSetting() {
   // Standalone built-in Dropbear Wi-Fi SSH server toggle (Settings -> Network)
   if (setting.key && std::strcmp(setting.key, "voyageSshServer") == 0) {
     runVoyageSshCtl("toggle");
+    requestUpdate();
+    return;
+  }
+
+  // Toggle showing cataloged Amazon Kindle Store books in Library, Home & File Browser
+  if (setting.key && std::strcmp(setting.key, "voyageShowKindleBooks") == 0) {
+    const bool nextVal = !kindle_voyage::file_filter::isShowKindleBooks();
+    kindle_voyage::file_filter::setShowKindleBooks(nextVal);
+    library::markLibraryIndexDirty();
     requestUpdate();
     return;
   }
@@ -761,6 +777,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   }
   if (setting.key && std::strcmp(setting.key, "voyageSshServer") == 0) {
     return formatVoyageSshStatus(runVoyageSshCtl("status"));
+  }
+  if (setting.key && std::strcmp(setting.key, "voyageShowKindleBooks") == 0) {
+    return kindle_voyage::file_filter::isShowKindleBooks() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
   }
   if (setting.key && std::strcmp(setting.key, "voyageShowAllFiles") == 0) {
     return kindle_voyage::file_filter::isShowAllFiles() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
