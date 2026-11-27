@@ -2,11 +2,14 @@
 # CrossPoint Reader native launcher for Amazon Kindle Voyage ("Icewine" / "Wario").
 # Supports:
 #   - Clean KUAL launch and Upstart native boot (--native-boot)
-#   - Full stop of Amazon's lab126_gui while CrossPoint runs
+#   - Warm-Pause of Amazon's lab126_gui (SIGSTOP/SIGCONT on awesome/cvm/pillowd/kfxreader)
+#     when already booted: 0% CPU while reading in CrossPoint and ~2-second instant handoff
+#     to/from Amazon's Kindle Reader without a 50-second Java cold boot!
+#   - Clean fallback to cold-start lab126_gui if it was previously stopped
 #   - WhisperTouch PagePress bezel button re-enable (deviced fsrkeypadEnable)
-#   - Real hardware suspend-to-RAM via powerd / sysfs (exit code 42) on Power button or
+#   - Real hardware suspend-to-RAM via /sys/power/state mem (exit code 42) on Power button or
 #     magnetic cover close, preserving CrossPoint's 300-PPI book-cover sleep screen
-#   - Detached Auto-USB Drive Mode handoff (exit code 43) matching Primer's proven flow
+#   - Detached Auto-USB Drive Mode handoff (exit code 43) and Kindle Reader handoff (exit code 46)
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
@@ -29,6 +32,10 @@ if [ "$(dirname "$0")" != "/var/tmp" ]; then
     cp -pf "$SCRIPT_DIR/usb-handoff.sh" /var/tmp/crosspoint-usb-handoff.sh
     chmod 755 /var/tmp/crosspoint-usb-handoff.sh
   fi
+  if [ -f "$SCRIPT_DIR/kindle-handoff.sh" ]; then
+    cp -pf "$SCRIPT_DIR/kindle-handoff.sh" /var/tmp/crosspoint-kindle-handoff.sh
+    chmod 755 /var/tmp/crosspoint-kindle-handoff.sh
+  fi
   if [ -f "$SCRIPT_DIR/ssh-ctl.sh" ]; then
     cp -pf "$SCRIPT_DIR/ssh-ctl.sh" /var/tmp/crosspoint-ssh-ctl.sh
     chmod 755 /var/tmp/crosspoint-ssh-ctl.sh
@@ -48,6 +55,12 @@ LOGFILE="$EXTDIR/crosspoint-voyage.log"
 PIDFILE="/var/tmp/crosspoint-voyage.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-voyage-lwe.pid"
 HANDOFF_SCRIPT="/var/tmp/crosspoint-usb-handoff.sh"
+KINDLE_HANDOFF_SCRIPT="/var/tmp/crosspoint-kindle-handoff.sh"
+
+# Processes belonging to Amazon's Kindle GUI that are frozen in RAM (0% CPU, 0 fb writes)
+# during CrossPoint sessions so switching to Kindle Reader takes ~2s instead of ~50s.
+GUI_PAUSE_PROCS="awesome cvm pillowd kb kfxreader webreader pmond"
+GUI_RESUME_PROCS="pmond webreader kfxreader kb pillowd cvm awesome"
 
 DEBUG=0
 NATIVE_BOOT=0
@@ -99,9 +112,11 @@ cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" || exit 1
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
 mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
 
-GUI_STOPPED=0
+# GUI_MODE: "none" | "paused" (warm SIGSTOP in RAM) | "stopped" (lab126_gui was not running)
+GUI_MODE="none"
 VOLUMD_STOPPED=0
 HANDOFF_USB=0
+HANDOFF_KINDLE=0
 CP_PID=""
 WATCHER_PID=""
 
@@ -113,37 +128,82 @@ enable_pagepress() {
   fi
 }
 
-stop_kindle_gui() {
-  if [ "$GUI_STOPPED" -eq 1 ]; then
+kaf_is_warm() {
+  pidof cvm >/dev/null 2>&1 || return 1
+  if has_cmd lipc-probe; then
+    lipc-probe -l 2>/dev/null | grep -qx "com.lab126.kaf" && return 0
+  fi
+  return 1
+}
+
+suspend_kindle_gui() {
+  if [ "$GUI_MODE" != "none" ]; then
     return
   fi
-  trap "" TERM
-  if has_cmd stop; then
-    stop lab126_gui >/dev/null 2>&1 || true
-  fi
-  usleep 1250000 2>/dev/null || sleep 2
-  trap cleanup EXIT INT TERM
-  GUI_STOPPED=1
 
+  # Prevent powerd idle screensaver and unload blanket screensaver/splash before pausing GUI
   if has_cmd lipc-set-prop; then
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload splash >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload screensaver >/dev/null 2>&1 || true
+  fi
+
+  # If Kindle's Java framework is already booted and warm, SIGSTOP it in RAM (0% CPU,
+  # >300 MB still free on Voyage) so handing off to Kindle Reader resumes in ~2 seconds!
+  if kaf_is_warm; then
+    logmsg "Kindle framework warm -> SIGSTOP pause mode (instant handoff ready)"
+    for _p in $GUI_PAUSE_PROCS; do
+      killall -STOP "$_p" 2>/dev/null || true
+    done
+    usleep 150000 2>/dev/null || true
+    GUI_MODE="paused"
+  else
+    logmsg "Kindle framework not warm -> ensuring lab126_gui stopped"
+    trap "" TERM
+    if has_cmd stop; then
+      stop lab126_gui >/dev/null 2>&1 || true
+    fi
+    usleep 800000 2>/dev/null || sleep 1
+    trap cleanup EXIT INT TERM
+    GUI_MODE="stopped"
   fi
 
   enable_pagepress
 }
 
-start_kindle_gui() {
-  if [ "$GUI_STOPPED" -eq 0 ]; then
+resume_kindle_gui() {
+  if [ "$GUI_MODE" = "none" ]; then
     return
   fi
+
   if has_cmd lipc-set-prop; then
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket load screensaver >/dev/null 2>&1 || true
   fi
-  if has_cmd start; then
-    cd / && start lab126_gui >/dev/null 2>&1 || true
+
+  if [ "$GUI_MODE" = "paused" ]; then
+    logmsg "resuming warm-paused Kindle GUI (SIGCONT)"
+    for _p in $GUI_RESUME_PROCS; do
+      killall -CONT "$_p" 2>/dev/null || true
+    done
+    if [ "$HANDOFF_KINDLE" -eq 0 ]; then
+      usleep 200000 2>/dev/null || true
+      if has_cmd lipc-set-prop; then
+        lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.home" >/dev/null 2>&1 || true
+      fi
+    else
+      # Minimal settle so awesome/winmgr and cvm are immediately ready for appmgrd start
+      # (never keep awesome frozen while cvm starts a booklet, or cvm's winmgr LIPC call times out).
+      usleep 50000 2>/dev/null || true
+    fi
+  else
+    logmsg "starting lab126_gui (cold start)"
+    if has_cmd start; then
+      cd / && start lab126_gui >/dev/null 2>&1 || true
+    fi
   fi
-  GUI_STOPPED=0
+
+  GUI_MODE="none"
 }
 
 pause_volumd() {
@@ -163,7 +223,7 @@ start_sleep_watcher() {
   _target_pid="$1"
   rm -f "$LWE_PIDFILE"
   # Pass -s 0 (infinite timeout; default lipc-wait-event timeout on FW 5.x is 30s!)
-  # Catches both Hall-sensor magnetic cover close and powerd goingToScreenSaver.
+  # Catches powerd goingToScreenSaver if triggered externally.
   if has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
     (
       lipc-wait-event -s 0 com.lab126.powerd goingToScreenSaver </dev/null >/dev/null 2>&1 &
@@ -204,38 +264,40 @@ cleanup() {
     CP_PID=""
   fi
 
-  # Flush /var/tmp debug log back to /mnt/us BEFORE resuming volumd / starting GUI
+  # Flush /var/tmp debug log back to /mnt/us BEFORE resuming volumd / GUI
   if [ "$DEBUG" -eq 1 ] && [ -f "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
     cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
     sync
   fi
 
-  # Stop bundled Dropbear on exit/USB handoff so no background daemon lingers
-  if [ -x /var/tmp/crosspoint-ssh-ctl.sh ]; then
+  # Stop bundled Dropbear on normal exit or USB handoff (keep alive during Kindle Reader handoff
+  # if the user explicitly enabled Wi-Fi SSH, since Dropbear runs entirely from /var/tmp).
+  if [ "$HANDOFF_KINDLE" -eq 0 ] && [ -x /var/tmp/crosspoint-ssh-ctl.sh ]; then
     /var/tmp/crosspoint-ssh-ctl.sh stop >/dev/null 2>&1 || true
   fi
 
   cd / || true
   resume_volumd
-
-  if has_cmd lipc-set-prop; then
-    lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
-  fi
-
-  start_kindle_gui
+  resume_kindle_gui
 
   rm -f "$RUNBIN" "$PIDFILE" "$LWE_PIDFILE" /var/tmp/crosspoint-voyage-launch.sh 2>/dev/null || true
 
-  # If exiting for Auto-USB Drive Mode, spawn the completely detached watcher AFTER
-  # lab126_gui and volumd are running and all /mnt/us references are closed.
+  # If exiting for Auto-USB Drive Mode or Kindle Reader Handoff, spawn the completely
+  # detached watcher AFTER Kindle GUI and volumd are running and all /mnt/us references are closed.
   if [ "$HANDOFF_USB" -eq 1 ] && [ -x "$HANDOFF_SCRIPT" ]; then
     if [ -x /usr/bin/setsid ]; then
       /usr/bin/setsid /bin/sh "$HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
     else
       /bin/sh "$HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
     fi
+  elif [ "$HANDOFF_KINDLE" -eq 1 ] && [ -x "$KINDLE_HANDOFF_SCRIPT" ]; then
+    if [ -x /usr/bin/setsid ]; then
+      /usr/bin/setsid /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
+    else
+      /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
+    fi
   else
-    rm -f "$HANDOFF_SCRIPT" 2>/dev/null || true
+    rm -f "$HANDOFF_SCRIPT" "$KINDLE_HANDOFF_SCRIPT" 2>/dev/null || true
   fi
 }
 
@@ -246,19 +308,12 @@ if [ "$DEBUG" -eq 1 ]; then
   logmsg "starting Voyage launcher (native=$NATIVE_BOOT)"
 fi
 
-if has_cmd lipc-set-prop && pidof powerd >/dev/null 2>&1; then
-  lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
-fi
-
-stop_kindle_gui
+suspend_kindle_gui
 pause_volumd
 
 # Real hardware suspend-to-RAM on Kindle Voyage (preserves CrossPoint sleep screen).
-# When lab126_gui is stopped, powerd remains in 'active' on button press, so avoid
-# wasting 2-3 seconds polling powerd before suspending (which caused wake presses
-# during that window to be missed). Only wait on powerd if it already entered
-# screenSaver/suspended (e.g. magnetic Hall-sensor cover close); otherwise suspend
-# immediately via /sys/power/state mem so the very first wake press resumes cleanly.
+# Linux's kernel freezer cleanly suspends and restores warm-paused (TASK_STOPPED)
+# processes in their exact paused state, so waking returns directly to CrossPoint.
 do_hardware_sleep() {
   sync
   # Explicitly cut frontlight power during sleep
@@ -272,7 +327,7 @@ do_hardware_sleep() {
 
   USE_DIRECT_MEM=1
   if has_cmd lipc-get-prop && has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
-    PSTATE="$(lipc-get-prop com.lab126.powerd state 2>/dev/null || true)"
+    PSTATE="$(lipc-get-prop -s com.lab126.powerd state 2>/dev/null || true)"
     logmsg "powerd state before sleep: $PSTATE"
     case "$PSTATE" in
       *[Ss]creen*[Ss]aver*|*[Ss]uspend*)
@@ -311,7 +366,7 @@ do_hardware_sleep() {
 
 cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
 
-# Main run / sleep-wake loop (USB handoff RC=43 exits cleanly into detached usb-handoff.sh)
+# Main run / sleep-wake loop (USB handoff RC=43, Kindle Reader handoff RC=46)
 while true; do
   if [ "$DEBUG" -eq 1 ]; then
     "$RUNBIN" >> "$TMPLOG" 2>&1 &
@@ -344,9 +399,16 @@ while true; do
     if [ -f "$BIN" ]; then
       cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" || true
     fi
-    if [ -f "$EXTDIR/bin/ssh-ctl.sh" ]; then
-      cp -pf "$EXTDIR/bin/ssh-ctl.sh" /var/tmp/crosspoint-ssh-ctl.sh && chmod 755 /var/tmp/crosspoint-ssh-ctl.sh || true
-    fi
+    for _pair in \
+      "ssh-ctl.sh:/var/tmp/crosspoint-ssh-ctl.sh" \
+      "usb-handoff.sh:/var/tmp/crosspoint-usb-handoff.sh" \
+      "kindle-handoff.sh:/var/tmp/crosspoint-kindle-handoff.sh"; do
+      _src="$EXTDIR/bin/${_pair%%:*}"
+      _dst="${_pair#*:}"
+      if [ -f "$_src" ]; then
+        cp -pf "$_src" "$_dst" && chmod 755 "$_dst" || true
+      fi
+    done
     usleep 150000 2>/dev/null || true
     continue
   fi
@@ -356,6 +418,12 @@ while true; do
     sync
     /sbin/reboot >/dev/null 2>&1 || reboot >/dev/null 2>&1 || true
     sleep 5
+    break
+  fi
+
+  if [ "$RC" -eq 46 ]; then
+    logmsg "handing off to detached Kindle Reader watcher"
+    HANDOFF_KINDLE=1
     break
   fi
 

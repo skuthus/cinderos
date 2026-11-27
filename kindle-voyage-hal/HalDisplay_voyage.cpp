@@ -394,7 +394,7 @@ void HalDisplay::begin() {
   const char *fbPath = std::getenv("CROSSPOINT_VOYAGE_FB");
   if (!fbPath || !*fbPath) fbPath = "/dev/fb0";
 
-  fbDev.fd = open(fbPath, O_RDWR);
+  fbDev.fd = open(fbPath, O_RDWR | O_CLOEXEC);
   if (fbDev.fd < 0) {
     std::fprintf(stderr, "[KV-DISP] %s unavailable (running headless / PGM dump mode)\n", fbPath);
     return;

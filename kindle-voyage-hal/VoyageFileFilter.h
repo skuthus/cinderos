@@ -2,6 +2,7 @@
 
 #include <FsHelpers.h>
 #include <HalStorage.h>
+#include "VoyageKindleBooks.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -116,6 +117,7 @@ inline bool isSkippedLibraryDir(const std::string_view relPath) {
 
 inline bool isAllowedLibraryExtension(const std::string_view path) {
   if (isEbookExtension(path)) return true;
+  if (kindle_voyage::kindle_books::isCatalogedKindleBook(path)) return true;
   if (!isShowAllFiles()) return false;
   return FsHelpers::hasTxtExtension(path) || FsHelpers::hasMarkdownExtension(path);
 }
@@ -135,6 +137,12 @@ inline bool shouldShowDirectory(const std::string& basepath, const char* dirName
 
 inline bool shouldShowFile(const std::string_view filename) {
   if (isEbookExtension(filename)) return true;
+  if (kindle_voyage::kindle_books::isKindleBookExtension(filename)) {
+    // Hide AppleDouble (._*) and .sdr metadata.kfx sidecar files.
+    if (!filename.empty() && filename.front() == '.') return false;
+    if (equalsLowerAscii(filename, "metadata.kfx")) return false;
+    return true;
+  }
   if (!isShowAllFiles()) return false;
   return FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasImageExtension(filename);
 }

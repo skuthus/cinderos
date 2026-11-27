@@ -18,6 +18,7 @@ Instead of replacing Amazon's locked bootloader or kernel, each target compiles 
 - **Frontlight:** Direct single-channel hardware frontlight control (`/sys/class/backlight/max77696-bl/brightness` & `powerd flIntensity`).
 - **Real Wi-Fi & Standalone SSH:** Real Kindle Voyage Wi-Fi scanning/connection backed by `wpa_cli -i wlan0` and `com.lab126.wifid`, plus a **self-contained static Dropbear v2025.87 Wi-Fi SSH server** (zero KOReader dependency) toggled directly inside **Settings → Network → Wi-Fi SSH Server**.
 - **Sleep, Auto-USB, Library Filter & Lifecycle:** Real hardware suspend-to-RAM (`/sys/power/state mem`) preserving CrossPoint's 300-PPI book-cover/custom sleep screens with instant first-press Power button wake, detached **Auto-USB Drive Mode** handoff on USB plug-in, clean ebook-only library & file filtering by default (hiding Kindle system folders, `.sdr` sidecars, logs, and screenshots — toggleable via **Settings → General → Show All Files**), and in-app **Restart CrossPoint / Exit to Kindle / Reboot Kindle** controls.
+- **Seamless Kindle Store Book Handoff:** Legitimately downloaded Amazon Kindle Store books (`.kfx` / `.azw3` / `.mobi` / `.tpz` cataloged in `/var/local/cc.db`) appear natively alongside your EPUBs in **Library**, **Home** (with official cover thumbnails), **Recent Books**, and **Files**, clearly marked with a right-aligned **`Kindle`** badge. Tapping a Kindle book shows a crisp **Loading Kindle book...** screen and hands off directly to Amazon's unmodified `com.lab126.booklet.reader` in ~2 seconds via **Warm-Pause** (`SIGSTOP`/`SIGCONT`, 0% CPU while reading in CrossPoint, zero DRM bypass); tapping **← Library / Home** inside Kindle Reader blanks cleanly and returns straight back to CrossPoint automatically.
 
 ### Controls (Kindle Voyage)
 
@@ -49,6 +50,7 @@ Place custom `.ttf` / `.otf` / `.ttc` font families under **`/mnt/us/.fonts/<Fam
        ├── dropbear
        ├── ssh-ctl.sh
        ├── usb-handoff.sh
+       ├── kindle-handoff.sh
        ├── autostart-ctl.sh
        └── inspect-voyage.sh
    ```
@@ -138,7 +140,8 @@ kindle-voyage-hal/                      # Kindle Voyage (1072x1448 @ 300 PPI, AR
 ├── ReaderToolbarUi_voyage.cpp          # 2x (48x48) reader bottom toolbar icons & hit targets
 ├── EpubReaderActivity_voyage.cpp       # 2x scaled margins + single-pass AA grayscale rendering
 ├── BootActivity_voyage.cpp / SleepActivity_voyage.cpp  # 2x (240x240) logos & non-overlapping labels
-├── SettingsActivity_voyage.cpp         # UI Font Size, Wi-Fi SSH toggle, Restart / Exit / Reboot
+├── SettingsActivity_voyage.cpp         # UI Font Size, Wi-Fi & SSH toggles, Restart / Exit / Reboot
+├── VoyageKindleBooks.h / VoyageKindleHandoff.cpp       # cc.db Kindle catalog, covers, & ~2s reader handoff
 └── voyage_main.cpp                     # Entry point, /mnt/us root, crash logger, sleep/USB hooks
 
 kindle3-hal/                            # Kindle Keyboard 3 (600x800 @ 167 PPI, ARMv5TE)

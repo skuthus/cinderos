@@ -235,7 +235,7 @@ void openEvdevDevices() {
   for (int idx = 0; idx < 8; ++idx) {
     char path[32];
     std::snprintf(path, sizeof(path), "/dev/input/event%d", idx);
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) continue;
 
     char name[128] = {};
@@ -271,6 +271,10 @@ void openEvdevDevices() {
     node.isPowerKey = isPower;
 
     if (isTouch) {
+      // Grab touch input exclusively so Xorg never queues ghost taps while Kindle UI is warm-paused.
+      if (ioctl(fd, EVIOCGRAB, 1) != 0) {
+        std::fprintf(stderr, "[KV-INPUT] warning: EVIOCGRAB failed on %s\n", path);
+      }
       struct input_absinfo absX{}, absY{};
       const int codeX = testBit(absBits, ABS_MT_POSITION_X) ? ABS_MT_POSITION_X : ABS_X;
       const int codeY = testBit(absBits, ABS_MT_POSITION_Y) ? ABS_MT_POSITION_Y : ABS_Y;
@@ -282,12 +286,16 @@ void openEvdevDevices() {
         node.absMinY = absY.minimum;
         node.absMaxY = absY.maximum;
       }
-      std::fprintf(stderr, "[KV-INPUT] touch %s (%s) X=[%d..%d] Y=[%d..%d]\n", path, name,
+      std::fprintf(stderr, "[KV-INPUT] touch %s (%s) X=[%d..%d] Y=[%d..%d] (grabbed)\n", path, name,
                    node.absMinX, node.absMaxX, node.absMinY, node.absMaxY);
     } else if (isPower) {
       std::fprintf(stderr, "[KV-INPUT] power key %s (%s)\n", path, name);
     } else {
-      std::fprintf(stderr, "[KV-INPUT] keypad %s (%s)\n", path, name);
+      // Grab PagePress bezel buttons exclusively while CrossPoint owns the screen.
+      if (ioctl(fd, EVIOCGRAB, 1) != 0) {
+        std::fprintf(stderr, "[KV-INPUT] warning: EVIOCGRAB failed on %s\n", path);
+      }
+      std::fprintf(stderr, "[KV-INPUT] keypad %s (%s) (grabbed)\n", path, name);
     }
 
     evdevNodes.push_back(node);

@@ -495,7 +495,10 @@ UIIcon UITheme::getFileIcon(const std::string& filename) {
   if (filename.back() == '/') {
     return Folder;
   }
-  if (FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename)) {
+  if (FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
+      FsHelpers::checkFileExtension(filename, ".kfx") || FsHelpers::checkFileExtension(filename, ".azw3") ||
+      FsHelpers::checkFileExtension(filename, ".azw") || FsHelpers::checkFileExtension(filename, ".mobi") ||
+      FsHelpers::checkFileExtension(filename, ".prc")) {
     return Book;
   }
   if (FsHelpers::hasTxtExtension(filename) || FsHelpers::hasMarkdownExtension(filename)) {

@@ -258,6 +258,7 @@ VOYAGE_HAL_CPP := \
 	$(VOYAGE_HAL)/HalGPIO_voyage.cpp \
 	$(VOYAGE_HAL)/HalFrontlight_voyage.cpp \
 	$(VOYAGE_HAL)/HalWiFi_voyage.cpp \
+	$(VOYAGE_HAL)/VoyageKindleHandoff.cpp \
 	$(VOYAGE_HAL)/voyage_main.cpp
 
 VOYAGE_APP_CPP := $(filter-out \
@@ -342,20 +343,44 @@ $(VOYAGE_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp
 	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle_voyage::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-# Inject Kindle Voyage ebook-only Library & File Browser filter (toggled by Settings -> General -> Show All Files)
-$(VOYAGE_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(VOYAGE_HAL)/VoyageFileFilter.h
+# Inject Kindle Voyage ebook-only Library & File Browser filter + cc.db Kindle book metadata & handoff
+$(VOYAGE_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(VOYAGE_HAL)/VoyageFileFilter.h $(VOYAGE_HAL)/VoyageKindleBooks.h
 	@mkdir -p $(dir $@)
 	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "VoyageFileFilter.h"@' \
 	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle_voyage::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@const bool extractionExpected = st\.readMetadata && (FsHelpers::hasEpubExtension(name) || isXtc);@const bool extractionExpected = st.readMetadata \&\& (FsHelpers::hasEpubExtension(name) || isXtc || kindle_voyage::kindle_books::isKindleBookExtension(name));@' \
+	    -e 's@Epub epub(fullPath, CACHE_DIR);@if (kindle_voyage::kindle_books::isKindleBookExtension(fullPath)) { loaded = kindle_voyage::kindle_books::lookupMetadata(fullPath, bookTitle, author); } else { Epub epub(fullPath, CACHE_DIR);@' \
+	    -e 's@loaded = epub\.loadMetadata(bookTitle, author);@loaded = epub.loadMetadata(bookTitle, author); }@' \
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle_voyage::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(VOYAGE_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(VOYAGE_HAL)/VoyageFileFilter.h
+$(VOYAGE_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(VOYAGE_HAL)/VoyageFileFilter.h $(VOYAGE_HAL)/VoyageKindleBooks.h
 	@mkdir -p $(dir $@)
 	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "VoyageFileFilter.h"@' \
 	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle_voyage::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
 	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle_voyage::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
-	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' \
+	    -e 's@item\.icon = listIconFor(UITheme::getFileIcon(entry));@item.icon = listIconFor(UITheme::getFileIcon(entry)); if (kindle_voyage::kindle_books::isKindleBookExtension(entry)) item.value = "Kindle";@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Show crisp "Kindle" badge on Kindle-format books in Library (Title, Author, Recent, Search)
+$(VOYAGE_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp $(VOYAGE_HAL)/VoyageKindleBooks.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryListActivity.h"@#include "LibraryListActivity.h"\n#include "VoyageKindleBooks.h"@' \
+	    -e 's@if (!groupsCollapsed && !rowFile\.empty()) item\.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);@if (!groupsCollapsed \&\& !rowFile.empty()) { item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32); if (kindle_voyage::kindle_books::isKindleBookExtension(rowFile)) item.value = "Kindle"; }@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Route Kindle-format books (.kfx/.azw3/.azw/.mobi/.prc) to seamless Kindle Reader handoff
+$(VOYAGE_BUILD)/$(CP)/src/activities/ActivityManager.o: $(CP)/src/activities/ActivityManager.cpp $(VOYAGE_HAL)/VoyageKindleBooks.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "ActivityManager.h"@#include "ActivityManager.h"\n#include "VoyageKindleBooks.h"@' \
+	    -e 's@if (FsHelpers::hasImageExtension(path)) {@if (kindle_voyage::kindle_books::isKindleBookExtension(path)) { kindle_voyage::kindle_handoff::openInKindleReader(renderer, path); return; } if (FsHelpers::hasImageExtension(path)) {@' $< > $@.gen.cpp && \
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Render Kindle Store book cover art in CrossPoint Home Cover Grid & Recent Books
+$(VOYAGE_BUILD)/$(CP)/src/activities/home/HomeActivity.o: $(CP)/src/activities/home/HomeActivity.cpp $(VOYAGE_HAL)/VoyageKindleBooks.h
+	@mkdir -p $(dir $@)
+	python3 -c 'import sys; s = open(sys.argv[1]).read(); s = s.replace("#include \"HomeActivity.h\"", "#include \"HomeActivity.h\"\n#include \"VoyageKindleBooks.h\"", 1); a = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n      auto xtc = makeUniqueNoThrow<Xtc>(book.path, \"/.crosspoint\");"; b = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n      book.coverBmpPath = kindle_voyage::kindle_books::getThumbBmpPath(book.path);\n    " + a; c = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n    auto xtc = makeUniqueNoThrow<Xtc>(book.path, \"/.crosspoint\");"; d = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n    book.coverBmpPath = kindle_voyage::kindle_books::getThumbBmpPath(book.path);\n    if (kindle_voyage::kindle_books::generateThumbBmp(book.path, height)) return;\n  " + c; e = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n          // Handle XTC file"; f = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n          if (kindle_voyage::kindle_books::generateThumbBmp(book.path, thumbHeight)) { coverRendered = false; requestUpdate(); }\n        " + e; assert a in s and c in s and e in s, "HomeActivity hook mismatch"; s = s.replace(a, b, 1).replace(c, d, 1).replace(e, f, 1); open(sys.argv[2], "w").write(s)' $< $@.gen.cpp && \
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(VOYAGE_BUILD)/%.o: %.cpp
