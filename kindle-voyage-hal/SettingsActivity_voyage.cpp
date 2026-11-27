@@ -254,6 +254,10 @@ void SettingsActivity::rebuildSettings() {
     SettingInfo kindleBooksToggle = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
     kindleBooksToggle.key = "voyageShowKindleBooks";
     settings.push_back(std::move(kindleBooksToggle));
+
+    SettingInfo kindleStoreAction = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+    kindleStoreAction.key = "voyageOpenKindleStore";
+    settings.push_back(std::move(kindleStoreAction));
   }
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
@@ -323,6 +327,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Text Contrast";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageShowKindleBooks") == 0) {
       item.label = "Show Kindle Books";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "voyageOpenKindleStore") == 0) {
+      item.label = "Open Kindle Store";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageShowAllFiles") == 0) {
       item.label = "Show All Files";
     } else if (settings[i].key && std::strcmp(settings[i].key, "voyageRestartCrossPoint") == 0) {
@@ -412,6 +418,12 @@ void SettingsActivity::toggleSelectedSetting() {
     kindle_voyage::file_filter::setShowKindleBooks(nextVal);
     library::markLibraryIndexDirty();
     requestUpdate();
+    return;
+  }
+
+  // Seamless handoff to Amazon's native Kindle Store (returns automatically to CrossPoint on exit)
+  if (setting.key && std::strcmp(setting.key, "voyageOpenKindleStore") == 0) {
+    kindle_voyage::kindle_handoff::openKindleStore(renderer);
     return;
   }
 

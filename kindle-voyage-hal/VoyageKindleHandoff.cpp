@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <HalStorage.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 
 #include <cstdio>
@@ -73,6 +74,34 @@ void openInKindleReader(GfxRenderer& renderer, const std::string& relPath) {
   }
 
   LOG_INF("KHD", "Handing off to Kindle Reader: %s (exit 46)", fullPath.c_str());
+  std::fflush(stderr);
+  sync();
+  _exit(46);
+}
+
+void openKindleStore(GfxRenderer& renderer) {
+  // Clear openEpubPath so returning from Store lands cleanly on CrossPoint Home,
+  // and mark the library index dirty so any newly downloaded Kindle Store books
+  // appear automatically in CrossPoint's Library upon return.
+  APP_STATE.openEpubPath.clear();
+  APP_STATE.saveToFile();
+  SETTINGS.saveToFile();
+  library::markLibraryIndexDirty();
+
+  display.setInverted(false);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  renderer.clearScreen(0xFF);
+  const int h = renderer.getScreenHeight();
+  renderer.drawCenteredText(UI_12_FONT_ID, h / 2 - 20, "Loading Kindle Store...", true, EpdFontFamily::BOLD);
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  display.deepSleep();
+
+  if (FILE* f = std::fopen("/var/tmp/crosspoint-kindle-open.txt", "w")) {
+    std::fprintf(f, "app://com.lab126.store\n");
+    std::fclose(f);
+  }
+
+  LOG_INF("KHD", "Handing off to Kindle Store (exit 46)");
   std::fflush(stderr);
   sync();
   _exit(46);

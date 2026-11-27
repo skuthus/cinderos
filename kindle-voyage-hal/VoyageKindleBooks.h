@@ -271,4 +271,5 @@ inline bool generateThumbBmp(const std::string_view path, int height) {
 class GfxRenderer;
 namespace kindle_voyage::kindle_handoff {
 void openInKindleReader(GfxRenderer& renderer, const std::string& relPath);
+void openKindleStore(GfxRenderer& renderer);
 }

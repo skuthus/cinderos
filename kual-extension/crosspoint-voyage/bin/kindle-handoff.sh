@@ -75,18 +75,26 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-BOOK_PATH=""
+TARGET=""
 if [ -f "$OPEN_FILE" ]; then
-  BOOK_PATH="$(head -n 1 "$OPEN_FILE" 2>/dev/null | tr -d '\r\n')"
+  TARGET="$(head -n 1 "$OPEN_FILE" 2>/dev/null | tr -d '\r\n')"
   rm -f "$OPEN_FILE"
 fi
 
-if [ -z "$BOOK_PATH" ] || [ ! -f "$BOOK_PATH" ]; then
-  logmsg "no valid book path to open ('$BOOK_PATH'); exiting"
-  exit 0
-fi
+IS_APP_URI=0
+case "$TARGET" in
+  app://*)
+    IS_APP_URI=1
+    ;;
+  *)
+    if [ -z "$TARGET" ] || [ ! -f "$TARGET" ]; then
+      logmsg "no valid handoff target ('$TARGET'); exiting"
+      exit 0
+    fi
+    ;;
+esac
 
-logmsg "starting Kindle Reader handoff for: $BOOK_PATH"
+logmsg "starting Kindle handoff for: $TARGET (is_app=$IS_APP_URI)"
 
 # Percent-encode path for file:// URI while preserving '/'
 url_encode_path() {
@@ -140,41 +148,73 @@ else
   sleep 1
 fi
 
-# Phase 2: Open the exact book directly in Amazon's Kindle Reader.
+# Phase 2: Open the exact book (com.lab126.booklet.reader) or Kindle app (e.g. Store).
 # Keep awesome & cvm running together so cvm's winmgr LIPC queries never time out.
-ENC_PATH="$(url_encode_path "$BOOK_PATH")"
-URI_ENC="file://${ENC_PATH}"
-URI_RAW="file://${BOOK_PATH}"
-logmsg "launching reader via appmgrd start: $URI_ENC"
-lipc-set-prop -s com.lab126.appmgrd start "$URI_ENC" >/dev/null 2>&1 || true
-
-READER_OPEN=0
+TARGET_OPEN=0
 TRY=0
-while [ "$TRY" -lt 80 ]; do
-  ACTIVE_APP="$(get_active_app)"
-  case "$ACTIVE_APP" in
-    com.lab126.booklet.reader*)
-      READER_OPEN=1
-      logmsg "booklet.reader active after $((TRY / 4)).$(((TRY % 4) * 25))s!"
-      break
-      ;;
-  esac
-  if [ "$TRY" -eq 16 ]; then
-    logmsg "retrying with encoded file:// URI"
-    lipc-set-prop -s com.lab126.appmgrd start "$URI_ENC" >/dev/null 2>&1 || true
-  elif [ "$TRY" -eq 36 ]; then
-    logmsg "retrying with raw file:// URI"
-    lipc-set-prop -s com.lab126.appmgrd start "$URI_RAW" >/dev/null 2>&1 || true
-  elif [ "$TRY" -eq 56 ]; then
-    logmsg "retrying with app://com.lab126.booklet.reader URI"
-    lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.reader${ENC_PATH}" >/dev/null 2>&1 || true
-  fi
-  usleep 250000 2>/dev/null || sleep 1
-  TRY=$((TRY + 1))
-done
 
-if [ "$READER_OPEN" -ne 1 ]; then
-  logmsg "booklet.reader did not become active (activeApp=$ACTIVE_APP); leaving user in Kindle OS"
+if [ "$IS_APP_URI" -eq 1 ]; then
+  logmsg "launching Kindle app via appmgrd start: $TARGET"
+  lipc-set-prop -s com.lab126.appmgrd start "$TARGET" >/dev/null 2>&1 || true
+
+  while [ "$TRY" -lt 80 ]; do
+    ACTIVE_APP="$(get_active_app)"
+    case "$ACTIVE_APP" in
+      com.lab126.store*|com.lab126.booklet.store*|com.lab126.booklet.reader*)
+        TARGET_OPEN=1
+        logmsg "Kindle app active ($ACTIVE_APP) after $((TRY / 4)).$(((TRY % 4) * 25))s!"
+        break
+        ;;
+    esac
+    if [ "$TRY" -eq 16 ]; then
+      logmsg "retrying store launch with app://com.lab126.booklet.store"
+      lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.store" >/dev/null 2>&1 || true
+    elif [ "$TRY" -eq 36 ]; then
+      # Fallback: query appreg.db for exact registered store app id on this firmware
+      if [ -x /usr/bin/sqlite3 ] && [ -r /var/local/appreg.db ]; then
+        STORE_ID="$(/usr/bin/sqlite3 /var/local/appreg.db "SELECT handlerId FROM properties WHERE handlerId LIKE '%store%' LIMIT 1;" 2>/dev/null || true)"
+        if [ -n "$STORE_ID" ]; then
+          logmsg "retrying store launch with discovered handler: app://${STORE_ID}"
+          lipc-set-prop -s com.lab126.appmgrd start "app://${STORE_ID}" >/dev/null 2>&1 || true
+        fi
+      fi
+    fi
+    usleep 250000 2>/dev/null || sleep 1
+    TRY=$((TRY + 1))
+  done
+else
+  ENC_PATH="$(url_encode_path "$TARGET")"
+  URI_ENC="file://${ENC_PATH}"
+  URI_RAW="file://${TARGET}"
+  logmsg "launching reader via appmgrd start: $URI_ENC"
+  lipc-set-prop -s com.lab126.appmgrd start "$URI_ENC" >/dev/null 2>&1 || true
+
+  while [ "$TRY" -lt 80 ]; do
+    ACTIVE_APP="$(get_active_app)"
+    case "$ACTIVE_APP" in
+      com.lab126.booklet.reader*)
+        TARGET_OPEN=1
+        logmsg "booklet.reader active after $((TRY / 4)).$(((TRY % 4) * 25))s!"
+        break
+        ;;
+    esac
+    if [ "$TRY" -eq 16 ]; then
+      logmsg "retrying with encoded file:// URI"
+      lipc-set-prop -s com.lab126.appmgrd start "$URI_ENC" >/dev/null 2>&1 || true
+    elif [ "$TRY" -eq 36 ]; then
+      logmsg "retrying with raw file:// URI"
+      lipc-set-prop -s com.lab126.appmgrd start "$URI_RAW" >/dev/null 2>&1 || true
+    elif [ "$TRY" -eq 56 ]; then
+      logmsg "retrying with app://com.lab126.booklet.reader URI"
+      lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.reader${ENC_PATH}" >/dev/null 2>&1 || true
+    fi
+    usleep 250000 2>/dev/null || sleep 1
+    TRY=$((TRY + 1))
+  done
+fi
+
+if [ "$TARGET_OPEN" -ne 1 ]; then
+  logmsg "Kindle target did not become active (activeApp=$ACTIVE_APP); leaving user in Kindle OS"
   exit 0
 fi
 
@@ -213,11 +253,11 @@ while true; do
         sleep 1
       fi
 
-      # Verify we truly left booklet.reader (guard against any spurious event)
+      # Verify we truly left booklet.reader / Kindle Store (guard against any spurious event)
       CUR="$(get_active_app)"
       case "$CUR" in
-        com.lab126.booklet.reader*)
-          logmsg "still in booklet.reader; resuming pillowd and continuing watch"
+        com.lab126.booklet.reader*|com.lab126.store*|com.lab126.booklet.store*)
+          logmsg "still in $CUR; resuming pillowd and continuing watch"
           unfreeze_ui
           continue
           ;;
