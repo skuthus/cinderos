@@ -60,6 +60,10 @@ echo "1" > "$ATTEMPTS_FILE" 2>/dev/null || true
 # Step 4: Stop boot progressbar & unlock input devices
 if [ -f /etc/rc.d/functions ]; then
   . /etc/rc.d/functions
+  # Clear RCS_FLAGS_SYSTEM_STARTUP in /proc/bd/rcs_flags (without calling mntroot_ro)
+  # so BOTH update_boot_progress() and set_boot_progress() in /etc/rc.d/functions become
+  # silent no-ops for all remaining S02..S98 services (never painting over CrossPoint).
+  platform_startup_end >/dev/null 2>&1 || true
   [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
   clear_progressbar >/dev/null 2>&1 || true
   wake_screen >/dev/null 2>&1 || true

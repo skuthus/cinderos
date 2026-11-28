@@ -48,6 +48,10 @@
 #include "fontIds.h"
 #include "util/PluginEvents.h"
 
+namespace kindle3::progress {
+void flushPending();
+}
+
 namespace fui = freeink::ui;
 
 namespace {
@@ -282,6 +286,7 @@ void SettingsActivity::rebuildSettings() {
     addK3GeneralAction("k3RestartCrossPoint");
     addK3GeneralAction("k3ExitToKindle");
     addK3GeneralAction("k3RebootKindle");
+    addK3GeneralAction("k3PowerDown");
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
@@ -334,6 +339,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Exit to Kindle";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3RebootKindle") == 0) {
       item.label = "Reboot Kindle";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3PowerDown") == 0) {
+      item.label = "Power Down";
     } else {
       item.label = I18N.get(settings[i].nameId);
     }
@@ -470,9 +477,30 @@ void SettingsActivity::toggleSelectedSetting() {
     static constexpr const char* kOpts[] = {"Reboot Kindle", "Cancel"};
     optionPopup.show("Reboot Kindle 3?", kOpts, 2, 1, [](int idx) {
       if (idx != 0) return;
+      kindle3::progress::flushPending();
       SETTINGS.saveToFile();
       sync();
       _exit(45);
+    });
+    requestUpdate();
+    return;
+  }
+  if (setting.key && std::strcmp(setting.key, "k3PowerDown") == 0) {
+    static constexpr const char* kOpts[] = {"Power Down", "Cancel"};
+    optionPopup.show("Power down Kindle 3?", kOpts, 2, 1, [this](int idx) {
+      if (idx != 0) return;
+      kindle3::progress::flushPending();
+      SETTINGS.saveToFile();
+      {
+        RenderLock lock;
+        renderer.clearScreen();
+        renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, "Powering off...", true,
+                                  EpdFontFamily::BOLD);
+        renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+        display.waitRefreshComplete();
+      }
+      sync();
+      _exit(46);
     });
     requestUpdate();
     return;

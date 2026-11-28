@@ -64,16 +64,17 @@ case "$1" in
        && [ ! -f /mnt/us/extensions/crosspoint/disable_autostart ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/native-boot.sh ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; then
-      [ -f /etc/rc.d/functions ] && . /etc/rc.d/functions
-      [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
-      [ -f /sys/devices/platform/eink_fb.0/progressbar ] && echo 101 > /sys/devices/platform/eink_fb.0/progressbar 2>/dev/null || true
       # Signal early-boot launch.sh that stock rc5.d (dbus, powerd, cmd, volumd) is ready
       touch /var/tmp/crosspoint-rc5-ready 2>/dev/null || true
-      # If S01crosspoint-early already launched CrossPoint, avoid starting a duplicate
+      # If S01crosspoint-early already launched CrossPoint, avoid touching einkfb/progressbar
       _pid="$(cat /var/tmp/crosspoint.pid 2>/dev/null || true)"
       if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
         exit 0
       fi
+      [ -f /etc/rc.d/functions ] && . /etc/rc.d/functions
+      platform_startup_end >/dev/null 2>&1 || true
+      [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
+      [ -f /sys/devices/platform/eink_fb.0/progressbar ] && echo 101 > /sys/devices/platform/eink_fb.0/progressbar 2>/dev/null || true
       /bin/sh /mnt/us/extensions/crosspoint/bin/native-boot.sh >/dev/null 2>&1 &
       exit 0
     else
@@ -100,8 +101,9 @@ case "$1" in
        && [ ! -f /mnt/us/extensions/crosspoint/disable_autostart ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/native-boot.sh ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; then
-      # Suppress Kindle boot progressbar immediately so S02..S94 never paint over CrossPoint
+      # Suppress Kindle boot progressbar immediately so S02..S98 never paint over CrossPoint
       [ -f /etc/rc.d/functions ] && . /etc/rc.d/functions
+      platform_startup_end >/dev/null 2>&1 || true
       [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
       [ -f /sys/devices/platform/eink_fb.0/progressbar ] && echo 101 > /sys/devices/platform/eink_fb.0/progressbar 2>/dev/null || true
       /bin/sh /mnt/us/extensions/crosspoint/bin/native-boot.sh --early >/dev/null 2>&1 &

@@ -624,5 +624,26 @@ while true; do
     exit 0
   fi
 
+  if [ "$RC" -eq 46 ]; then
+    # Clean full hardware power-off (runlevel 0 -> /etc/rc0.d/ -> PMIC cutoff).
+    restore_cpu_governor
+    restore_background_daemons
+    if [ "$VOLUMD_STOPPED" -eq 1 ] || [ -f "$VOLUMD_FLAG" ]; then
+      killall -CONT volumd 2>/dev/null || true
+      VOLUMD_STOPPED=0
+      rm -f "$VOLUMD_FLAG" 2>/dev/null || true
+    fi
+    NATIVE_BOOT=0
+    FRAMEWORK_STOPPED=0
+    CVM_STOPPED=0
+    cd / || true
+    sync
+    # Clear e-ink display cleanly before PMIC power-off (matches stock Kindle 3 blank power-off screen)
+    has_cmd eips && eips -c >/dev/null 2>&1 || true
+    poweroff >/dev/null 2>&1 || /sbin/poweroff >/dev/null 2>&1 || halt -p >/dev/null 2>&1 || true
+    sleep 10
+    exit 0
+  fi
+
   break
 done
