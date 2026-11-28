@@ -11,6 +11,7 @@
 #include "Arduino.h"
 #include "HalDisplay.h"
 #include "HalGPIO.h"
+#include "Kindle3Radio.h"
 #include "SimulatorLifecycle.h"
 
 extern void setup();
@@ -21,6 +22,10 @@ extern std::atomic<bool> quitRequested;
 
 namespace kindle3::input {
 void waitForEvents(int timeoutMs);
+bool isBackgroundWorkPending();
+}
+namespace kindle3::progress {
+void flushPending();
 }
 
 namespace {
@@ -146,6 +151,9 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
 
   setup();
+  std::thread([] { kindle3::radio::applySavedRadioPreference(); }).detach();
+
+  unsigned long lastActiveMs = millis();
 
   while (!display.shouldQuit()) {
     gpio.beginFrame();
@@ -154,16 +162,28 @@ int main(int argc, char **argv) {
       externalSleepRequested = 0;
       std::fprintf(stderr, "[K3-POWER] received SIGUSR1 from powerd, entering sleep\n");
       std::fflush(stderr);
+      kindle3::progress::flushPending();
       enterDeepSleep(false);
       break;
     }
     if (gpio.consumeSimulatorSleepRequest()) {
+      kindle3::progress::flushPending();
       enterDeepSleep(false);
       break;
     }
     display.presentIfNeeded();
-    kindle3::input::waitForEvents(15);
+    const unsigned long now = millis();
+    if (gpio.rawInputActive() || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasHomeKeyPressed() ||
+        gpio.wasUsbStateChanged()) {
+      lastActiveMs = now;
+    }
+    // Keep 15ms poll cadence while buttons are active, shortly after input, or while
+    // chapter builds / next-page pre-render are pending; otherwise sleep 250ms in kernel
+    // poll() (waking in <0.1ms on any button interrupt) for ~16x fewer idle CPU wakeups.
+    const bool busy = (now - lastActiveMs) < 600 || kindle3::input::isBackgroundWorkPending();
+    kindle3::input::waitForEvents(busy ? 15 : 250);
   }
 
+  kindle3::progress::flushPending();
   _exit(SimulatorLifecycle::exitCode());
 }

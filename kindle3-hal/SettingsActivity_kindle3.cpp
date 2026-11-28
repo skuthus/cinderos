@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 
 #include "AboutActivity.h"
 #include "BleSettingsActivity.h"
@@ -20,6 +21,10 @@
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
+#include "Kindle3FileFilter.h"
+#include "Kindle3PageCache.h"
+#include "Kindle3Radio.h"
+#include "Kindle3TextTone.h"
 #include "KindleUiFontSize.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -109,7 +114,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
 }
 
 // Device-only action rows added per section, beyond the shared list.
-constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+constexpr size_t EXTRA_ROWS_PER_SECTION = 12;
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -141,6 +146,31 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
+  if (section == SettingsSection::Reader) {
+    SettingInfo weightSetting = SettingInfo::DynamicEnum(
+        StrId::STR_NONE_OPT, {}, []() -> uint8_t { return kindle3::text_tone::getWeight(); },
+        [this](uint8_t idx) {
+          if (idx >= kindle3::text_tone::kWeightCount) return;
+          if (idx == kindle3::text_tone::getWeight()) return;
+          RenderLock lock;
+          kindle3::text_tone::setWeight(idx);
+          kindle3::fonts::reloadReaderFontsForWeight(renderer);
+        },
+        "k3FontWeight", StrId::STR_CAT_READER);
+    weightSetting.enumStringValues = kindle3::text_tone::weightOptionLabels();
+    settings.push_back(std::move(weightSetting));
+
+    SettingInfo contrastSetting = SettingInfo::DynamicEnum(
+        StrId::STR_NONE_OPT, {}, []() -> uint8_t { return kindle3::text_tone::getContrast(); },
+        [](uint8_t idx) {
+          if (idx >= kindle3::text_tone::kContrastCount) return;
+          kindle3::text_tone::setContrast(idx);
+          kindle3::page_cache::invalidate();
+        },
+        "k3TextContrast", StrId::STR_CAT_READER);
+    contrastSetting.enumStringValues = kindle3::text_tone::contrastOptionLabels();
+    settings.push_back(std::move(contrastSetting));
+  }
   if (section == SettingsSection::Controls) {
     if (controlsGroup == ControlsGroup::Root) {
       if (BoardConfig::hasHomeKey()) {
@@ -219,6 +249,11 @@ void SettingsActivity::rebuildSettings() {
 
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
+  if (section == SettingsSection::Network) {
+    SettingInfo wifiToggle = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+    wifiToggle.key = "k3WifiToggle";
+    settings.push_back(std::move(wifiToggle));
+  }
   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
   if (bleturner::status().compiledIn) {
     addAction(SettingsSection::Network, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
@@ -234,6 +269,19 @@ void SettingsActivity::rebuildSettings() {
   if (!BoardConfig::isPicco()) {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
+  }
+  if (section == SettingsSection::General) {
+    auto addK3GeneralAction = [this](const char* key) {
+      SettingInfo s = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+      s.key = key;
+      settings.push_back(std::move(s));
+    };
+    addK3GeneralAction("k3ShowAllFiles");
+    addK3GeneralAction("k3ParallelBoot");
+    addK3GeneralAction("k3UsbDriveMode");
+    addK3GeneralAction("k3RestartCrossPoint");
+    addK3GeneralAction("k3ExitToKindle");
+    addK3GeneralAction("k3RebootKindle");
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
@@ -268,6 +316,24 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "UI Font Size";
     } else if (settings[i].key && std::strcmp(settings[i].key, "onScreenKeyboard") == 0) {
       item.label = "On-Screen Keyboard";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3FontWeight") == 0) {
+      item.label = "Font Weight";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3TextContrast") == 0) {
+      item.label = "Text Contrast";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3WifiToggle") == 0) {
+      item.label = "Wi-Fi";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ShowAllFiles") == 0) {
+      item.label = "Show All Files";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ParallelBoot") == 0) {
+      item.label = "Parallel Boot";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3UsbDriveMode") == 0) {
+      item.label = "USB Drive Mode";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3RestartCrossPoint") == 0) {
+      item.label = "Restart CrossPoint";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ExitToKindle") == 0) {
+      item.label = "Exit to Kindle";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3RebootKindle") == 0) {
+      item.label = "Reboot Kindle";
     } else {
       item.label = I18N.get(settings[i].nameId);
     }
@@ -326,6 +392,92 @@ void SettingsActivity::toggleSelectedSetting() {
   }
 
   const auto& setting = settings[selectedSetting];
+
+  // Hardware Wi-Fi radio On/Off toggle (Settings -> Network)
+  if (setting.key && std::strcmp(setting.key, "k3WifiToggle") == 0) {
+    const bool nextOn = !kindle3::radio::isRadioEnabled();
+    kindle3::radio::setRadioEnabled(nextOn);
+    requestUpdate();
+    return;
+  }
+
+  // Toggle showing non-ebook formats & Kindle system folders in Library / File Browser
+  if (setting.key && std::strcmp(setting.key, "k3ShowAllFiles") == 0) {
+    const bool nextVal = !kindle3::file_filter::isShowAllFiles();
+    kindle3::file_filter::setShowAllFiles(nextVal);
+    library::markLibraryIndexDirty();
+    requestUpdate();
+    return;
+  }
+
+  // Toggle Early Parallel Boot (launches CrossPoint at S01 while stock rc5.d boots in background)
+  if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
+    const bool currentlyOn = (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0);
+    if (currentlyOn) {
+      static constexpr const char* kOpts[] = {"Disable Parallel Boot", "Cancel"};
+      optionPopup.show("Disable Early Parallel Boot?", kOpts, 2, 0, [this](int idx) {
+        if (idx != 0) return;
+        std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh disable-early >/dev/null 2>&1");
+        requestUpdate();
+      });
+    } else {
+      static constexpr const char* kOpts[] = {"Enable Parallel Boot", "Cancel"};
+      optionPopup.show("Start CrossPoint Early (S01)?", kOpts, 2, 0, [this](int idx) {
+        if (idx != 0) return;
+        std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh enable-early >/dev/null 2>&1");
+        requestUpdate();
+      });
+    }
+    requestUpdate();
+    return;
+  }
+
+  // Direct USB Drive Mode & power/lifecycle controls (Settings -> General)
+  if (setting.key && std::strcmp(setting.key, "k3UsbDriveMode") == 0) {
+    static constexpr const char* kOpts[] = {"Enter USB Mode", "Cancel"};
+    optionPopup.show("Enter USB Drive Mode?", kOpts, 2, 0, [](int idx) {
+      if (idx != 0) return;
+      SETTINGS.saveToFile();
+      sync();
+      _exit(43);
+    });
+    requestUpdate();
+    return;
+  }
+  if (setting.key && std::strcmp(setting.key, "k3RestartCrossPoint") == 0) {
+    static constexpr const char* kOpts[] = {"Restart CrossPoint", "Cancel"};
+    optionPopup.show("Restart CrossPoint?", kOpts, 2, 0, [](int idx) {
+      if (idx != 0) return;
+      SETTINGS.saveToFile();
+      sync();
+      _exit(44);
+    });
+    requestUpdate();
+    return;
+  }
+  if (setting.key && std::strcmp(setting.key, "k3ExitToKindle") == 0) {
+    static constexpr const char* kOpts[] = {"Exit to Kindle", "Cancel"};
+    optionPopup.show("Exit CrossPoint to Kindle OS?", kOpts, 2, 0, [](int idx) {
+      if (idx != 0) return;
+      SETTINGS.saveToFile();
+      sync();
+      _exit(0);
+    });
+    requestUpdate();
+    return;
+  }
+  if (setting.key && std::strcmp(setting.key, "k3RebootKindle") == 0) {
+    static constexpr const char* kOpts[] = {"Reboot Kindle", "Cancel"};
+    optionPopup.show("Reboot Kindle 3?", kOpts, 2, 1, [](int idx) {
+      if (idx != 0) return;
+      SETTINGS.saveToFile();
+      sync();
+      _exit(45);
+    });
+    requestUpdate();
+    return;
+  }
+
   const bool sleepScreenChanged = setting.valuePtr == &CrossPointSettings::sleepScreen;
   const bool quickResumeTimeoutChanged = setting.valuePtr == &CrossPointSettings::quickResumeSleepScreen;
 
@@ -369,7 +521,16 @@ void SettingsActivity::toggleSelectedSetting() {
         rebuildSettings();
       };
       if (!setting.enumStringValues.empty()) {
-        optionPopup.show(setting.nameId, setting.enumStringValues, cur, std::move(onSelect));
+        if (setting.key &&
+            (std::strcmp(setting.key, "k3FontWeight") == 0 || std::strcmp(setting.key, "k3TextContrast") == 0)) {
+          const char* title = (std::strcmp(setting.key, "k3FontWeight") == 0) ? "Font Weight" : "Text Contrast";
+          std::vector<const char*> ptrs;
+          ptrs.reserve(setting.enumStringValues.size());
+          for (const auto& s : setting.enumStringValues) ptrs.push_back(s.c_str());
+          optionPopup.show(title, ptrs.data(), static_cast<int>(ptrs.size()), cur, std::move(onSelect));
+        } else {
+          optionPopup.show(setting.nameId, setting.enumStringValues, cur, std::move(onSelect));
+        }
       } else {
         const auto enumLabels = setting.enumLabels();
         optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), cur,
@@ -654,6 +815,15 @@ void SettingsActivity::openSleepTimeoutPicker() {
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.key && std::strcmp(setting.key, "uiFontSize") == 0) {
     return std::to_string(kindle3::uifont::getSize()) + " pt";
+  }
+  if (setting.key && std::strcmp(setting.key, "k3WifiToggle") == 0) {
+    return kindle3::radio::radioStatusSummary();
+  }
+  if (setting.key && std::strcmp(setting.key, "k3ShowAllFiles") == 0) {
+    return kindle3::file_filter::isShowAllFiles() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
+  }
+  if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
+    return (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0) ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
   }
   if (setting.action == SettingAction::UiFont) {
     const char* name = sdFontSystem.activeUiFontName();

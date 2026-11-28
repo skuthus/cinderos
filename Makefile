@@ -15,7 +15,8 @@ SDK         := $(CP)/freeink-sdk/libs
 DEPS        := deps
 HAL         := kindle3-hal
 VOYAGE_HAL  := kindle-voyage-hal
-ZIG         := $(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig
+HOST_ARCH   := $(shell uname -m)
+ZIG         := $(if $(wildcard $(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig),$(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig,$(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig)
 
 # ---- Include Paths (kindle3-hal FIRST so it cleanly overlays simulator HALs) ----
 COMMON_INCLUDES := \
@@ -93,6 +94,8 @@ COMMON_BASE_DEFS := \
 
 COMMON_DEFS := \
 	-DFREEINK_DEVICE_KINDLE3=1 \
+	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
+	-DFREEINK_FONT_ENABLE_CFF=1 \
 	-DCROSSPOINT_VERSION=\"2.0.0-kindle3\" \
 	$(COMMON_BASE_DEFS)
 
@@ -114,6 +117,7 @@ CP_APP_CPP := $(shell find $(CP)/src -name '*.cpp' \
 	! -path '$(CP)/src/platform/S31NimbleMemory.cpp' \
 	! -path '$(CP)/src/activities/util/KeyboardEntryActivity.cpp' \
 	! -path '$(CP)/src/activities/settings/SettingsActivity.cpp' \
+	! -path '$(CP)/src/activities/settings/TextSettingsActivity.cpp' \
 	! -path '$(CP)/src/SdCardFontSystem.cpp' \
 	! -path '$(CP)/src/components/UITheme.cpp')
 
@@ -196,7 +200,7 @@ SIM_HAL_CPP := \
 	$(SIM)/src/HalPowerManager.cpp \
 	$(SIM)/src/simulator_main.cpp
 
-SHARED_CPP := $(CP_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp
+SHARED_CPP := $(CP_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp
 SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
 
 # ---- Target 1: Kindle Keyboard 3 (ARMv5TE arm926ej_s static Linux musl) ----
@@ -208,8 +212,8 @@ SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
 K3_BUILD   := build/kindle3
 K3_BIN     := build/crosspoint-kindle3
 K3_DEBUG   := build/crosspoint-kindle3.debug
-K3_CC      := $(ZIG) cc -target arm-linux-musleabi -mcpu=arm926ej_s
-K3_CXX     := $(ZIG) c++ -target arm-linux-musleabi -mcpu=arm926ej_s
+K3_CC      := $(ZIG) cc -target arm-linux-musleabi -mcpu=arm926ej_s+vfp2 -mfloat-abi=softfp
+K3_CXX     := $(ZIG) c++ -target arm-linux-musleabi -mcpu=arm926ej_s+vfp2 -mfloat-abi=softfp
 K3_CFLAGS  := -O2 -DKINDLE3_NATIVE=1 $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
 K3_CXXFLAGS:= -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -include $(HAL)/KindleCompat.h $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
 K3_LDFLAGS := -static -lpthread
@@ -311,10 +315,33 @@ $(K3_BIN): $(K3_OBJS)
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
 
-$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
-	python3 -c 'import sys; s = open(sys.argv[1]).read(); a = "constexpr int STRIP_ROWS = 80;\n    const int gh = renderer.getDisplayHeight();"; b = "const int gh = renderer.getDisplayHeight();\n    const int STRIP_ROWS = gh;"; c = "constexpr unsigned long kMinManualTurnGapMs = 200;"; d = "constexpr unsigned long kMinManualTurnGapMs = 40;"; assert a in s and c in s, "K3 EpubReaderActivity hook mismatch"; s = s.replace(a, b, 1).replace(c, d, 1); open(sys.argv[2], "w").write(s)' $< $@.gen.cpp && \
+	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
+$(K3_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "Kindle3TextTone.h"@' \
+	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle3::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Inject Kindle Keyboard 3 ebook-only Library & File Browser filter (Show All Files toggle, default Off)
+$(K3_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle3::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle3::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
+	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle3::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
+	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(K3_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)

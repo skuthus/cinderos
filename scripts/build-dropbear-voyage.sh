@@ -10,7 +10,12 @@ cd "$ROOT"
 DROPBEAR_VER="2025.87"
 TARBALL="$ROOT/deps/dropbear-${DROPBEAR_VER}.tar.bz2"
 DROPBEAR_URL="https://matt.ucc.asn.au/dropbear/releases/dropbear-${DROPBEAR_VER}.tar.bz2"
-ZIG="$ROOT/toolchain/zig-linux-x86_64-0.14.0/zig"
+HOST_ARCH="$(uname -m)"
+if [ -x "$ROOT/toolchain/zig-linux-${HOST_ARCH}-0.14.0/zig" ]; then
+  ZIG="$ROOT/toolchain/zig-linux-${HOST_ARCH}-0.14.0/zig"
+else
+  ZIG="$ROOT/toolchain/zig-linux-x86_64-0.14.0/zig"
+fi
 WORKDIR="$ROOT/build/dropbear-voyage"
 OUTBIN="$WORKDIR/dropbearmulti"
 

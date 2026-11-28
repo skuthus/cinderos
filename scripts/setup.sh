@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 ZIG_VERSION="0.14.0"
-ZIG_ARCH="linux-x86_64"
+ZIG_ARCH="linux-$(uname -m)"
 ZIG_DIR="$ROOT/toolchain/zig-${ZIG_ARCH}-${ZIG_VERSION}"
 ZIG_URL="https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-${ZIG_VERSION}.tar.xz"
 

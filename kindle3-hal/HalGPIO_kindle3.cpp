@@ -31,6 +31,14 @@ namespace kindle3::display {
 void forceFullRefresh();
 }
 
+namespace kindle3::progress {
+void (*gFlushFn)() = nullptr;
+void registerFlushCallback(void (*fn)()) { gFlushFn = fn; }
+void flushPending() {
+  if (gFlushFn) gFlushFn();
+}
+}  // namespace kindle3::progress
+
 namespace {
 
 constexpr int kNumButtons = 7;
@@ -330,6 +338,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
     if (symHeld) symUsedAsChord = true;
     std::fprintf(stderr, "[K3-INPUT] USB drive mode requested (exit 43)\n");
     std::fflush(stderr);
+    kindle3::progress::flushPending();
     sync();
     quitRequested.store(true);
     _exit(43);
@@ -486,6 +495,11 @@ void pollKindleUsbState() {
 }  // namespace
 
 namespace kindle3::input {
+std::atomic<bool> bgWorkPending{false};
+
+void setBackgroundWorkPending(bool pending) { bgWorkPending.store(pending, std::memory_order_relaxed); }
+bool isBackgroundWorkPending() { return bgWorkPending.load(std::memory_order_relaxed); }
+
 void waitForEvents(int timeoutMs) {
   if (evdevFds.empty()) {
     usleep(static_cast<useconds_t>(timeoutMs > 0 ? timeoutMs : 10) * 1000u);
@@ -517,6 +531,7 @@ void HalGPIO::beginFrame() {
   homeKeyTappedThisFrame = false;
   homeKeyLongPressedThisFrame = false;
   usbChanged = false;
+  kindle3::input::setBackgroundWorkPending(false);
 }
 
 void HalGPIO::update() {
@@ -666,6 +681,8 @@ bool HalGPIO::consumeSimulatorSleepRequest() {
 }
 
 void HalGPIO::startDeepSleep() {
+  // Flush any debounced reading progress before hardware suspend.
+  kindle3::progress::flushPending();
   // Ensure any in-flight async e-ink sleep-screen waveform finishes before suspend.
   display.waitRefreshComplete();
   // Exit with code 42 so launch.sh puts the Kindle Keyboard 3 into real

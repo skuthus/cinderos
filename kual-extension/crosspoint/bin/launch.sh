@@ -34,11 +34,14 @@ BIN="$EXTDIR/bin/crosspoint-kindle3"
 LOGFILE="$EXTDIR/crosspoint.log"
 PIDFILE="/var/tmp/crosspoint.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-lwe.pid"
+VOLUMD_FLAG="/var/tmp/crosspoint-volumd-stopped"
+RC5_READY_FLAG="/var/tmp/crosspoint-rc5-ready"
 
 DEBUG=0
 STOP_FRAMEWORK=0
 FROM_BOOT=0
 NATIVE_BOOT=0
+EARLY_BOOT=0
 for arg in "$@"; do
   case "$arg" in
     --debug)
@@ -57,6 +60,9 @@ for arg in "$@"; do
       NATIVE_BOOT=1
       FROM_BOOT=1
       STOP_FRAMEWORK=0
+      ;;
+    --early)
+      EARLY_BOOT=1
       ;;
   esac
 done
@@ -100,11 +106,30 @@ if [ "$FROM_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Prepare executable binary (copy to /var/tmp only if /mnt/us lacks +x / is noexec)
+# Prepare executable binary: /mnt/us (vfat+fuse) has no +x bit.
+# Cache on persistent /var/local/crosspoint/ (native ext3, survives reboots) when >=15 MB
+# free so cold boots skip copying 8.5 MB over FUSE+vfat and demand-page straight from ext3.
+# Falls back to /var/tmp/crosspoint-kindle3 if /var/local is low on space or read-only.
 prepare_bin() {
   RUNBIN="$BIN"
   if [ ! -x "$BIN" ]; then
-    cp -f "$BIN" /var/tmp/crosspoint-kindle3 && chmod 755 /var/tmp/crosspoint-kindle3 && RUNBIN="/var/tmp/crosspoint-kindle3"
+    _cache_bin="/var/tmp/crosspoint-kindle3"
+    _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+    if [ -w /var/local ] && [ "${_vl_free:-0}" -ge 15360 ] 2>/dev/null; then
+      mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="/var/local/crosspoint/crosspoint-kindle3"
+    fi
+    _need_copy=1
+    if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
+      _src_sz="$(wc -c < "$BIN" 2>/dev/null || echo 0)"
+      _dst_sz="$(wc -c < "$_cache_bin" 2>/dev/null || echo 1)"
+      if [ "$_src_sz" = "$_dst_sz" ] && [ "$_src_sz" != "0" ]; then
+        _need_copy=0
+      fi
+    fi
+    if [ "$_need_copy" -eq 1 ]; then
+      cp -f "$BIN" "${_cache_bin}.tmp" && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
+    fi
+    [ -x "$_cache_bin" ] && RUNBIN="$_cache_bin"
   fi
 }
 prepare_bin
@@ -116,12 +141,58 @@ mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
 CVM_STOPPED=0
 FRAMEWORK_STOPPED=0
 VOLUMD_STOPPED=0
+DAEMONS_SLIMMED=0
 SCREENSAVER_HELD=0
 ORIG_CPU_GOV=""
 ORIG_UP_THRESH=""
 ORIG_SAMP_RATE=""
 CP_PID=""
 WATCHER_PID=""
+
+# Only pause non-D-Bus/non-LIPC background daemons (crond).
+# IMPORTANT: NEVER SIGSTOP LIPC/D-Bus daemons (audioServer, wand, tmd, phd, pmond,
+# browserd, etc.) because their D-Bus bus names remain registered while frozen,
+# causing powerd to block on D-Bus queries and refuse to sleep on Power slider flick!
+K3_SLIM_DAEMONS="crond"
+K3_RESTORE_DAEMONS="crond"
+
+slim_background_daemons() {
+  for _d in $K3_SLIM_DAEMONS; do
+    if pidof "$_d" >/dev/null 2>&1; then
+      killall -STOP "$_d" 2>/dev/null || true
+    fi
+  done
+  DAEMONS_SLIMMED=1
+}
+
+restore_background_daemons() {
+  if [ "$DAEMONS_SLIMMED" -eq 1 ]; then
+    for _d in $K3_RESTORE_DAEMONS; do
+      if pidof "$_d" >/dev/null 2>&1; then
+        killall -CONT "$_d" 2>/dev/null || true
+      fi
+    done
+    DAEMONS_SLIMMED=0
+  fi
+}
+
+apply_saved_wifi_pref() {
+  _pref="$CROSSPOINT_STORAGE_ROOT/.crosspoint/wifi_enabled.txt"
+  _want_wifi=0
+  if [ -f "$_pref" ]; then
+    case "$(head -n 1 "$_pref" 2>/dev/null)" in
+      1*) _want_wifi=1 ;;
+    esac
+  fi
+  export CROSSPOINT_K3_RADIO_APPLIED=1
+  if has_cmd lipc-set-prop && [ "$_want_wifi" -eq 0 ]; then
+    # Run in background so D-Bus never stalls CrossPoint startup; com.lab126.cmd
+    # wirelessEnable=0 disables Wi-Fi (and 3G WAN if present) in a single clean call.
+    (
+      lipc-set-prop -i com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1 || true
+    ) &
+  fi
+}
 
 CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 ONDEMAND_DIR="/sys/devices/system/cpu/cpu0/cpufreq/ondemand"
@@ -162,20 +233,35 @@ start_sleep_watcher() {
   # Physical Power slider on Kindle 3 is a PMIC event handled by powerd (not evdev).
   # Listen for powerd's goingToScreenSaver event and signal CrossPoint (SIGUSR1) so it
   # draws its book-cover sleep screen and exits with code 42 into real hardware suspend.
-  if has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
+  # Retry loop handles early Slim Boot launches where powerd/dbus may still be settling.
+  if has_cmd lipc-wait-event; then
     (
-      lipc-wait-event com.lab126.powerd goingToScreenSaver </dev/null >/dev/null 2>&1 &
-      _lwepid=$!
-      echo "$_lwepid" > "$LWE_PIDFILE"
-      wait "$_lwepid" 2>/dev/null || exit 0
-      rm -f "$LWE_PIDFILE"
-      if kill -0 "$_target_pid" 2>/dev/null; then
+      while kill -0 "$_target_pid" 2>/dev/null; do
+        if ! pidof powerd >/dev/null 2>&1; then
+          sleep 1
+          continue
+        fi
+        lipc-wait-event com.lab126.powerd goingToScreenSaver </dev/null >/dev/null 2>&1 &
+        _lwepid=$!
+        echo "$_lwepid" > "$LWE_PIDFILE"
+        wait "$_lwepid" 2>/dev/null
+        _rc=$?
+        rm -f "$LWE_PIDFILE"
+        if ! kill -0 "$_target_pid" 2>/dev/null; then
+          exit 0
+        fi
+        if [ "$_rc" -ne 0 ]; then
+          logmsg "lipc-wait-event exited rc=$_rc; retrying in 1s"
+          sleep 1
+          continue
+        fi
         logmsg "powerd goingToScreenSaver detected; signaling CrossPoint pid=$_target_pid"
         if has_cmd lipc-set-prop; then
           lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
         fi
         kill -USR1 "$_target_pid" 2>/dev/null || true
-      fi
+        exit 0
+      done
     ) &
     WATCHER_PID=$!
   fi
@@ -202,16 +288,18 @@ cleanup() {
     CP_PID=""
   fi
 
-  # Restore stock CPU frequency governor before handing back to Kindle OS
+  # Restore stock CPU frequency governor and background daemons before handing back to Kindle OS
   restore_cpu_governor
+  restore_background_daemons
 
   # Give exit chord keys a brief moment to release before resuming Kindle UI
   usleep 250000 2>/dev/null || true
 
   # Resume volumd so USB mass storage works again
-  if [ "$VOLUMD_STOPPED" -eq 1 ]; then
+  if [ "$VOLUMD_STOPPED" -eq 1 ] || [ -f "$VOLUMD_FLAG" ]; then
     killall -CONT volumd 2>/dev/null || true
     VOLUMD_STOPPED=0
+    rm -f "$VOLUMD_FLAG" 2>/dev/null || true
   fi
 
   # Re-enable screensaver / sleep daemon
@@ -226,6 +314,13 @@ cleanup() {
 
   # Resume cvm or start stock Kindle framework cleanly
   if [ "$NATIVE_BOOT" -eq 1 ] || [ "$FRAMEWORK_STOPPED" -eq 1 ]; then
+    # If Slim Boot skipped non-essential Amazon daemons at boot, start them now
+    # before handing back to Amazon's stock framework.
+    if [ -d /etc/rc5.d.crosspoint-disabled ]; then
+      for _s in /etc/rc5.d.crosspoint-disabled/S*; do
+        [ -x "$_s" ] && "$_s" start >/dev/null 2>&1 &
+      done
+    fi
     if [ -x /etc/init.d/framework ]; then
       cd / && /etc/init.d/framework start </dev/null >/dev/null 2>&1 || true
     fi
@@ -282,10 +377,38 @@ fi
 
 # Pause volumd so plugging in USB does not unmount /mnt/us while CrossPoint is open
 if pidof volumd >/dev/null 2>&1; then
-  killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1
+  killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1 && touch "$VOLUMD_FLAG" 2>/dev/null || true
 fi
 
-boost_cpu_governor
+if [ "$EARLY_BOOT" -eq 1 ]; then
+  # Early Parallel Boot: CrossPoint is launching at S01 while stock S02..S94 boot in
+  # the background. Wait for S95framework (RC5_READY_FLAG) + S98governor in a background
+  # subshell, then apply powerd wakeUp, Wi-Fi default-off, crond/volumd pause, and tuned ondemand.
+  export CROSSPOINT_K3_RADIO_APPLIED=1
+  (
+    _w=0
+    while [ "$_w" -lt 45 ]; do
+      [ -f "$RC5_READY_FLAG" ] && break
+      sleep 1
+      _w=$((_w + 1))
+    done
+    sleep 2
+    if has_cmd lipc-set-prop && pidof powerd >/dev/null 2>&1; then
+      lipc-set-prop com.lab126.powerd wakeUp 1 >/dev/null 2>&1 || true
+      lipc-set-prop com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1 || true
+    fi
+    if pidof volumd >/dev/null 2>&1 && [ ! -f "$VOLUMD_FLAG" ]; then
+      killall -STOP volumd 2>/dev/null && touch "$VOLUMD_FLAG" 2>/dev/null || true
+    fi
+    apply_saved_wifi_pref
+    slim_background_daemons
+    boost_cpu_governor
+  ) &
+else
+  apply_saved_wifi_pref
+  slim_background_daemons
+  boost_cpu_governor
+fi
 
 cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
 
@@ -367,9 +490,10 @@ do_usb_drive_mode() {
   fi
 
   # Resume volumd so it can unmount /mnt/us and export USB mass storage
-  if [ "$VOLUMD_STOPPED" -eq 1 ]; then
+  if [ "$VOLUMD_STOPPED" -eq 1 ] || [ -f "$VOLUMD_FLAG" ]; then
     killall -CONT volumd 2>/dev/null || true
     VOLUMD_STOPPED=0
+    rm -f "$VOLUMD_FLAG" 2>/dev/null || true
   fi
 
   ENTERED_USB=0
@@ -421,7 +545,7 @@ do_usb_drive_mode() {
 
   # Pause volumd again before returning to CrossPoint
   if pidof volumd >/dev/null 2>&1; then
-    killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1
+    killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1 && touch "$VOLUMD_FLAG" 2>/dev/null || true
   fi
 
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
@@ -433,9 +557,11 @@ do_usb_drive_mode() {
   rm -f "$USBLOG" 2>/dev/null || true
 }
 
-# Main run / sleep-wake / USB loop:
+# Main run / sleep-wake / USB / restart / reboot loop:
 #   exit 42 -> real hardware suspend-to-RAM via powerd, then relaunch straight back
 #   exit 43 -> direct USB Drive Mode via volumd, then relaunch straight back
+#   exit 44 -> restart CrossPoint cleanly
+#   exit 45 -> reboot Kindle cleanly
 #   exit 0  -> clean quit back to Kindle OS / KUAL
 #   other   -> crash/error -> exit cleanly back to Kindle OS (never bootloop!)
 while true; do
@@ -462,6 +588,32 @@ while true; do
   if [ "$RC" -eq 43 ]; then
     do_usb_drive_mode
     continue
+  fi
+
+  if [ "$RC" -eq 44 ]; then
+    prepare_bin
+    continue
+  fi
+
+  if [ "$RC" -eq 45 ]; then
+    # Cleanly resume volumd + crond and restore CPU governor BEFORE rebooting so
+    # /etc/rc6.d/ unmounts /mnt/us immediately (no shutdown hang or dirty-fs fsck),
+    # and prevent cleanup() from starting stock framework mid-reboot.
+    restore_cpu_governor
+    restore_background_daemons
+    if [ "$VOLUMD_STOPPED" -eq 1 ] || [ -f "$VOLUMD_FLAG" ]; then
+      killall -CONT volumd 2>/dev/null || true
+      VOLUMD_STOPPED=0
+      rm -f "$VOLUMD_FLAG" 2>/dev/null || true
+    fi
+    NATIVE_BOOT=0
+    FRAMEWORK_STOPPED=0
+    CVM_STOPPED=0
+    cd / || true
+    sync
+    reboot >/dev/null 2>&1 || /sbin/reboot >/dev/null 2>&1 || true
+    sleep 10
+    exit 0
   fi
 
   break

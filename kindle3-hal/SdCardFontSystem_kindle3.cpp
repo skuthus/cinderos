@@ -18,6 +18,8 @@
 #include <iterator>
 
 #include "CrossPointSettings.h"
+#include "Kindle3PageCache.h"
+#include "Kindle3TextTone.h"
 #include "KindleUiFontSize.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
@@ -886,7 +888,10 @@ void SdCardFontSystem::unloadUiTtf(GfxRenderer& renderer) {
     }
   }
   // Variants borrow the master's faces, and the master reads the sources.
-  for (size_t i = std::size(uiTtf_); i-- > 0;) uiTtf_[i].reset();
+  for (size_t i = std::size(uiTtf_); i-- > 0;) {
+    kindle3::text_tone::unregisterUiFont(uiTtf_[i].get());
+    uiTtf_[i].reset();
+  }
   if (uiTtfSources_) {
     for (size_t i = 0; i < 4; ++i) uiTtfSources_[i].uiReadFailed = nullptr;
   }
@@ -910,6 +915,7 @@ bool SdCardFontSystem::loadUiTtf(const SdCardFontFamilyInfo& family, GfxRenderer
     auto font = makeUniqueNoThrow<TtfEpdFont>();
     if (!font) return false;
     const uint8_t size = kindle3::uifont::slotPointSize(i);
+    kindle3::text_tone::registerUiFont(font.get());
     bool ok;
     if (i == 0) {
       addTtfSources(*font, uiTtfSources_);
@@ -917,9 +923,15 @@ bool SdCardFontSystem::loadUiTtf(const SdCardFontFamilyInfo& family, GfxRenderer
     } else {
       ok = font->loadVariantOf(*uiTtf_[0], size, /*twoBit=*/true, kUiGlyphCacheBytes, kUiMaxGlyphs);
     }
-    if (!ok) return false;
+    if (!ok) {
+      kindle3::text_tone::unregisterUiFont(font.get());
+      return false;
+    }
     font->setGlyphLoadFailureFlag(&uiTtfFailed_);
-    if (!font->build(" ") || uiTtfFailed()) return false;
+    if (!font->build(" ") || uiTtfFailed()) {
+      kindle3::text_tone::unregisterUiFont(font.get());
+      return false;
+    }
     uiTtf_[i] = std::move(font);
   }
   // All three sizes loaded: only now replace the slots, so a failure above
@@ -950,6 +962,7 @@ void SdCardFontSystem::clearTtfUiFallbacks(GfxRenderer& renderer) {
     renderer.removeFont(id);
   }
   ttfUiIds_.clear();
+  for (const auto& f : ttfUi_) kindle3::text_tone::unregisterUiFont(f.get());
   ttfUi_.clear();
 }
 
@@ -977,9 +990,13 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
       LOG_ERR("SDFS", "OOM: TtfEpdFont for UI fallback @%upt", targetPt);
       continue;  // built-in bitmap UI fonts keep covering this size
     }
+    kindle3::text_tone::registerUiFont(f.get());
     const bool ok =
         f->loadVariantOf(*ttf_, targetPt, /*twoBit=*/true, /*glyphCacheBytes=*/16 * 1024, /*maxGlyphs=*/384);
-    if (!ok) continue;
+    if (!ok) {
+      kindle3::text_tone::unregisterUiFont(f.get());
+      continue;
+    }
     LOG_DBG("SDFS", "TTF UI fallback @%upt loaded (heap free %u)", targetPt, (unsigned)ESP.getFreeHeap());
     // Separate reader and UI identities even when their point sizes match.
     const int id = computeTtfFontId(ttfFamily_.c_str(), contentKey, targetPt, /*uiFallback=*/true);
@@ -1085,3 +1102,14 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
 }
 
 #endif  // CROSSPOINT_VECTOR_FONTS
+
+namespace kindle3::fonts {
+void reloadReaderFontsForWeight(GfxRenderer& renderer) {
+  sdFontSystem.markRegistryDirty();
+  sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
+  if (auto* fcm = renderer.getFontCacheManager()) {
+    fcm->clearCache();
+  }
+  kindle3::page_cache::invalidate();
+}
+}  // namespace kindle3::fonts
