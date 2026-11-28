@@ -158,6 +158,8 @@ std::array<uint8_t, kPhysWidth * kPhysHeight> portraitGray{};
 // cropping on partial/fast e-ink updates (menus, lists, checkboxes, page turns).
 std::array<uint8_t, static_cast<size_t>(kPhysWidth / 2) * kPhysHeight> prevFb4{};
 bool prevFb4Valid = false;
+std::chrono::steady_clock::time_point lastGrayPageTurnTime{};
+bool hasLastGrayPageTurnTime = false;
 std::atomic<int> dumpFrameCounter{0};
 
 bool dumpRequested() {
@@ -518,14 +520,28 @@ void copyPortraitToFbDev(int x1, int y1, int x2, int y2) {
   }
 }
 
+bool skipSplashEnabled() {
+  static const bool enabled = [] {
+    const char *p = std::getenv("CROSSPOINT_K3_SKIP_SPLASH");
+    return p && p[0] == '1';
+  }();
+  return enabled;
+}
+
 // Compute tight 8-pixel-aligned dirty bounding box between fbDev.map and prevFb4 using
 // 32-bit word comparisons (~0.25 ms for 240 KB), sync prevFb4, and return false if zero
 // pixels changed (allowing redundant no-op repaints to skip the e-ink ioctl completely).
-bool computeDirtyRectAndSync(int &x1, int &y1, int &x2, int &y2, fx_type fx) {
+bool computeDirtyRectAndSync(int &x1, int &y1, int &x2, int &y2, fx_type &fx) {
   constexpr int kStride = kPhysWidth / 2;  // 300 bytes = 75 uint32_t words per row
   constexpr int kWordsPerRow = kStride / 4;
   if (!fbDev.map || fbDev.bpp != 4 || fbDev.lineLength != kStride) {
     return true;
+  }
+
+  // On splash-free Native Boot, promote the very first frame to fx_update_full so the
+  // Amazon tree boot screen & progress bar are wiped 100% cleanly on first paint.
+  if (!prevFb4Valid && skipSplashEnabled() && fx != fx_update_slow) {
+    fx = fx_update_full;
   }
 
   // Full / slow flashes must always update the entire panel and re-sync the shadow.
@@ -602,6 +618,23 @@ void presentBwFrame(const uint8_t *fb, bool invert, int x1, int y1, int x2, int 
   }
 }
 
+// Adaptive Skim Waveform: when rapid-flipping AA pages within 650 ms, switch to
+// hardware DU (fx_update_fast, ~220 ms) for 2x faster skimming; normal reading turns
+// stay in crisp 4-level AA grayscale (fx_update_partial, ~450 ms).
+fx_type applyAdaptiveSkimFx(fx_type fx) {
+  const auto now = std::chrono::steady_clock::now();
+  fx_type out = fx;
+  if (fx == fx_update_partial && hasLastGrayPageTurnTime) {
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastGrayPageTurnTime).count();
+    if (elapsedMs >= 0 && elapsedMs < 650) {
+      out = fx_update_fast;
+    }
+  }
+  lastGrayPageTurnTime = now;
+  hasLastGrayPageTurnTime = true;
+  return out;
+}
+
 void presentGrayFrame(bool invert, fx_type fx, bool synchronous) {
   const auto t0 = profileEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   refreshWorker.waitIdle();
@@ -614,6 +647,7 @@ void presentGrayFrame(bool invert, fx_type fx, bool synchronous) {
     copyPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight);
   }
 
+  fx = applyAdaptiveSkimFx(fx);
   int x1 = 0, y1 = 0, x2 = kPhysWidth, y2 = kPhysHeight;
   if (!computeDirtyRectAndSync(x1, y1, x2, y2, fx)) {
     return;
@@ -690,10 +724,13 @@ bool presentCachedFrame(const uint8_t *srcFb4, const uint8_t *srcBwFb, bool isGr
   // Instant ~0.4ms 240 KB memcpy of pre-packed 4bpp page into /dev/fb0.
   std::memcpy(fbDev.map, srcFb4, static_cast<size_t>(kPhysWidth / 2) * kPhysHeight);
 
-  const fx_type fx =
+  fx_type fx =
       (mode == HalDisplay::FULL_REFRESH || mode == HalDisplay::HALF_REFRESH)
           ? fx_update_full
           : (isGrayscale ? fx_update_partial : fx_update_fast);
+  if (isGrayscale) {
+    fx = applyAdaptiveSkimFx(fx);
+  }
   int x1 = 0, y1 = 0, x2 = kPhysWidth, y2 = kPhysHeight;
   if (!computeDirtyRectAndSync(x1, y1, x2, y2, fx)) {
     return true;
@@ -708,6 +745,29 @@ bool presentCachedFrame(const uint8_t *srcFb4, const uint8_t *srcBwFb, bool isGr
     std::fprintf(stderr, "[K3-DISP] CACHED-HIT gray=%d fx=%d rect=(%d,%d)-(%d,%d) blit+submit=%lldms\n",
                  isGrayscale ? 1 : 0, static_cast<int>(fx), x1, y1, x2, y2, static_cast<long long>(dt));
   }
+  return true;
+}
+
+// Instant post-sleep restore: blits pre-sleep 240 KB 4bpp page back to /dev/fb0 in ~0.4ms
+// with a clean full-screen refresh (or skips ioctl if Quick Resume left screen unchanged).
+bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb) {
+  if (!srcFb4 || !srcBwFb) return false;
+  std::lock_guard<std::mutex> lock(displayMutex);
+  if (fbDev.fd < 0 || !fbDev.map || fbDev.bpp != 4 || fbDev.lineLength != (kPhysWidth / 2)) {
+    return false;
+  }
+  refreshWorker.waitIdle();
+  std::memcpy(frameBufferStorage.data(), srcBwFb, HalDisplay::BUFFER_SIZE);
+  snapshotBwBase(srcBwFb);
+  // Check if the screen already shows the exact same frame (Quick Resume sleep mode).
+  if (prevFb4Valid && std::memcmp(prevFb4.data(), srcFb4, prevFb4.size()) == 0) {
+    return true;
+  }
+  std::memcpy(fbDev.map, srcFb4, prevFb4.size());
+  std::memcpy(prevFb4.data(), srcFb4, prevFb4.size());
+  prevFb4Valid = true;
+  hasLastGrayPageTurnTime = false;
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_full, false);
   return true;
 }
 }  // namespace kindle3::display

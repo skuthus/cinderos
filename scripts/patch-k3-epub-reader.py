@@ -4,8 +4,10 @@ without modifying the upstream crosspoint-reader submodule:
   1. Single-pass full-frame grayscale (STRIP_ROWS = gh: 17 passes -> 3 passes)
   2. Snappy consecutive page turns (kMinManualTurnGapMs = 40)
   3. 4-slot bidirectional 4bpp page cache (N-1, N, N+1, N+2 -> ~0.5 ms CPU turn latency)
-  4. Debounced progress.bin writes (~1.5 s) with guaranteed flush on chapter change/exit/sleep/USB
-  5. Adaptive idle poll() background-work signaling for low idle battery drain
+  4. Zero-stall background next-chapter pre-indexing (spine + 1 when within last 2 pages)
+  5. Background EPUB RAM page-cache pre-warming (POSIX_FADV_WILLNEED + <= 8 MB sequential read)
+  6. Debounced progress.bin writes (~1.5 s) with guaranteed flush on chapter change/exit/sleep/USB
+  7. Adaptive idle poll() background-work signaling for low idle battery drain
 """
 
 import sys
@@ -24,7 +26,7 @@ def main() -> None:
     with open(sys.argv[1], "r", encoding="utf-8") as f:
         s = f.read()
 
-    # 1. Includes & deferred progress saver helper
+    # 1. Includes, deferred progress saver, next-chapter prebuilder & EPUB RAM page-cache warmer
     s = replace_once(
         s,
         '#include "EpubReaderActivity.h"',
@@ -34,6 +36,10 @@ def main() -> None:
         '#include "Kindle3TextTone.h"\n'
         '#include <HalPowerManager.h>\n'
         '#include <ctime>\n'
+        '#include <fcntl.h>\n'
+        '#include <sys/stat.h>\n'
+        '#include <thread>\n'
+        '#include <unistd.h>\n'
         'namespace kindle3::input {\n'
         'void setBackgroundWorkPending(bool pending);\n'
         '}\n'
@@ -74,24 +80,80 @@ def main() -> None:
         '};\n'
         'K3DeferredProgress gK3Progress;\n'
         'void k3FlushProgressThunk() { gK3Progress.flush(); }\n'
+        '\n'
+        'struct K3NextChapterPrebuild {\n'
+        '  std::unique_ptr<Section> sec;\n'
+        '  std::string bookPath;\n'
+        '  int spine = -1;\n'
+        '  uint32_t specSig = 0;\n'
+        '  bool done = false;\n'
+        '  bool failed = false;\n'
+        '  void reset() {\n'
+        '    if (sec) {\n'
+        '      sec->abandonBuild();\n'
+        '      sec.reset();\n'
+        '    }\n'
+        '    spine = -1;\n'
+        '    specSig = 0;\n'
+        '    done = false;\n'
+        '    failed = false;\n'
+        '  }\n'
+        '};\n'
+        'K3NextChapterPrebuild gK3NextChapter;\n'
+        '\n'
+        'void k3WarmEpubIntoLinuxPageCache(std::string logicalPath) {\n'
+        '  std::thread([p = std::move(logicalPath)] {\n'
+        '    const char* root = std::getenv("CROSSPOINT_SIM_SD");\n'
+        '    if (!root || !*root) root = "/mnt/us";\n'
+        '    std::string full(root);\n'
+        '    while (full.size() > 1 && full.back() == \'/\') full.pop_back();\n'
+        '    if (!p.empty() && p.front() != \'/\') full.push_back(\'/\');\n'
+        '    full += p;\n'
+        '    int fd = ::open(full.c_str(), O_RDONLY | O_CLOEXEC);\n'
+        '    if (fd < 0) return;\n'
+        '    struct stat st{};\n'
+        '    if (::fstat(fd, &st) == 0 && st.st_size > 0) {\n'
+        '      ::posix_fadvise(fd, 0, st.st_size, POSIX_FADV_WILLNEED);\n'
+        '      // Warm <= 8 MB EPUBs directly into Linux 256 MB RAM page cache so subsequent\n'
+        '      // chapter/image reads never stall on FUSE+vfat flash I/O.\n'
+        '      if (st.st_size <= 8 * 1024 * 1024) {\n'
+        '        uint8_t buf[65536];\n'
+        '        while (::read(fd, buf, sizeof(buf)) > 0) {}\n'
+        '      }\n'
+        '    }\n'
+        '    ::close(fd);\n'
+        '  }).detach();\n'
+        '}\n'
         '}  // namespace',
-        "header includes & deferred progress",
+        "header includes & K3 helpers",
     )
 
-    # 2. Flush & unregister deferred progress in ~EpubReaderActivity() before epub.reset()
+    # 2. Flush deferred progress & drop next-chapter prebuild in ~EpubReaderActivity() before epub.reset()
     s = replace_once(
         s,
         "EpubReaderActivity::~EpubReaderActivity() {\n"
         "  ImageBlock::setExtractor(nullptr, nullptr);",
         "EpubReaderActivity::~EpubReaderActivity() {\n"
+        "  gK3NextChapter.reset();\n"
         "  gK3Progress.flush();\n"
         "  gK3Progress.epub = nullptr;\n"
         "  kindle3::progress::registerFlushCallback(nullptr);\n"
         "  ImageBlock::setExtractor(nullptr, nullptr);",
-        "destructor progress flush",
+        "destructor cleanup",
     )
 
-    # 3. Snappy manual turn gap (200 ms -> 40 ms)
+    # 3. Pre-warm EPUB into Linux RAM page cache when opening a book
+    s = replace_once(
+        s,
+        'bool EpubReaderActivity::loadBook() {\n'
+        '  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");',
+        'bool EpubReaderActivity::loadBook() {\n'
+        '  k3WarmEpubIntoLinuxPageCache(bookPath);\n'
+        '  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");',
+        "loadBook page-cache warmer",
+    )
+
+    # 4. Snappy manual turn gap (200 ms -> 40 ms)
     s = replace_once(
         s,
         "constexpr unsigned long kMinManualTurnGapMs = 200;",
@@ -99,7 +161,7 @@ def main() -> None:
         "kMinManualTurnGapMs",
     )
 
-    # 4. Single-pass full-frame grayscale (STRIP_ROWS = gh)
+    # 5. Single-pass full-frame grayscale (STRIP_ROWS = gh)
     s = replace_once(
         s,
         "constexpr int STRIP_ROWS = 80;\n    const int gh = renderer.getDisplayHeight();",
@@ -107,15 +169,77 @@ def main() -> None:
         "STRIP_ROWS",
     )
 
-    # 5. Ensure at least 2 lookahead pages so both N+1 and N+2 get pre-rendered into the 4-slot cache
+    # 6. Ensure at least 2 lookahead pages so both N+1 and N+2 get pre-rendered into the 4-slot cache,
+    #    and when within the last 2 pages of a chapter, pre-build chapter (spine + 1) in the background!
     s = replace_once(
         s,
-        "const int maxLookahead = fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId());",
-        "const int maxLookahead = std::max(2, fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId()));",
-        "maxLookahead",
+        "  const int maxLookahead = fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId());\n"
+        "  if (idlePrewarmOffset >= maxLookahead) return;",
+        "  const int maxLookahead = std::max(2, fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId()));\n"
+        "  if (idlePrewarmOffset >= maxLookahead) {\n"
+        "    // Zero-stall next-chapter pre-indexing: once N+1/N+2 are cached and we are within\n"
+        "    // the final 2 pages of this chapter, quietly build spine+1's .sec cache on disk.\n"
+        "    if (epub && buildViewportWidth > 0 && buildViewportHeight > 0 &&\n"
+        "        section->currentPage + 2 >= static_cast<int>(section->pageCount) &&\n"
+        "        currentSpineIndex + 1 < epub->getSpineItemsCount() &&\n"
+        "        !buttonContactClosed() && !anyButtonPressed() && pendingManualTurn == 0) {\n"
+        "      const int nextSpine = currentSpineIndex + 1;\n"
+        "      const auto spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);\n"
+        "      const uint32_t sig = readerRenderSpecSignature(spec);\n"
+        "      if (gK3NextChapter.bookPath != epub->getPath() || gK3NextChapter.spine != nextSpine ||\n"
+        "          gK3NextChapter.specSig != sig) {\n"
+        "        gK3NextChapter.reset();\n"
+        "        gK3NextChapter.bookPath = epub->getPath();\n"
+        "        gK3NextChapter.spine = nextSpine;\n"
+        "        gK3NextChapter.specSig = sig;\n"
+        "      }\n"
+        "      if (!gK3NextChapter.done && !gK3NextChapter.failed) {\n"
+        "        if (!gK3NextChapter.sec) {\n"
+        "          auto cand = makeUniqueNoThrow<Section>(epub, nextSpine, renderer);\n"
+        "          if (!cand) {\n"
+        "            gK3NextChapter.failed = true;\n"
+        "          } else if (cand->loadSectionFile(spec)) {\n"
+        "            gK3NextChapter.done = true;\n"
+        "          } else {\n"
+        "            auto& st = kindle3::page_cache::state();\n"
+        "            uint8_t* fb = display.getFrameBuffer();\n"
+        "            const uint32_t loansBefore = renderer.frameBufferLoanCount();\n"
+        "            if (fb) std::memcpy(st.savedBw.data(), fb, HalDisplay::BUFFER_SIZE);\n"
+        "            const bool ok = cand->startBuild(spec);\n"
+        "            if (fb && renderer.frameBufferLoanCount() != loansBefore) {\n"
+        "              std::memcpy(fb, st.savedBw.data(), HalDisplay::BUFFER_SIZE);\n"
+        "            }\n"
+        "            if (ok) {\n"
+        "              gK3NextChapter.sec = std::move(cand);\n"
+        "            } else {\n"
+        "              gK3NextChapter.failed = true;\n"
+        "            }\n"
+        "          }\n"
+        "        } else {\n"
+        "          auto& st = kindle3::page_cache::state();\n"
+        "          uint8_t* fb = display.getFrameBuffer();\n"
+        "          const uint32_t loansBefore = renderer.frameBufferLoanCount();\n"
+        "          if (fb) std::memcpy(st.savedBw.data(), fb, HalDisplay::BUFFER_SIZE);\n"
+        "          const bool ok = gK3NextChapter.sec->buildSomeMore(4, &buttonContactClosed);\n"
+        "          if (fb && renderer.frameBufferLoanCount() != loansBefore) {\n"
+        "            std::memcpy(fb, st.savedBw.data(), HalDisplay::BUFFER_SIZE);\n"
+        "          }\n"
+        "          if (!ok) {\n"
+        "            gK3NextChapter.reset();\n"
+        "            gK3NextChapter.failed = true;\n"
+        "          } else if (gK3NextChapter.sec->isBuildComplete()) {\n"
+        "            gK3NextChapter.sec.reset();\n"
+        "            gK3NextChapter.done = true;\n"
+        "          }\n"
+        "        }\n"
+        "      }\n"
+        "    }\n"
+        "    return;\n"
+        "  }",
+        "maxLookahead & next-chapter pre-indexing",
     )
 
-    # 6. Off-screen 4bpp pre-render of N+1 and N+2 into the 4-slot LRU cache
+    # 7. Off-screen 4bpp pre-render of N+1 and N+2 into the 4-slot LRU cache
     s = replace_once(
         s,
         '    LOG_DBG("ERS", "Idle prewarm: page %d in %lums", targetPage, millis() - t0);\n'
@@ -197,7 +321,7 @@ def main() -> None:
         "idlePrewarmTick next-page pre-render",
     )
 
-    # 7. Idle loop: flush debounced progress.bin after 1.5s + signal adaptive poll()
+    # 8. Idle loop: flush debounced progress.bin after 1.5s + signal adaptive poll()
     s = replace_once(
         s,
         "    // Nothing to act on in this frame: build more of the chapter or prewarm ahead.\n"
@@ -213,7 +337,8 @@ def main() -> None:
         "    if (!builtMore) {\n"
         "      idlePrewarmTick();\n"
         "    }\n"
-        "    const bool moreBg = builtMore || backgroundBuildWanted() ||\n"
+        "    const bool nextChapWorking = (gK3NextChapter.sec != nullptr && !gK3NextChapter.done && !gK3NextChapter.failed);\n"
+        "    const bool moreBg = builtMore || backgroundBuildWanted() || nextChapWorking ||\n"
         "                        (section && !section->isBuilding() && overlay == Overlay::None &&\n"
         "                         lastRenderCompleteMs != 0 && (section->currentPage + 1) < static_cast<int>(section->pageCount) &&\n"
         "                         (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage ||\n"
@@ -223,7 +348,7 @@ def main() -> None:
         "background work signaling & debounced flush",
     )
 
-    # 8. Debounce intra-chapter progress.bin writes in renderBook() (flush immediately on chapter change)
+    # 9. Debounce intra-chapter progress.bin writes in renderBook() (flush immediately on chapter change)
     s = replace_once(
         s,
         "  const int estimatedTotalPages = section->estimatedTotalPages();\n"
@@ -257,7 +382,7 @@ def main() -> None:
         "debounced progress.bin save",
     )
 
-    # 9. Fast ~0.5 ms bidirectional cache-hit path in renderContents() + cache-miss snapshot for Prev Page
+    # 10. Fast ~0.5 ms bidirectional cache-hit path in renderContents() + cache-miss snapshot for Prev Page
     s = replace_once(
         s,
         "  const ReaderUtils::ReaderRefreshScope readerRefresh;\n"

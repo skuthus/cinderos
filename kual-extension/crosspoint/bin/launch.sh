@@ -60,6 +60,7 @@ for arg in "$@"; do
       NATIVE_BOOT=1
       FROM_BOOT=1
       STOP_FRAMEWORK=0
+      export CROSSPOINT_K3_SKIP_SPLASH=1
       ;;
     --early)
       EARLY_BOOT=1
@@ -260,7 +261,14 @@ start_sleep_watcher() {
           lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
         fi
         kill -USR1 "$_target_pid" 2>/dev/null || true
-        exit 0
+        # CrossPoint stays alive in RAM across suspend-to-RAM; wait for wake before
+        # re-arming goingToScreenSaver so subsequent Power slider flicks work seamlessly!
+        lipc-wait-event com.lab126.powerd outOfScreenSaver </dev/null >/dev/null 2>&1 &
+        _lwepid=$!
+        echo "$_lwepid" > "$LWE_PIDFILE"
+        wait "$_lwepid" 2>/dev/null || true
+        rm -f "$LWE_PIDFILE"
+        sleep 1
       done
     ) &
     WATCHER_PID=$!

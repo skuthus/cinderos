@@ -9,23 +9,37 @@
 #include <unistd.h>
 
 #include "Arduino.h"
+#include "CrossPointSettings.h"
+#include "CrossPointState.h"
+#include "GfxRenderer.h"
 #include "HalDisplay.h"
 #include "HalGPIO.h"
+#include "Kindle3PageCache.h"
 #include "Kindle3Radio.h"
+#include "MappedInputManager.h"
 #include "SimulatorLifecycle.h"
+#include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepActivity.h"
 
 extern void setup();
 extern void loop();
 extern void enterDeepSleep(bool fromTimeout = false);
 extern HalDisplay display;
+extern GfxRenderer renderer;
+extern MappedInputManager mappedInputManager;
+extern ActivityManager activityManager;
 extern std::atomic<bool> quitRequested;
 
 namespace kindle3::input {
 void waitForEvents(int timeoutMs);
 bool isBackgroundWorkPending();
+void drainEvents();
 }
 namespace kindle3::progress {
 void flushPending();
+}
+namespace kindle3::display {
+bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb);
 }
 
 namespace {
@@ -128,6 +142,109 @@ void logSystemInfo() {
   std::fprintf(stderr, "[K3-SYS] hwcap=0x%lx platform=%s\n", hwcap, plat ? plat : "(null)");
 }
 
+void writeProcText(const char *path, const char *val) {
+  if (FILE *f = std::fopen(path, "w")) {
+    std::fputs(val, f);
+    std::fclose(f);
+  }
+}
+
+bool containsCaseInsensitive(const std::string &haystack, const char *needle) {
+  if (!needle || !*needle) return false;
+  const size_t nlen = std::strlen(needle);
+  if (haystack.size() < nlen) return false;
+  for (size_t i = 0; i + nlen <= haystack.size(); ++i) {
+    bool match = true;
+    for (size_t j = 0; j < nlen; ++j) {
+      char a = haystack[i + j];
+      char b = needle[j];
+      if (a >= 'A' && a <= 'Z') a = static_cast<char>(a + ('a' - 'A'));
+      if (b >= 'A' && b <= 'Z') b = static_cast<char>(b + ('a' - 'A'));
+      if (a != b) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+// Instant In-RAM Suspend/Resume (~0.4s wake, zero process restart):
+// Keeps CrossPoint, loaded RAM fonts, open EPUB, and the 4-slot page cache hot in RAM
+// while powerd puts the Kindle 3 into real micro-watt hardware suspend-to-RAM.
+// Falls back to exit-42 enterDeepSleep() if lipc/powerd is unavailable (e.g. QEMU).
+bool performInRamSleep() {
+  if (access("/usr/bin/lipc-get-prop", X_OK) != 0 || access("/usr/bin/lipc-wait-event", X_OK) != 0) {
+    return false;
+  }
+
+  static std::array<uint8_t, kindle3::page_cache::kFb4Bytes> preSleepFb4{};
+  static std::array<uint8_t, HalDisplay::BUFFER_SIZE> preSleepBwFb{};
+
+  // Flush debounced reading progress & app state so battery depletion during multi-week
+  // sleep never loses a single page.
+  kindle3::progress::flushPending();
+  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  APP_STATE.saveToFile();
+
+  bool haveSnapshot = false;
+  bool savedInverted = false;
+  GfxRenderer::Orientation savedOrientation = GfxRenderer::Portrait;
+  {
+    RenderLock lock;
+    savedInverted = display.isInverted();
+    savedOrientation = renderer.getOrientation();
+    haveSnapshot = kindle3::display::snapshotCurrentFb4(preSleepFb4.data(), preSleepBwFb.data());
+
+    // Render user's configured book-cover / custom / Quick Resume sleep screen directly
+    // onto the panel without destroying the live reader activity in RAM.
+    SleepActivity sleepAct(renderer, mappedInputManager, false);
+    sleepAct.onEnter();
+    display.waitRefreshComplete();
+  }
+
+  sync();
+  usleep(220000);
+
+  kindle3::radio::runCmdCapture("/usr/bin/lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null");
+  std::string pstate =
+      kindle3::radio::trimOutput(kindle3::radio::runCmdCapture("/usr/bin/lipc-get-prop com.lab126.powerd state 2>/dev/null"));
+  if (!containsCaseInsensitive(pstate, "screensaver") && !containsCaseInsensitive(pstate, "suspend")) {
+    if (access("/usr/bin/powerd_test", X_OK) == 0) {
+      kindle3::radio::runCmdCapture("/usr/bin/powerd_test -p 2>/dev/null");
+      usleep(250000);
+    }
+  }
+
+  pstate =
+      kindle3::radio::trimOutput(kindle3::radio::runCmdCapture("/usr/bin/lipc-get-prop com.lab126.powerd state 2>/dev/null"));
+  if (!containsCaseInsensitive(pstate, "active")) {
+    // Blocks in kernel until physical Power slider wakes from hardware suspend-to-RAM.
+    kindle3::radio::runCmdCapture("/usr/bin/lipc-wait-event com.lab126.powerd outOfScreenSaver 2>/dev/null");
+  }
+
+  // Hardware woke up! Unlock input devices and restore the exact pre-sleep page in ~0.4 ms.
+  writeProcText("/proc/keypad", "unlock\n");
+  writeProcText("/proc/fiveway", "unlock\n");
+  usleep(80000);
+
+  {
+    RenderLock lock;
+    display.setInverted(savedInverted);
+    renderer.setOrientation(savedOrientation);
+    if (haveSnapshot) {
+      kindle3::display::restorePostSleepFb4(preSleepFb4.data(), preSleepBwFb.data());
+    } else {
+      activityManager.requestUpdate();
+    }
+  }
+
+  kindle3::input::drainEvents();
+  externalSleepRequested = 0;
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -160,16 +277,24 @@ int main(int argc, char **argv) {
     loop();
     if (externalSleepRequested) {
       externalSleepRequested = 0;
-      std::fprintf(stderr, "[K3-POWER] received SIGUSR1 from powerd, entering sleep\n");
+      std::fprintf(stderr, "[K3-POWER] received SIGUSR1 from powerd, entering in-RAM suspend\n");
       std::fflush(stderr);
-      kindle3::progress::flushPending();
-      enterDeepSleep(false);
-      break;
+      if (!performInRamSleep()) {
+        kindle3::progress::flushPending();
+        enterDeepSleep(false);
+        break;
+      }
+      lastActiveMs = millis();
+      continue;
     }
     if (gpio.consumeSimulatorSleepRequest()) {
-      kindle3::progress::flushPending();
-      enterDeepSleep(false);
-      break;
+      if (!performInRamSleep()) {
+        kindle3::progress::flushPending();
+        enterDeepSleep(false);
+        break;
+      }
+      lastActiveMs = millis();
+      continue;
     }
     display.presentIfNeeded();
     const unsigned long now = millis();

@@ -514,6 +514,26 @@ void waitForEvents(int timeoutMs) {
   }
   poll(pfds, static_cast<nfds_t>(n), timeoutMs);
 }
+
+void drainEvents() {
+  for (int fd : evdevFds) {
+    struct input_event ev{};
+    while (read(fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+    }
+  }
+  std::memset(buttonDown, 0, sizeof(buttonDown));
+  std::memset(pressedThisFrame, 0, sizeof(pressedThisFrame));
+  std::memset(releasedThisFrame, 0, sizeof(releasedThisFrame));
+  homeKeyDown = false;
+  homeKeyPressedThisFrame = false;
+  homeKeyTappedThisFrame = false;
+  homeKeyLongPressedThisFrame = false;
+  altHeld = false;
+  shiftHeld = false;
+  symHeld = false;
+  powerSliderDown = false;
+  sleepRequested = false;
+}
 }  // namespace kindle3::input
 
 void HalGPIO::begin() {
