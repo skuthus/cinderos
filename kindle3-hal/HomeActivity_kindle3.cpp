@@ -1,0 +1,1124 @@
+#include "activities/home/HomeActivity.h"
+
+#include <Bitmap.h>
+#include <Epub.h>
+#include <FsHelpers.h>
+#include <GfxRenderer.h>
+#include <HalDisplay.h>
+#include <HalGPIO.h>
+#include <HalPowerManager.h>
+#include <HalStorage.h>
+#include <I18n.h>
+#include <LibraryBuilder.h>
+#include <LibraryIndexFile.h>
+#include <Logging.h>
+#include <Memory.h>
+#include <Utf8.h>
+#include <Xtc.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include "CrossPointSettings.h"
+#include "CrossPointState.h"
+#include "HapticFeedback.h"
+#include "Kindle3ReadingStats.h"
+#include "MappedInputManager.h"
+#include "OpdsServerStore.h"
+#include "RecentBooksStore.h"
+#include "components/UITheme.h"
+#include "components/themes/BaseTheme.h"
+#include "fontIds.h"
+#include "util/BookProgress.h"
+
+namespace {
+
+struct CinderHomeCache {
+  kindle3::reading_stats::Summary stats{};
+  uint32_t libraryBookCount = 0;
+  std::vector<int> recentProgress;  // aligned with HomeActivity::recentBooks
+  bool valid = false;
+};
+
+CinderHomeCache gCinderHome;
+
+bool useCinderEditorialHome(const std::unique_ptr<CoverGridHomeUi>& coverGridUi) {
+  return !coverGridUi && SETTINGS.uiTheme == CrossPointSettings::LYRA;
+}
+
+int cinderHeroCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 276 : 184; }
+
+int cinderMiniCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 68 : 52; }
+
+int cinderMaxAlsoReading(int pageHeight) { return (pageHeight >= 1000) ? 3 : 2; }
+
+uint32_t readLibraryBookCountFast() {
+  library::LibraryIndexFile idx;
+  if (!idx.open(library::libraryIndexPath())) return 0;
+  const uint32_t cnt = idx.bookCount();
+  idx.close();
+  return cnt;
+}
+
+void refreshCinderHomeCache(const std::vector<RecentBook>& recentBooks) {
+  gCinderHome.stats = kindle3::reading_stats::getSummary();
+  gCinderHome.libraryBookCount = readLibraryBookCountFast();
+  gCinderHome.recentProgress.clear();
+  gCinderHome.recentProgress.reserve(recentBooks.size());
+  for (const auto& b : recentBooks) {
+    gCinderHome.recentProgress.push_back(loadBookProgress(b.path));
+  }
+  gCinderHome.valid = true;
+}
+
+std::string formatHeaderDate() {
+  const std::time_t now = std::time(nullptr);
+  if (now < 1577836800) return "";
+  struct tm lt {};
+  localtime_r(&now, &lt);
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%a, %b %e", &lt);
+  // Collapse double-space for single-digit day ("%b %e" -> "Nov  5").
+  std::string out;
+  bool prevSpace = false;
+  for (const char* p = buf; *p; ++p) {
+    if (*p == ' ') {
+      if (!prevSpace) out.push_back(' ');
+      prevSpace = true;
+    } else {
+      out.push_back(*p);
+      prevSpace = false;
+    }
+  }
+  return out;
+}
+
+std::string formatHeaderClock() {
+  const std::time_t now = std::time(nullptr);
+  if (now < 1577836800) return "";
+  struct tm lt {};
+  localtime_r(&now, &lt);
+  char buf[16];
+  if (SETTINGS.clockFormat == 0) {
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", lt.tm_hour, lt.tm_min);
+  } else {
+    int h = lt.tm_hour % 12;
+    if (h == 0) h = 12;
+    std::snprintf(buf, sizeof(buf), "%d:%02d %s", h, lt.tm_min, lt.tm_hour >= 12 ? "PM" : "AM");
+  }
+  return std::string(buf);
+}
+
+void drawEditorialCoverSlot(const GfxRenderer& renderer, const RecentBook& book, Rect slot, int thumbHeight,
+                            bool drawTitleFallback) {
+  // Always draw crisp paper fill + 1px editorial border first.
+  renderer.fillRect(slot.x, slot.y, slot.width, slot.height, false);
+  bool drawn = false;
+  if (!book.coverBmpPath.empty()) {
+    const std::string path = UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight);
+    HalFile f;
+    if (Storage.openFileForRead("HOM", path, f)) {
+      Bitmap bmp(f, true);
+      if (bmp.parseHeaders() == BmpReaderError::Ok) {
+        drawn = BaseTheme::drawCoverThumbFill(renderer, bmp, slot);
+      }
+      f.close();
+    }
+  }
+  if (!drawn) {
+    // Clean editorial typographic cover placeholder (crisp paper + double frame).
+    if (slot.width >= 60 && slot.height >= 80) {
+      renderer.drawRect(slot.x + 6, slot.y + 6, slot.width - 12, slot.height - 12, true);
+      if (drawTitleFallback && !book.title.empty()) {
+        UITheme::drawCenteredWrappedText(renderer,
+                                         Rect{slot.x + 12, slot.y + 16, slot.width - 24, slot.height - 32},
+                                         SMALL_FONT_ID, book.title.c_str(), 4, true, EpdFontFamily::BOLD,
+                                         UITheme::TextVerticalAlignment::CENTER);
+      }
+    } else if (!book.title.empty()) {
+      renderer.drawRect(slot.x + 3, slot.y + 3, slot.width - 6, slot.height - 6, true);
+      char mono[2] = {book.title[0], '\0'};
+      const int cw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
+      const int ch = renderer.getLineHeight(SMALL_FONT_ID);
+      renderer.drawText(SMALL_FONT_ID, slot.x + (slot.width - cw) / 2, slot.y + (slot.height - ch) / 2, mono, true,
+                        EpdFontFamily::BOLD);
+    }
+  }
+  renderer.drawRect(slot.x, slot.y, slot.width, slot.height, true);
+}
+
+struct BottomNavEntry {
+  const char* label;
+  HomeMenuItem item;
+  bool showCount;
+};
+
+std::vector<BottomNavEntry> buildCinderBottomNav(HomeMenuItem slot) {
+  std::vector<BottomNavEntry> nav;
+  nav.push_back({"LIBRARY", HomeMenuItem::LIBRARY, true});
+  nav.push_back({"FILES", HomeMenuItem::FILE_BROWSER, false});
+  if (slot == HomeMenuItem::PLUGINS) {
+    nav.push_back({"PLUGINS", HomeMenuItem::PLUGINS, false});
+  } else if (slot == HomeMenuItem::OPDS_BROWSER) {
+    nav.push_back({"OPDS", HomeMenuItem::OPDS_BROWSER, false});
+  }
+  nav.push_back({"SETTINGS", HomeMenuItem::SETTINGS_MENU, false});
+  return nav;
+}
+
+int cinderMenuItemToNavIndex(HomeMenuItem item, const std::vector<BottomNavEntry>& nav) {
+  for (size_t i = 0; i < nav.size(); ++i) {
+    if (nav[i].item == item) return static_cast<int>(i);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int HomeActivity::getMenuItemCount() const {
+  if (useCinderEditorialHome(coverGridUi)) {
+    const int maxBooks = 1 + cinderMaxAlsoReading(renderer.getScreenHeight());
+    const int shownBooks = std::min(static_cast<int>(recentBooks.size()), maxBooks);
+    const auto nav = buildCinderBottomNav(slotItem());
+    return shownBooks + static_cast<int>(nav.size());
+  }
+  int count = 4;  // File Browser, Library, File transfer, Settings
+  if (!recentBooks.empty()) {
+    count += static_cast<int>(recentBooks.size());
+  }
+  if (slotItem() != HomeMenuItem::NONE) {
+    count++;
+  }
+  return count;
+}
+
+void HomeActivity::loadRecentBooks(int maxBooks) {
+  recentBooks.clear();
+  const auto& books = RECENT_BOOKS.getBooks();
+  recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
+
+  for (const RecentBook& book : books) {
+    if (static_cast<int>(recentBooks.size()) >= maxBooks) {
+      break;
+    }
+    if (RecentBooksStore::isMissing(book)) {
+      continue;
+    }
+    recentBooks.push_back(book);
+  }
+}
+
+void HomeActivity::fillCoverGridFromLibrary() {
+  if (recentBooks.size() >= CoverGridHomeUi::MAX_BOOKS) return;
+  struct LibraryReader {
+    library::LibraryIndexFile index;
+    library::ClixRecord record;
+  };
+  auto reader = makeUniqueNoThrow<LibraryReader>();
+  if (!reader) {
+    LOG_ERR("HOME", "OOM: library index");
+    return;
+  }
+  auto& index = reader->index;
+  auto& record = reader->record;
+  if (!index.open(library::libraryIndexPath())) {
+    index.close();
+    GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+    library::BuildStats stats;
+    if (!library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0) ||
+        !index.open(library::libraryIndexPath())) {
+      LOG_ERR("HOME", "Cannot populate cover grid from library");
+      return;
+    }
+  }
+  for (uint16_t row = 0; row < index.bookCount() && recentBooks.size() < CoverGridHomeUi::MAX_BOOKS; ++row) {
+    RecentBook book;
+    if (!index.readRecord(index.ordinalForRow(library::SortOrder::RecentDesc, row), record) ||
+        !index.readPath(record, book.path))
+      continue;
+    if (std::any_of(recentBooks.begin(), recentBooks.end(),
+                    [&](const RecentBook& existing) { return existing.path == book.path; }) ||
+        RecentBooksStore::isMissing(book))
+      continue;
+    if (!index.readTitle(record, book.title) && !index.readName(record, book.title)) continue;
+    index.readAuthor(record, book.author);
+    if (index.ioFailed()) break;
+    recentBooks.push_back(std::move(book));
+  }
+}
+
+void HomeActivity::resolveGridCoverPaths() {
+  for (auto& book : recentBooks) {
+    if (!book.coverBmpPath.empty()) continue;
+    if (FsHelpers::hasReflowableBookExtension(book.path)) {
+      auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+      if (!epub) continue;
+      book.coverBmpPath = epub->getThumbBmpPath();
+    } else if (FsHelpers::hasXtcExtension(book.path)) {
+      auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
+      if (!xtc) continue;
+      book.coverBmpPath = xtc->getThumbBmpPath();
+    }
+  }
+}
+
+void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
+  if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
+    return;
+  if (FsHelpers::hasReflowableBookExtension(book.path)) {
+    auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
+    if (!epub) return;
+    book.coverBmpPath = epub->getThumbBmpPath();
+    if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
+    if (!showingLoading) {
+      showingLoading = true;
+      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+      GUI.fillPopupProgress(renderer, popupRect, 0);
+    }
+    if (epub->generateThumbBmpFromSource(height)) {
+      return;
+    }
+  } else if (FsHelpers::hasXtcExtension(book.path)) {
+    auto xtc = makeUniqueNoThrow<Xtc>(book.path, "/.crosspoint");
+    if (!xtc) return;
+    book.coverBmpPath = xtc->getThumbBmpPath();
+    if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
+    if (!showingLoading) {
+      showingLoading = true;
+      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+      GUI.fillPopupProgress(renderer, popupRect, 0);
+    }
+    if (xtc->load() && xtc->generateThumbBmp(height)) {
+      return;
+    }
+  }
+  book.coverBmpPath.clear();
+}
+
+void HomeActivity::loadRecentCovers(int coverHeight) {
+  recentsLoading = true;
+  bool showingLoading = false;
+  Rect popupRect;
+
+  const bool editorial = useCinderEditorialHome(coverGridUi);
+  const int miniHeight = cinderMiniCoverHeight(renderer.getScreenHeight());
+
+  int progress = 0;
+  for (size_t idx = 0; idx < recentBooks.size(); ++idx) {
+    RecentBook& book = recentBooks[idx];
+    const int thumbHeight =
+        coverGridUi ? coverGridUi->thumbHeightFor() : (editorial && idx > 0 ? miniHeight : coverHeight);
+    if (coverGridUi) {
+      loadGridCover(book, thumbHeight, showingLoading, popupRect);
+      ++progress;
+      if (showingLoading && !recentBooks.empty()) {
+        GUI.fillPopupProgress(renderer, popupRect, progress * 100 / static_cast<int>(recentBooks.size()));
+      }
+      continue;
+    }
+    if (!book.coverBmpPath.empty()) {
+      std::string coverPath = UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight);
+      if (!Storage.exists(coverPath.c_str())) {
+        if (FsHelpers::hasReflowableBookExtension(book.path)) {
+          Epub epub(book.path, "/.crosspoint");
+          const bool cacheLoaded = epub.load(false, true);
+          if (!showingLoading) {
+            showingLoading = true;
+            popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+          }
+          if (!recentBooks.empty()) {
+            GUI.fillPopupProgress(renderer, popupRect,
+                                  10 + progress * (90 / static_cast<int>(recentBooks.size())));
+          }
+          bool success =
+              cacheLoaded ? epub.generateThumbBmp(thumbHeight) : epub.generateThumbBmpFromSource(thumbHeight);
+          if (!success) {
+            RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
+            book.coverBmpPath = "";
+          }
+          coverRendered = false;
+          requestUpdate();
+        } else if (FsHelpers::hasXtcExtension(book.path)) {
+          Xtc xtc(book.path, "/.crosspoint");
+          if (xtc.load()) {
+            if (!showingLoading) {
+              showingLoading = true;
+              popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+            }
+            if (!recentBooks.empty()) {
+              GUI.fillPopupProgress(renderer, popupRect,
+                                    10 + progress * (90 / static_cast<int>(recentBooks.size())));
+            }
+            bool success = xtc.generateThumbBmp(thumbHeight);
+            if (!success) {
+              RECENT_BOOKS.updateBook(book.path, book.title, book.author, "");
+              book.coverBmpPath = "";
+            }
+            coverRendered = false;
+            requestUpdate();
+          }
+        }
+      }
+    }
+    progress++;
+  }
+
+  recentsLoaded = true;
+  recentsLoading = false;
+}
+
+void HomeActivity::onEnter() {
+  Activity::onEnter();
+
+  hasOpdsServers = OPDS_STORE.hasServers();
+  hasPlugins = SETTINGS.pluginsEnabled != 0;
+
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  if (UITheme::getInstance().hasCoverGridHome()) {
+    coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
+    if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
+  }
+
+  const bool editorial = useCinderEditorialHome(coverGridUi);
+  const int maxRecents = coverGridUi ? CoverGridHomeUi::MAX_BOOKS
+                                     : (editorial ? (1 + cinderMaxAlsoReading(renderer.getScreenHeight()))
+                                                  : metrics.homeRecentBooksCount);
+  loadRecentBooks(maxRecents);
+  hasContinueReading = !recentBooks.empty();
+
+  if (coverGridUi) {
+    fillCoverGridFromLibrary();
+    resolveGridCoverPaths();
+    const HomeMenuItem slot = slotItem();
+    coverGridUi->begin(recentBooks,
+                       slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
+                       : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
+                                                            : CoverGridHomeUi::SlotTab::NONE,
+                       hasContinueReading);
+  } else if (editorial) {
+    resolveGridCoverPaths();
+    refreshCinderHomeCache(recentBooks);
+    if (hasContinueReading) {
+      continueReadingProgress = gCinderHome.recentProgress.empty() ? -1 : gCinderHome.recentProgress[0];
+    }
+  } else if (hasContinueReading &&
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+    continueReadingProgress = loadBookProgress(recentBooks.front().path);
+  }
+
+  const auto base = static_cast<int>(recentBooks.size());
+  if (editorial) {
+    const auto nav = buildCinderBottomNav(slotItem());
+    selectorIndex = (initialMenuItem == HomeMenuItem::NONE)
+                        ? 0
+                        : base + cinderMenuItemToNavIndex(initialMenuItem, nav);
+  } else {
+    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  }
+
+  requestUpdate();
+}
+
+void HomeActivity::onExit() {
+  Activity::onExit();
+  coverGridUi.reset();
+  freeCoverBuffer();
+}
+
+bool HomeActivity::storeCoverBuffer() {
+  if (coverRectW <= 0 || coverRectH <= 0) return false;
+  freeCoverBuffer();
+  const size_t needed = renderer.getRegionByteSize(coverRectX, coverRectY, coverRectW, coverRectH);
+  if (needed == 0) return false;
+  coverBuffer = static_cast<uint8_t*>(malloc(needed));
+  if (!coverBuffer) return false;
+  coverBufferSize = needed;
+  coverBufferInverted = display.isInverted();
+  if (!renderer.copyRegionToBuffer(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize)) {
+    free(coverBuffer);
+    coverBuffer = nullptr;
+    coverBufferSize = 0;
+    return false;
+  }
+  return true;
+}
+
+bool HomeActivity::restoreCoverBuffer() {
+  if (!coverBuffer || coverRectW <= 0 || coverRectH <= 0) return false;
+  return renderer.copyBufferToRegion(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize);
+}
+
+void HomeActivity::freeCoverBuffer() {
+  if (coverBuffer) {
+    free(coverBuffer);
+    coverBuffer = nullptr;
+  }
+  coverBufferSize = 0;
+  coverBufferStored = false;
+}
+
+void HomeActivity::loop() {
+  const int menuCount = getMenuItemCount();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+
+  // ---- Cinder Editorial Home: intuitive 2D D-pad (Up/Down books<->bar, Left/Right bottom bar) ----
+  if (useCinderEditorialHome(coverGridUi)) {
+    const int bookCount = std::min(static_cast<int>(recentBooks.size()),
+                                   1 + cinderMaxAlsoReading(renderer.getScreenHeight()));
+    const auto nav = buildCinderBottomNav(slotItem());
+    const int navCount = static_cast<int>(nav.size());
+
+    auto activateCinderSelection = [this, bookCount, &nav] {
+      if (selectorIndex < bookCount) {
+        onRecentBookSelected(recentBooks[selectorIndex].path);
+        return;
+      }
+      const int navIdx = selectorIndex - bookCount;
+      if (navIdx < 0 || navIdx >= static_cast<int>(nav.size())) return;
+      switch (nav[navIdx].item) {
+        case HomeMenuItem::LIBRARY:
+          onLibraryOpen();
+          break;
+        case HomeMenuItem::FILE_BROWSER:
+          onFileBrowserOpen();
+          break;
+        case HomeMenuItem::PLUGINS:
+          onPluginsOpen();
+          break;
+        case HomeMenuItem::OPDS_BROWSER:
+          onOpdsBrowserOpen();
+          break;
+        case HomeMenuItem::SETTINGS_MENU:
+          onSettingsOpen();
+          break;
+        default:
+          break;
+      }
+    };
+
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
+      onRecentBookSelected(recentBooks[0].path);
+      return;
+    }
+
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      activateCinderSelection();
+      return;
+    }
+
+    // Down: walk vertically Hero -> Also Reading -> Bottom Bar (Library); wrap from Bottom Bar -> Hero.
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [this, bookCount, navCount] {
+      if (bookCount == 0) {
+        selectorIndex = (selectorIndex + 1) % std::max(1, navCount);
+      } else if (selectorIndex < bookCount) {
+        selectorIndex += 1;  // bookCount lands on first bottom-bar tab (Library)
+      } else {
+        selectorIndex = 0;   // wrap back to Hero book
+      }
+      requestUpdate();
+    });
+
+    // Up: walk vertically Bottom Bar -> last Also Reading -> Hero; wrap from Hero -> Bottom Bar (Library).
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, bookCount, navCount] {
+      if (bookCount == 0) {
+        selectorIndex = (selectorIndex + std::max(1, navCount) - 1) % std::max(1, navCount);
+      } else if (selectorIndex == 0) {
+        selectorIndex = bookCount;  // jump to bottom bar (Library)
+      } else if (selectorIndex >= bookCount) {
+        selectorIndex = bookCount - 1;  // step up from any bottom tab to last book
+      } else {
+        selectorIndex -= 1;
+      }
+      requestUpdate();
+    });
+
+    // Right: cycle across Bottom Bar tabs (jumps into Bottom Bar if currently on a book).
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, bookCount, navCount] {
+      if (navCount <= 0) return;
+      if (selectorIndex < bookCount) {
+        selectorIndex = bookCount;
+      } else {
+        const int navIdx = (selectorIndex - bookCount + 1) % navCount;
+        selectorIndex = bookCount + navIdx;
+      }
+      requestUpdate();
+    });
+
+    // Left: cycle across Bottom Bar tabs backward (jumps to last tab if currently on a book).
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, bookCount, navCount] {
+      if (navCount <= 0) return;
+      if (selectorIndex < bookCount) {
+        selectorIndex = bookCount + navCount - 1;
+      } else {
+        const int navIdx = (selectorIndex - bookCount + navCount - 1) % navCount;
+        selectorIndex = bookCount + navIdx;
+      }
+      requestUpdate();
+    });
+
+    return;
+  }
+
+  // ---- Upstream fallback path for non-Cinder themes (Classic, RoundedRaff, Lyra 3 Covers, Cover Grid) ----
+  auto activateSelection = [this] {
+    if (selectorIndex < static_cast<int>(recentBooks.size())) {
+      onRecentBookSelected(recentBooks[selectorIndex].path);
+      return;
+    }
+    const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
+    switch (indexToMenuItem(menuIndex, slotItem())) {
+      case HomeMenuItem::FILE_BROWSER:
+        onFileBrowserOpen();
+        break;
+      case HomeMenuItem::LIBRARY:
+        onLibraryOpen();
+        break;
+      case HomeMenuItem::PLUGINS:
+        onPluginsOpen();
+        break;
+      case HomeMenuItem::OPDS_BROWSER:
+        onOpdsBrowserOpen();
+        break;
+      case HomeMenuItem::FILE_TRANSFER:
+        onFileTransferOpen();
+        break;
+      case HomeMenuItem::SETTINGS_MENU:
+        onSettingsOpen();
+        break;
+      default:
+        break;
+    }
+  };
+
+  if (!coverGridUi) {
+    buttonNavigator.onNext([this, menuCount] {
+      selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
+      requestUpdate();
+    });
+    buttonNavigator.onPrevious([this, menuCount] {
+      selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
+      requestUpdate();
+    });
+  }
+
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up) {
+    selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
+    requestUpdate();
+    return;
+  }
+  if (swipe == MappedInputManager::SwipeDir::Down) {
+    selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
+    requestUpdate();
+    return;
+  }
+
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
+    onRecentBookSelected(recentBooks[0].path);
+    return;
+  }
+
+  if (coverGridUi) {
+    const int touched = coverGridUi->selectedAction(mappedInput);
+    if (touched >= 0 && touched < menuCount) {
+      selectorIndex = touched;
+      activateSelection();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      activateSelection();
+      return;
+    }
+    const int bookCount = static_cast<int>(recentBooks.size());
+    const auto cycleBand = [this](const int base, const int count, const int dir) {
+      if (count <= 0) return;
+      int idx = selectorIndex - base;
+      if (idx < 0 || idx >= count) {
+        idx = dir > 0 ? 0 : count - 1;
+      } else {
+        idx = (idx + count + dir) % count;
+      }
+      selectorIndex = base + idx;
+      requestUpdate();
+    };
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up},
+                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, -1); });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down},
+                                         [&cycleBand, bookCount] { cycleBand(0, bookCount, +1); });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, &cycleBand] {
+      const int bc = static_cast<int>(recentBooks.size());
+      cycleBand(bc, getMenuItemCount() - bc, -1);
+    });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, &cycleBand] {
+      const int bc = static_cast<int>(recentBooks.size());
+      cycleBand(bc, getMenuItemCount() - bc, +1);
+    });
+    return;
+  }
+
+  const Rect content = UITheme::getInstance().getContentArea(renderer);
+  const int coverColumnCount = std::max(1, metrics.homeRecentBooksCount);
+  const int recentCount = std::min(static_cast<int>(recentBooks.size()), coverColumnCount);
+  const int coverColumnWidth = (content.width - 2 * metrics.contentSidePadding) / coverColumnCount;
+  int touchedBook = -1;
+  const auto coverTouch = mappedInput.colTouch(touchedBook, content.x + metrics.contentSidePadding, coverColumnWidth,
+                                               recentCount, metrics.homeTopPadding,
+                                               metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
+  if (coverTouch != MappedInputManager::RowTouch::None) {
+    if (coverTouch == MappedInputManager::RowTouch::Down) {
+      if (selectorIndex != touchedBook) {
+        selectorIndex = touchedBook;
+        requestUpdate();
+      }
+    } else {
+      selectorIndex = touchedBook;
+      haptic_feedback::touchAction();
+      activateSelection();
+    }
+    return;
+  }
+
+  const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
+  const int renderedMenuCount =
+      menuCount - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()));
+  int menuRow = -1;
+  const int menuRowHeight = GUI.getMenuRowHeight(renderer);
+  const auto menuTouch = mappedInput.rowTouch(menuRow, menuTop, menuRowHeight + metrics.menuSpacing, renderedMenuCount,
+                                              0, INT32_MAX, menuRowHeight);
+  if (menuTouch != MappedInputManager::RowTouch::None) {
+    const int touchedIndex =
+        metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
+    if (menuTouch == MappedInputManager::RowTouch::Down) {
+      if (selectorIndex != touchedIndex) {
+        selectorIndex = touchedIndex;
+        requestUpdate();
+      }
+    } else {
+      selectorIndex = touchedIndex;
+      haptic_feedback::touchAction();
+      activateSelection();
+    }
+    return;
+  }
+
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    activateSelection();
+  }
+}
+
+void HomeActivity::render(RenderLock&&) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto pageWidth = renderer.getScreenWidth();
+  const auto pageHeight = renderer.getScreenHeight();
+  const Rect content = UITheme::getInstance().getContentArea(renderer);
+
+  renderer.clearScreen();
+
+  // =========================================================================
+  // CINDER EDITORIAL HOME (Hero Book + Reading Ledger + Also Reading + Bar)
+  // =========================================================================
+  if (useCinderEditorialHome(coverGridUi)) {
+    if (!gCinderHome.valid) refreshCinderHomeCache(recentBooks);
+
+    const bool isDxg = (pageHeight >= 1000);
+    const int padX = isDxg ? 36 : 24;
+    const int leftX = content.x + padX;
+    const int rightX = content.x + content.width - padX;
+    const int innerW = rightX - leftX;
+
+    const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
+    const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
+
+    // ---- 1. Top Editorial Masthead ----
+    const int mastTop = isDxg ? 20 : 12;
+    const int mastRuleY = isDxg ? 68 : 50;
+    const int mastTextY = mastTop + std::max(0, (mastRuleY - mastTop - ui10LH) / 2);
+
+    const char* brand = "CINDER";
+    renderer.drawText(UI_10_FONT_ID, leftX, mastTextY, brand, true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO,
+                      3);
+    const int brandW =
+        renderer.getTextAdvanceX(UI_10_FONT_ID, brand, EpdFontFamily::BOLD, 3);
+    const std::string dateStr = formatHeaderDate();
+    if (!dateStr.empty()) {
+      const int dateY = mastTextY + std::max(0, (ui10LH - smallLH) / 2);
+      renderer.drawText(SMALL_FONT_ID, leftX + brandW + (isDxg ? 18 : 12), dateY, dateStr.c_str(), true,
+                        EpdFontFamily::REGULAR);
+    }
+
+    // Right status: Battery icon + percentage + Wall clock
+    const uint16_t battPct = powerManager.getBatteryPercentage();
+    const int battW = metrics.batteryWidth;
+    const int battH = metrics.batteryHeight;
+    const int battX = rightX - battW - 2;
+    const int battY = mastTop + std::max(0, (mastRuleY - mastTop - battH) / 2);
+    BaseTheme::drawBatteryOutline(renderer, battX, battY, battW, battH);
+    GUI.fillBatteryIcon(renderer, Rect{battX, battY, battW, battH}, battPct);
+
+    char battBuf[12];
+    std::snprintf(battBuf, sizeof(battBuf), "%u%%", static_cast<unsigned>(battPct));
+    const int battTextW = renderer.getTextWidth(SMALL_FONT_ID, battBuf);
+    const int statusTextY = mastTop + std::max(0, (mastRuleY - mastTop - smallLH) / 2);
+    int rightCursor = battX - 8 - battTextW;
+    renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, battBuf);
+
+    const std::string clockStr = formatHeaderClock();
+    if (!clockStr.empty()) {
+      const int clockW = renderer.getTextWidth(SMALL_FONT_ID, clockStr.c_str());
+      rightCursor -= (isDxg ? 18 : 12) + clockW;
+      renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, clockStr.c_str());
+    }
+
+    renderer.drawLine(leftX, mastRuleY, rightX, mastRuleY, true);
+
+    // ---- 2. Hero "Currently Reading" Band ----
+    const int heroY = mastRuleY + (isDxg ? 24 : 14);
+    const int heroCoverH = cinderHeroCoverHeight(pageHeight);
+    const int heroCoverW = (heroCoverH * 67) / 100;  // classic 2:3 book proportion
+    const int heroPadV = isDxg ? 20 : 14;
+    const int heroH = heroCoverH + heroPadV * 2;
+    const int bookCount = std::min(static_cast<int>(recentBooks.size()), 1 + cinderMaxAlsoReading(pageHeight));
+
+    if (bookCount > 0) {
+      const bool heroFocused = (selectorIndex == 0);
+      if (heroFocused) {
+        // Pure white paper interior + crisp hairline frame + thick solid left accent bar
+        // keeps Bitter typography razor-sharp with zero checkerboard noise or ghosting.
+        renderer.drawRect(leftX, heroY, innerW, heroH, true);
+        renderer.fillRect(leftX, heroY, isDxg ? 6 : 5, heroH, true);
+      }
+
+      const int coverX = leftX + (isDxg ? 22 : 16);
+      const int coverY = heroY + heroPadV;
+      drawEditorialCoverSlot(renderer, recentBooks[0], Rect{coverX, coverY, heroCoverW, heroCoverH}, heroCoverH, true);
+
+      const int metaX = coverX + heroCoverW + (isDxg ? 28 : 18);
+      const int metaW = rightX - metaX - (isDxg ? 18 : 12);
+      int curY = coverY + (isDxg ? 8 : 2);
+
+      // Kicker
+      renderer.drawText(SMALL_FONT_ID, metaX, curY, "CURRENTLY  READING", true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+      curY += smallLH + (isDxg ? 12 : 7);
+
+      // Title (wrapped up to 2 lines)
+      const auto titleLines =
+          renderer.wrappedText(UI_12_FONT_ID, recentBooks[0].title.c_str(), metaW, 2, EpdFontFamily::BOLD);
+      for (const auto& line : titleLines) {
+        renderer.drawText(UI_12_FONT_ID, metaX, curY, line.c_str(), true, EpdFontFamily::BOLD);
+        curY += ui12LH + 2;
+      }
+
+      // Author (italic)
+      if (!recentBooks[0].author.empty()) {
+        curY += isDxg ? 4 : 2;
+        const auto authorStr =
+            renderer.truncatedText(UI_10_FONT_ID, recentBooks[0].author.c_str(), metaW, EpdFontFamily::ITALIC);
+        renderer.drawText(UI_10_FONT_ID, metaX, curY, authorStr.c_str(), true, EpdFontFamily::ITALIC);
+        curY += ui10LH;
+      }
+
+      // Progress bar + % anchored cleanly toward bottom of cover
+      const int pct = (!gCinderHome.recentProgress.empty() && gCinderHome.recentProgress[0] >= 0)
+                          ? std::clamp(gCinderHome.recentProgress[0], 0, 100)
+                          : 0;
+      const int pillH = smallLH + (isDxg ? 16 : 12);
+      const int pillY = coverY + heroCoverH - pillH - (isDxg ? 4 : 0);
+      const int barH = isDxg ? 6 : 5;
+      const int barY = pillY - (isDxg ? 22 : 14) - barH;
+      const int barLabelY = barY - smallLH - 4;
+
+      if (barLabelY > curY + 4) {
+        renderer.drawText(SMALL_FONT_ID, metaX, barLabelY, "Progress");
+        char pctBuf[16];
+        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
+        const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctBuf, EpdFontFamily::BOLD);
+        renderer.drawText(SMALL_FONT_ID, metaX + metaW - pctW, barLabelY, pctBuf, true, EpdFontFamily::BOLD);
+
+        renderer.drawRect(metaX, barY, metaW, barH, true);
+        const int fillW = (metaW * pct) / 100;
+        if (fillW > 0) renderer.fillRect(metaX, barY, fillW, barH, true);
+      }
+
+      // Resume CTA pill
+      const char* cta = "RESUME  READING";
+      const int ctaTextW = renderer.getTextAdvanceX(SMALL_FONT_ID, cta, EpdFontFamily::BOLD, 1);
+      const int pillW = std::min(metaW, ctaTextW + (isDxg ? 28 : 20));
+      if (heroFocused) {
+        renderer.fillRect(metaX, pillY, pillW, pillH, true);
+        renderer.drawText(SMALL_FONT_ID, metaX + (pillW - ctaTextW) / 2, pillY + (pillH - smallLH) / 2, cta, false,
+                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      } else {
+        renderer.fillRect(metaX, pillY, pillW, pillH, false);
+        renderer.drawRect(metaX, pillY, pillW, pillH, true);
+        renderer.drawText(SMALL_FONT_ID, metaX + (pillW - ctaTextW) / 2, pillY + (pillH - smallLH) / 2, cta, true,
+                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      }
+    } else {
+      // Empty state: clean editorial prompt
+      renderer.drawRect(leftX, heroY, innerW, heroH, true);
+      UITheme::drawCenteredWrappedText(renderer, Rect{leftX + 24, heroY + 24, innerW - 48, heroH - 48}, UI_10_FONT_ID,
+                                       "Open Library below to choose a book.", 2, true, EpdFontFamily::ITALIC,
+                                       UITheme::TextVerticalAlignment::CENTER);
+    }
+
+    // ---- 3. Reading Ledger Band ----
+    const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
+    const int ledgerH = isDxg ? 132 : 98;
+    const int ledgerBot = ledgerTop + ledgerH;
+
+    renderer.drawLine(leftX, ledgerTop, rightX, ledgerTop, true);
+    renderer.drawLine(leftX, ledgerBot, rightX, ledgerBot, true);
+
+    const int ledgerHeadY = ledgerTop + (isDxg ? 14 : 10);
+    renderer.drawText(SMALL_FONT_ID, leftX, ledgerHeadY, "READING  LEDGER", true, EpdFontFamily::REGULAR,
+                      BidiUtils::BidiBaseDir::AUTO, 1);
+    const char* scopeLabel = gCinderHome.stats.showingAllTime ? "ALL  TIME" : "PAST  7  DAYS";
+    const int scopeW = renderer.getTextAdvanceX(SMALL_FONT_ID, scopeLabel, EpdFontFamily::REGULAR, 1);
+    renderer.drawText(SMALL_FONT_ID, rightX - scopeW, ledgerHeadY, scopeLabel, true, EpdFontFamily::REGULAR,
+                      BidiUtils::BidiBaseDir::AUTO, 1);
+
+    const std::string pagesVal = kindle3::reading_stats::formatCount(gCinderHome.stats.periodPages);
+    const std::string timeVal = kindle3::reading_stats::formatDuration(gCinderHome.stats.periodSeconds);
+    const std::string notesVal = kindle3::reading_stats::formatCount(gCinderHome.stats.notesCount);
+    const std::string streakVal = std::to_string(gCinderHome.stats.streakDays) + "d";
+
+    struct StatCol {
+      const char* label;
+      const std::string* val;
+    };
+    const StatCol cols[4] = {
+        {"PAGES", &pagesVal},
+        {"TIME", &timeVal},
+        {"NOTES", &notesVal},
+        {"STREAK", &streakVal},
+    };
+
+    const int colW = innerW / 4;
+    const int statValY = ledgerHeadY + smallLH + (isDxg ? 16 : 10);
+    const int statLblY = statValY + ui12LH + (isDxg ? 6 : 3);
+    const int divTop = statValY - 2;
+    const int divBot = std::min(ledgerBot - 10, statLblY + smallLH);
+
+    for (int i = 0; i < 4; ++i) {
+      const int cx = leftX + i * colW;
+      if (i > 0) {
+        renderer.drawLine(cx, divTop, cx, divBot, true);
+      }
+      const int vw = renderer.getTextWidth(UI_12_FONT_ID, cols[i].val->c_str(), EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, cx + (colW - vw) / 2, statValY, cols[i].val->c_str(), true,
+                        EpdFontFamily::BOLD);
+      const int lw = renderer.getTextAdvanceX(SMALL_FONT_ID, cols[i].label, EpdFontFamily::REGULAR, 1);
+      renderer.drawText(SMALL_FONT_ID, cx + (colW - lw) / 2, statLblY, cols[i].label, true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+    }
+
+    // ---- 4. Bottom Navigation Bar (reserved from bottom so Also Reading never collides) ----
+    const int navH = isDxg ? 68 : 54;
+    const int navTop = content.y + content.height - navH - (isDxg ? 14 : 10);
+    renderer.drawLine(leftX, navTop, rightX, navTop, true);
+
+    const auto nav = buildCinderBottomNav(slotItem());
+    const int navCount = static_cast<int>(nav.size());
+    const int navGap = isDxg ? 14 : 10;
+    const int tabW = (innerW - navGap * std::max(0, navCount - 1)) / std::max(1, navCount);
+    const int tabY = navTop + (isDxg ? 12 : 9);
+    const int tabH = navH - (isDxg ? 16 : 12);
+
+    for (int i = 0; i < navCount; ++i) {
+      const int tx = leftX + i * (tabW + navGap);
+      const bool active = (selectorIndex == bookCount + i);
+      std::string lbl = nav[i].label;
+      if (nav[i].showCount && gCinderHome.libraryBookCount > 0) {
+        lbl += " (" + std::to_string(gCinderHome.libraryBookCount) + ")";
+      }
+      const int textW = renderer.getTextAdvanceX(UI_10_FONT_ID, lbl.c_str(),
+                                                 active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, 1);
+      const int textX = tx + std::max(4, (tabW - textW) / 2);
+      const int textY = tabY + std::max(0, (tabH - ui10LH) / 2);
+
+      if (active) {
+        renderer.fillRect(tx, tabY, tabW, tabH, true);
+        renderer.drawText(UI_10_FONT_ID, textX, textY, lbl.c_str(), false, EpdFontFamily::BOLD,
+                          BidiUtils::BidiBaseDir::AUTO, 1);
+      } else {
+        renderer.drawText(UI_10_FONT_ID, textX, textY, lbl.c_str(), true, EpdFontFamily::REGULAR,
+                          BidiUtils::BidiBaseDir::AUTO, 1);
+      }
+    }
+
+    // ---- 5. Also Reading Band (fills cleanly between Reading Ledger and Bottom Bar) ----
+    const int alsoTop = ledgerBot + (isDxg ? 24 : 14);
+    const int alsoAvailableH = navTop - alsoTop - (isDxg ? 16 : 10);
+    if (bookCount > 1 && alsoAvailableH > smallLH + 60) {
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoTop, "ALSO  READING", true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+
+      const int listTop = alsoTop + smallLH + (isDxg ? 14 : 8);
+      const int alsoCount = bookCount - 1;
+      const int maxRowH = isDxg ? 104 : 76;
+      const int rowH = std::min(maxRowH, std::max(60, (alsoAvailableH - smallLH - 14) / std::max(1, alsoCount)));
+      const int miniH = std::min(cinderMiniCoverHeight(pageHeight), rowH - 16);
+      const int miniW = std::max(28, (miniH * 67) / 100);
+
+      for (int r = 0; r < alsoCount; ++r) {
+        const int bookIdx = r + 1;
+        const int ry = listTop + r * rowH;
+        if (ry + rowH > navTop - 8) break;
+
+        const bool focused = (selectorIndex == bookIdx);
+        if (focused) {
+          renderer.drawRect(leftX, ry, innerW, rowH - 2, true);
+          renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 2, true);
+        }
+
+        const int cx = leftX + (isDxg ? 18 : 14);
+        const int cy = ry + (rowH - 2 - miniH) / 2;
+        drawEditorialCoverSlot(renderer, recentBooks[bookIdx], Rect{cx, cy, miniW, miniH},
+                               cinderMiniCoverHeight(pageHeight), false);
+
+        // Right-aligned % complete
+        int pct = (bookIdx < static_cast<int>(gCinderHome.recentProgress.size())) ? gCinderHome.recentProgress[bookIdx]
+                                                                                 : -1;
+        char pctBuf[16] = "";
+        if (pct > 0) {
+          std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", std::clamp(pct, 0, 100));
+        } else {
+          std::snprintf(pctBuf, sizeof(pctBuf), "New");
+        }
+        const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctBuf);
+        renderer.drawText(SMALL_FONT_ID, rightX - pctW - (isDxg ? 12 : 8), ry + (rowH - smallLH) / 2, pctBuf);
+
+        // Title + italic author
+        const int tx = cx + miniW + (isDxg ? 18 : 12);
+        const int maxTextW = std::max(40, rightX - pctW - (isDxg ? 28 : 20) - tx);
+        const int blockH = ui10LH + (recentBooks[bookIdx].author.empty() ? 0 : (smallLH + 4));
+        const int ty = ry + std::max(4, (rowH - 2 - blockH) / 2);
+
+        const auto tStyle = focused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+        const auto tStr = renderer.truncatedText(UI_10_FONT_ID, recentBooks[bookIdx].title.c_str(), maxTextW, tStyle);
+        renderer.drawText(UI_10_FONT_ID, tx, ty, tStr.c_str(), true, tStyle);
+
+        if (!recentBooks[bookIdx].author.empty()) {
+          const auto aStr = renderer.truncatedText(SMALL_FONT_ID, recentBooks[bookIdx].author.c_str(), maxTextW,
+                                                   EpdFontFamily::ITALIC);
+          renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, aStr.c_str(), true, EpdFontFamily::ITALIC);
+        }
+
+        if (r + 1 < alsoCount) {
+          renderer.drawLine(leftX + (isDxg ? 18 : 14), ry + rowH - 1, rightX, ry + rowH - 1, true);
+        }
+      }
+    }
+
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                   : HalDisplay::FAST_REFRESH);
+    firstRenderDone = true;
+    if (!recentsLoaded && !recentsLoading) {
+      recentsLoading = true;
+      loadRecentCovers(heroCoverH);
+    }
+    return;
+  }
+
+  // =========================================================================
+  // UPSTREAM FALLBACK RENDER (Classic, RoundedRaff, Lyra 3 Covers, Cover Grid)
+  // =========================================================================
+  if (coverGridUi) {
+    const auto drawGrid = [&] {
+      renderer.clearScreen();
+      coverGridUi->setSelection(selectorIndex);
+      UITheme::getInstance().drawCoverGridHome(*coverGridUi);
+      const auto labels = mappedInput.mapLabels(hasContinueReading ? tr(STR_RESUME) : "", tr(STR_SELECT),
+                                                tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    };
+    drawGrid();
+    if (coverGridUi->takeThumbHeightChanged()) {
+      coverGridUi->refreshCoverPaths();
+      recentsLoaded = false;
+    }
+    if (!recentsLoaded && !recentsLoading) {
+      loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT);
+      coverGridUi->refreshCoverPaths();
+      drawGrid();
+      if (coverGridUi->takeThumbHeightChanged()) {
+        coverGridUi->refreshCoverPaths();
+        recentsLoaded = false;
+        requestUpdate();
+      }
+    }
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                   : HalDisplay::FAST_REFRESH);
+    firstRenderDone = true;
+    return;
+  }
+
+  if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+    freeCoverBuffer();
+    coverRendered = false;
+  }
+  bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
+
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
+                 metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr,
+                 nullptr, false);
+
+  coverRectX = content.x;
+  coverRectY = metrics.homeTopPadding;
+  coverRectW = content.width;
+  coverRectH = metrics.homeCoverTileHeight;
+
+  GUI.drawRecentBookCover(renderer, Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight},
+                          recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
+                          std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
+
+  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
+                                        tr(STR_SETTINGS_TITLE)};
+  std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
+
+  if (slotItem() != HomeMenuItem::NONE) {
+    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
+  }
+  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+    menuIcons.insert(menuIcons.begin(), Book);
+  }
+
+  GUI.drawButtonMenu(
+      renderer,
+      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
+           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
+      static_cast<int>(menuItems.size()),
+      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - static_cast<int>(recentBooks.size()),
+      [&menuItems](int index) { return std::string(menuItems[index]); },
+      [&menuIcons](int index) { return menuIcons[index]; });
+
+  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
+                                            tr(STR_DIR_DOWN));
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+
+  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+
+  firstRenderDone = true;
+  if (!recentsLoaded && !recentsLoading) {
+    recentsLoading = true;
+    const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+    loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
+  }
+}
+
+void HomeActivity::onRecentBookSelected(const std::string& path) { activityManager.goToReader(path); }
+void HomeActivity::onFileBrowserOpen() { activityManager.goToFileBrowser(); }
+void HomeActivity::onLibraryOpen() { activityManager.goToLibrary(); }
+void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
+void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
+void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
+void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }

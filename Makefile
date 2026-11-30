@@ -204,7 +204,8 @@ SIM_HAL_CPP := \
 	$(SIM)/src/HalPowerManager.cpp \
 	$(SIM)/src/simulator_main.cpp
 
-SHARED_CPP := $(CP_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp
+K3_APP_CPP := $(filter-out $(CP)/src/activities/home/HomeActivity.cpp,$(CP_APP_CPP))
+SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp
 SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
 
 # ---- Target 1: Kindle Keyboard 3 (ARMv5TE arm926ej_s static Linux musl) ----
@@ -340,7 +341,7 @@ $(K3_BIN): $(K3_OBJS)
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
 
-$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -394,7 +395,7 @@ $(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
 
-$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp

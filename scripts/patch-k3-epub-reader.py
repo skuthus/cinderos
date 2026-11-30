@@ -33,6 +33,7 @@ def main() -> None:
         '#include "EpubReaderActivity.h"\n'
         '#include "EpubReaderUtils.h"\n'
         '#include "Kindle3PageCache.h"\n'
+        '#include "Kindle3ReadingStats.h"\n'
         '#include "Kindle3TextTone.h"\n'
         '#include <HalPowerManager.h>\n'
         '#include <ctime>\n'
@@ -79,7 +80,7 @@ def main() -> None:
         '  }\n'
         '};\n'
         'K3DeferredProgress gK3Progress;\n'
-        'void k3FlushProgressThunk() { gK3Progress.flush(); }\n'
+        'void k3FlushProgressThunk() { gK3Progress.flush(); kindle3::reading_stats::flush(); }\n'
         '\n'
         'struct K3NextChapterPrebuild {\n'
         '  std::unique_ptr<Section> sec;\n'
@@ -164,6 +165,7 @@ def main() -> None:
         "EpubReaderActivity::~EpubReaderActivity() {\n"
         "  gK3NextChapter.reset();\n"
         "  gK3Progress.flush();\n"
+        "  kindle3::reading_stats::onReaderExit();\n"
         "  gK3Progress.epub = nullptr;\n"
         "  kindle3::progress::registerFlushCallback(nullptr);\n"
         "  ImageBlock::setExtractor(nullptr, nullptr);",
@@ -176,6 +178,7 @@ def main() -> None:
         'bool EpubReaderActivity::loadBook() {\n'
         '  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");',
         'bool EpubReaderActivity::loadBook() {\n'
+        '  kindle3::reading_stats::onReaderEnter();\n'
         '  k3WarmEpubIntoLinuxPageCache(bookPath);\n'
         '  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");',
         "loadBook page-cache warmer",
@@ -391,6 +394,9 @@ def main() -> None:
         "  const int estimatedTotalPages = section->estimatedTotalPages();\n"
         "  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||\n"
         "      estimatedTotalPages != lastSavedPageCount) {\n"
+        "    if (lastSavedSpineIndex >= 0 && (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage)) {\n"
+        "      kindle3::reading_stats::onPageTurn();\n"
+        "    }\n"
         "    kindle3::progress::registerFlushCallback(k3FlushProgressThunk);\n"
         "    if (currentSpineIndex != lastSavedSpineIndex || lastSavedSpineIndex < 0) {\n"
         "      gK3Progress.dirty = false;\n"

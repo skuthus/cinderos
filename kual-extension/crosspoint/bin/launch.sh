@@ -143,6 +143,10 @@ prepare_bin
 # Default storage root to Kindle USB drive
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
 mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
+if [ -d "$EXTDIR/fonts/Bitter-TTF" ] && [ ! -d "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF" ]; then
+  mkdir -p "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF"
+  cp -f "$EXTDIR/fonts/Bitter-TTF/"*.ttf "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF/" 2>/dev/null || true
+fi
 
 CVM_STOPPED=0
 FRAMEWORK_STOPPED=0

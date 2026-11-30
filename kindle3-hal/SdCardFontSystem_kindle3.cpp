@@ -227,8 +227,19 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   // Load persisted Kindle 3 UI font size before applying UI faces.
   kindle3::uifont::load();
 
+  // Default Cinder UI typeface: prefer bundled Bitter (SIL OFL Caecilia-like slab-serif)
+  // whenever the user has not selected a custom UI font family.
+  const char* bootUiFont = SETTINGS.uiFontFamilyName;
+  if (!bootUiFont || bootUiFont[0] == '\0') {
+    if (const auto* bitterTtf = registry_.findFamily("Bitter-TTF"); bitterTtf && supportsUiFont(*bitterTtf)) {
+      bootUiFont = "Bitter-TTF";
+    } else if (const auto* bitter = registry_.findFamily("Bitter"); bitter && supportsUiFont(*bitter)) {
+      bootUiFont = "Bitter";
+    }
+  }
+
   // The optional UI faces must fit alongside the saved reader font.
-  applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  applyUiFont(renderer, bootUiFont);
   LOG_DBG("SDFS", "SD font system ready (%d families discovered)", registry_.getFamilyCount());
 }
 
