@@ -203,6 +203,8 @@ apply_saved_wifi_pref() {
 CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 CPU_DRV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver"
 ONDEMAND_DIR="/sys/devices/system/cpu/cpu0/cpufreq/ondemand"
+EINK_PWR_TIMER="/sys/devices/platform/eink_fb.0/power_timer_delay"
+ORIG_EINK_TIMER=""
 
 boost_cpu_governor() {
   if [ -w "$CPU_GOV_PATH" ]; then
@@ -227,9 +229,18 @@ boost_cpu_governor() {
       [ -n "$_min_rate" ] && echo "$_min_rate" > "$ONDEMAND_DIR/sampling_rate" 2>/dev/null || true
     fi
   fi
+  # Keep Broadsheet e-ink controller warm for 15s between updates while reading/navigating
+  # (avoids ~150-250ms Broadsheet sleep/wake PLL re-init stutter between menu presses/turns).
+  if [ -w "$EINK_PWR_TIMER" ]; then
+    [ -z "$ORIG_EINK_TIMER" ] && ORIG_EINK_TIMER="$(cat "$EINK_PWR_TIMER" 2>/dev/null || true)"
+    echo 15 > "$EINK_PWR_TIMER" 2>/dev/null || true
+  fi
 }
 
 restore_cpu_governor() {
+  if [ -n "$ORIG_EINK_TIMER" ] && [ -w "$EINK_PWR_TIMER" ]; then
+    echo "$ORIG_EINK_TIMER" > "$EINK_PWR_TIMER" 2>/dev/null || true
+  fi
   if [ -d "$ONDEMAND_DIR" ]; then
     [ -n "$ORIG_UP_THRESH" ] && [ -w "$ONDEMAND_DIR/up_threshold" ] && \
       echo "$ORIG_UP_THRESH" > "$ONDEMAND_DIR/up_threshold" 2>/dev/null || true
@@ -402,6 +413,8 @@ if pidof volumd >/dev/null 2>&1; then
 fi
 
 if [ "$EARLY_BOOT" -eq 1 ]; then
+  # Boost CPU & Broadsheet immediately on early boot (re-applied after S98governor too)
+  boost_cpu_governor
   # Early Parallel Boot: CrossPoint is launching at S01 while stock S02..S94 boot in
   # the background. Wait for S95framework (RC5_READY_FLAG) + S98governor in a background
   # subshell, then apply powerd wakeUp, Wi-Fi default-off, crond/volumd pause, and tuned ondemand.

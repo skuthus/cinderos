@@ -315,11 +315,13 @@ int main(int argc, char **argv) {
         gpio.wasUsbStateChanged()) {
       lastActiveMs = now;
     }
-    // Keep 15ms poll cadence while buttons are active, shortly after input, or while
-    // chapter builds / next-page pre-render are pending; otherwise sleep 250ms in kernel
-    // poll() (waking in <0.1ms on any button interrupt) for ~16x fewer idle CPU wakeups.
-    const bool busy = (now - lastActiveMs) < 600 || kindle3::input::isBackgroundWorkPending();
-    kindle3::input::waitForEvents(busy ? 15 : 250);
+    // Use 1 ms poll cadence while background page pre-rendering or chapter builds are
+    // running (so N+1/N+2 cache fills immediately between turns), 12 ms shortly after
+    // input, and 250 ms when idle (waking in <0.1 ms on any button interrupt).
+    const bool bgPending = kindle3::input::isBackgroundWorkPending();
+    const bool recentlyActive = (now - lastActiveMs) < 600;
+    const int pollMs = bgPending ? 1 : (recentlyActive ? 12 : 250);
+    kindle3::input::waitForEvents(pollMs);
   }
 
   kindle3::progress::flushPending();
