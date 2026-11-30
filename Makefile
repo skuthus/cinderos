@@ -394,9 +394,16 @@ $(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
 
-$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Kindle DX (1200px tall) fits ~31 TOC rows: enlarge TOC_WINDOW to 48 and set itemsWindowCount
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.o: $(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.cpp $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "EpubReaderChapterSelectionActivity.h"@#include "EpubReaderChapterSelectionActivity_dx.h"@' \
+	    -e 's@props\.itemsWindowFirst = static_cast<uint16_t>(windowStart);@props.itemsWindowFirst = static_cast<uint16_t>(windowStart);\n  props.itemsWindowCount = static_cast<uint16_t>(windowCount);@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(DX_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h

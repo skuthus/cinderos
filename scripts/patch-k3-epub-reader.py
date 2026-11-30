@@ -128,6 +128,34 @@ def main() -> None:
         "header includes & K3 helpers",
     )
 
+    # 1b. On Kindle DX (824x1200), use TOC_WINDOW=48 chapter selection header to match
+    #     EpubReaderChapterSelectionActivity.o and prevent OOB reads past row 24.
+    s = replace_once(
+        s,
+        '#include "EpubReaderChapterSelectionActivity.h"',
+        '#ifdef KINDLE_DX_NATIVE\n'
+        '#include "EpubReaderChapterSelectionActivity_dx.h"\n'
+        '#else\n'
+        '#include "EpubReaderChapterSelectionActivity.h"\n'
+        '#endif',
+        "DX chapter selection header",
+    )
+
+    # 1c. Cancel any in-flight next-chapter prebuild before opening TOC or jumping chapters
+    s = replace_once(
+        s,
+        "        section.reset();\n"
+        "      }\n"
+        "      startActivityForResult(\n"
+        "          std::make_unique<EpubReaderChapterSelectionActivity>",
+        "        gK3NextChapter.reset();\n"
+        "        section.reset();\n"
+        "      }\n"
+        "      startActivityForResult(\n"
+        "          std::make_unique<EpubReaderChapterSelectionActivity>",
+        "reset next-chapter prebuild on TOC open",
+    )
+
     # 2. Flush deferred progress & drop next-chapter prebuild in ~EpubReaderActivity() before epub.reset()
     s = replace_once(
         s,

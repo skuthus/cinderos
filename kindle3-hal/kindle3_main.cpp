@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/auxv.h>
 #include <sys/utsname.h>
 #include <thread>
@@ -50,10 +51,17 @@ void handleSleepSignal(int) {
   externalSleepRequested = 1;
 }
 
+int crashLogFd = -1;
+
 void writeStr(const char *s) {
   if (!s) return;
-  ssize_t ignored = write(STDERR_FILENO, s, std::strlen(s));
+  const size_t len = std::strlen(s);
+  ssize_t ignored = write(STDERR_FILENO, s, len);
   (void)ignored;
+  if (crashLogFd >= 0) {
+    ignored = write(crashLogFd, s, len);
+    (void)ignored;
+  }
 }
 
 void writeHex32(uint32_t v) {
@@ -74,6 +82,7 @@ void handleTermSignal(int sig) {
 }
 
 void handleCrashSignal(int sig, siginfo_t *info, void *uctx) {
+  crashLogFd = open("/mnt/us/extensions/crosspoint/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
   writeStr("\n[K3-CRASH] sig=");
   writeHex32(static_cast<uint32_t>(sig));
   writeStr(" code=");
@@ -117,6 +126,10 @@ void handleCrashSignal(int sig, siginfo_t *info, void *uctx) {
   (void)uctx;
 #endif
   writeStr("\n");
+  if (crashLogFd >= 0) {
+    close(crashLogFd);
+    crashLogFd = -1;
+  }
   _exit(128 + sig);
 }
 
