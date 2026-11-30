@@ -3,15 +3,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <linux/fb.h>
 #include <sys/auxv.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/utsname.h>
 #include <thread>
 #include <ucontext.h>
 #include <unistd.h>
+#include <vector>
 
 #include "Arduino.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "EinkFb.h"
 #include "GfxRenderer.h"
 #include "HalDisplay.h"
 #include "HalGPIO.h"
@@ -258,10 +263,40 @@ bool performInRamSleep() {
   return true;
 }
 
+int blitRawFb4AndRefresh(const char *fb4Path) {
+  FILE *f = std::fopen(fb4Path, "rb");
+  if (!f) return 1;
+  std::vector<uint8_t> buf(kindle3::page_cache::kFb4Bytes);
+  const size_t nread = std::fread(buf.data(), 1, buf.size(), f);
+  std::fclose(f);
+  if (nread != buf.size()) return 2;
+
+  const int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return 3;
+  struct fb_fix_screeninfo finfo {};
+  size_t mapSize = buf.size();
+  if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) == 0 && finfo.smem_len >= buf.size()) {
+    mapSize = finfo.smem_len;
+  }
+  void *mapped = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (mapped == MAP_FAILED) {
+    close(fd);
+    return 4;
+  }
+  std::memcpy(mapped, buf.data(), buf.size());
+  ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY,
+        static_cast<unsigned long>(kindle3::einkfb::fx_update_partial));
+  munmap(mapped, mapSize);
+  close(fd);
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
-  (void)argc;
+  if (argc >= 3 && std::strcmp(argv[1], "--blit-fb4") == 0) {
+    return blitRawFb4AndRefresh(argv[2]);
+  }
 
   installCrashHandlers();
   logSystemInfo();

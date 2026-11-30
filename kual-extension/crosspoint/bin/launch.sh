@@ -539,9 +539,28 @@ do_usb_drive_mode() {
   fi
 
   ENTERED_USB=0
+  USB_CANCEL_FLAG="/var/tmp/cinder-usb-cancel"
+  rm -f "$USB_CANCEL_FLAG" 2>/dev/null || true
+  USB_KEY_PIDS=""
   if has_cmd lipc-get-prop && has_cmd lipc-set-prop && pidof volumd >/dev/null 2>&1; then
+    # Allow pressing any front button / key to cancel USB wait immediately (before USB mounts).
+    # Delay 1s before opening evdev so releasing the Menu hold never triggers a false cancel.
+    (
+      sleep 1
+      for _ev in /dev/input/event0 /dev/input/event1 /dev/input/event2; do
+        [ -r "$_ev" ] || continue
+        ( dd if="$_ev" bs=16 count=1 >/dev/null 2>&1 && touch "$USB_CANCEL_FLAG" ) &
+      done
+      wait
+    ) >/dev/null 2>&1 &
+    USB_KEY_PIDS="$!"
+
     _i=0
     while [ "$_i" -lt 60 ]; do
+      if [ -f "$USB_CANCEL_FLAG" ]; then
+        usblog "USB drive mode cancelled by keypress"
+        break
+      fi
       DM="$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null || echo 0)"
       UA="$(lipc-get-prop com.lab126.volumd userstoreIsAvailable 2>/dev/null || echo 1)"
       usblog "wait $_i: driveModeState=$DM userstoreIsAvailable=$UA"
@@ -559,9 +578,18 @@ do_usb_drive_mode() {
       _i=$((_i + 1))
     done
 
+    # Stop key-cancel watchers immediately (especially before active USB file transfer!)
+    if [ -n "$USB_KEY_PIDS" ]; then
+      kill "$USB_KEY_PIDS" 2>/dev/null || true
+      killall dd 2>/dev/null || true
+    fi
+    rm -f "$USB_CANCEL_FLAG" 2>/dev/null || true
+
     if [ "$ENTERED_USB" -eq 1 ]; then
       usblog "USB drive mode ACTIVE; waiting for safe eject"
-      if [ "$CINDER_USB_UI" -eq 0 ] && has_cmd eips; then
+      if [ "$CINDER_USB_UI" -eq 1 ] && [ -f /var/tmp/cinder-usb-connected.fb4 ]; then
+        "$RUNBIN" --blit-fb4 /var/tmp/cinder-usb-connected.fb4 >/dev/null 2>&1 || true
+      elif [ "$CINDER_USB_UI" -eq 0 ] && has_cmd eips; then
         eips 4 20 "                                          " 2>/dev/null || true
         eips 4 20 "USB CONNECTED - Safely eject when done." 2>/dev/null || true
       fi
@@ -596,7 +624,7 @@ do_usb_drive_mode() {
   if [ "$DEBUG" -eq 1 ] && [ -f "$USBLOG" ] && [ -d "$EXTDIR" ]; then
     cat "$USBLOG" >> "$LOGFILE" 2>/dev/null || true
   fi
-  rm -f "$USBLOG" 2>/dev/null || true
+  rm -f "$USBLOG" /var/tmp/cinder-usb-connected.fb4 /var/tmp/cinder-usb-screen-painted /var/tmp/cinder-usb-cancel 2>/dev/null || true
 }
 
 # Main run / sleep-wake / USB / restart / reboot loop:

@@ -8,8 +8,10 @@
 #include <atomic>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "CrossPointSettings.h"
+#include "Kindle3PageCache.h"
 #include "KindleDeviceName.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
@@ -27,8 +29,9 @@ namespace kindle3::usb_ui {
 
 namespace detail {
 
-// Draw a crisp geometric USB trident icon centered inside (x, y, w, h).
-inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size) {
+// Draw a crisp geometric USB trident icon centered at (cx, cy).
+// When connected=true, fills the base plug solid and adds a crisp side badge ring.
+inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size, bool connected) {
   const int stemTop = cy - size / 2 + 6;
   const int stemBot = cy + size / 2 - 10;
   const int branchW = (size * 30) / 100;
@@ -42,12 +45,14 @@ inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size) {
   const int ay[3] = {stemTop - 4, stemTop + aSz + 2, stemTop + aSz + 2};
   r.fillPolygon(ax, ay, 3, true);
 
-  // Bottom circle (plug base)
+  // Bottom plug base (solid when connected, outlined when waiting)
   const int baseR = std::max(6, size / 10);
   r.fillRect(cx - baseR, stemBot - baseR / 2, baseR * 2, baseR * 2, true);
-  r.fillRect(cx - baseR + 3, stemBot - baseR / 2 + 3, std::max(2, baseR * 2 - 6), std::max(2, baseR * 2 - 6), false);
+  if (!connected) {
+    r.fillRect(cx - baseR + 3, stemBot - baseR / 2 + 3, std::max(2, baseR * 2 - 6), std::max(2, baseR * 2 - 6), false);
+  }
 
-  // Left branch -> circle node
+  // Left branch -> node
   const int leftStartY = cy + size / 8;
   const int leftEndY = cy - size / 10;
   const int leftX = cx - branchW;
@@ -56,7 +61,7 @@ inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size) {
   const int nodeR = std::max(4, size / 15);
   r.fillRect(leftX - nodeR, leftEndY - nodeR * 2, nodeR * 2, nodeR * 2, true);
 
-  // Right branch -> square node
+  // Right branch -> node
   const int rightStartY = cy + size / 24;
   const int rightEndY = cy - size / 6;
   const int rightX = cx + branchW;
@@ -65,8 +70,7 @@ inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size) {
   r.fillRect(rightX - nodeR, rightEndY - nodeR * 2, nodeR * 2, nodeR * 2, true);
 }
 
-inline void paintUsbDriveScreen() {
-  RenderLock lock;
+inline void drawUsbScreenToFramebuffer(bool connected) {
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const int pageHeight = renderer.getScreenHeight();
   const bool isLarge = (pageHeight >= 1000);
@@ -87,12 +91,22 @@ inline void paintUsbDriveScreen() {
   const int mastRuleY = isLarge ? 68 : 50;
   const int mastTextY = mastTop + std::max(0, (mastRuleY - mastTop - ui10LH) / 2);
 
-  const char* modeTag = "USB  MODE";
+  const char* modeTag = connected ? "USB  CONNECTED" : "USB  MODE";
   const int tagW = renderer.getTextAdvanceX(SMALL_FONT_ID, modeTag, EpdFontFamily::BOLD, 1);
-  renderer.drawText(SMALL_FONT_ID, rightX - tagW, mastTop + std::max(0, (mastRuleY - mastTop - smallLH) / 2), modeTag,
-                    true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+  const int badgePadX = connected ? (isLarge ? 12 : 8) : 0;
+  const int badgeW = tagW + badgePadX * 2;
+  const int badgeH = smallLH + (connected ? (isLarge ? 10 : 6) : 0);
+  const int badgeY = mastTop + std::max(0, (mastRuleY - mastTop - badgeH) / 2);
+  if (connected) {
+    renderer.fillRect(rightX - badgeW, badgeY, badgeW, badgeH, true);
+    renderer.drawText(SMALL_FONT_ID, rightX - badgeW + badgePadX, badgeY + (badgeH - smallLH) / 2, modeTag, false,
+                      EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+  } else {
+    renderer.drawText(SMALL_FONT_ID, rightX - tagW, mastTop + std::max(0, (mastRuleY - mastTop - smallLH) / 2), modeTag,
+                      true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+  }
 
-  const int maxNameW = std::max(80, innerW - tagW - 24);
+  const int maxNameW = std::max(80, innerW - badgeW - 24);
   const std::string devName =
       renderer.truncatedText(UI_10_FONT_ID, kindle3::device_name::get().c_str(), maxNameW, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, leftX, mastTextY, devName.c_str(), true, EpdFontFamily::BOLD);
@@ -104,7 +118,6 @@ inline void paintUsbDriveScreen() {
   const int cardY = mastRuleY + std::max(24, (footRuleY - mastRuleY - cardH) / 2);
   const int cardW = innerW;
 
-  // Crisp editorial outer border + thick left accent bar
   renderer.drawRect(leftX, cardY, cardW, cardH, true);
   renderer.fillRect(leftX, cardY, isLarge ? 8 : 6, cardH, true);
 
@@ -112,16 +125,18 @@ inline void paintUsbDriveScreen() {
   const int cardInnerW = cardW - (isLarge ? 76 : 52);
   const int iconSize = isLarge ? 124 : 92;
   const int iconCy = cardY + (isLarge ? 110 : 80);
-  drawUsbTridentIcon(renderer, cardInnerX + cardInnerW / 2, iconCy, iconSize);
+  drawUsbTridentIcon(renderer, cardInnerX + cardInnerW / 2, iconCy, iconSize, connected);
 
   int y = iconCy + iconSize / 2 + (isLarge ? 30 : 20);
-  UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui12LH}, UI_12_FONT_ID, y, "USB Drive Mode", true,
+  const char* heading = connected ? "USB Connected" : "USB Drive Mode";
+  UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui12LH}, UI_12_FONT_ID, y, heading, true,
                             EpdFontFamily::BOLD);
   y += ui12LH + (isLarge ? 20 : 14);
   renderer.drawLine(cardInnerX + cardInnerW / 5, y, cardInnerX + (cardInnerW * 4) / 5, y, true);
   y += isLarge ? 24 : 16;
 
-  const char* body1 = "Connect your Kindle to a computer via USB to transfer EPUB books and files.";
+  const char* body1 = connected ? "Your Kindle is mounted on your computer. Copy EPUB books into /documents."
+                                : "Connect your Kindle to a computer via USB to transfer EPUB books and files.";
   const auto lines1 = renderer.wrappedText(UI_10_FONT_ID, body1, cardInnerW, 3, EpdFontFamily::REGULAR);
   for (const auto& line : lines1) {
     UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui10LH}, UI_10_FONT_ID, y, line.c_str(), true,
@@ -130,7 +145,8 @@ inline void paintUsbDriveScreen() {
   }
 
   y += isLarge ? 16 : 10;
-  const char* body2 = "Safely eject from your computer when finished — Cinder resumes automatically.";
+  const char* body2 = connected ? "Safely eject from your computer when finished — Cinder resumes automatically."
+                                : "Press any key to cancel and return to Cinder right away.";
   const auto lines2 = renderer.wrappedText(UI_10_FONT_ID, body2, cardInnerW, 3, EpdFontFamily::ITALIC);
   for (const auto& line : lines2) {
     UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui10LH}, UI_10_FONT_ID, y, line.c_str(), true,
@@ -138,19 +154,26 @@ inline void paintUsbDriveScreen() {
     y += ui10LH + 4;
   }
 
-  // Inverted editorial status pill anchored cleanly at bottom of card
+  // Bottom status pill: crisp outline while waiting, solid black inverted when connected!
   const int pillH = smallLH + (isLarge ? 20 : 14);
   const int pillY = cardY + cardH - pillH - (isLarge ? 34 : 24);
-  const char* pillTxt = "READY  FOR  USB  ·  AUTO-RESUMES  IF  UNPLUGGED";
-  const int pillTextW = renderer.getTextAdvanceX(SMALL_FONT_ID, pillTxt, EpdFontFamily::BOLD, 1);
-  const int pillW = std::min(cardInnerW, pillTextW + (isLarge ? 36 : 24));
-  const int pillX = cardInnerX + (cardInnerW - pillW) / 2;
-  renderer.fillRect(pillX, pillY, pillW, pillH, true);
+  const char* pillTxt =
+      connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : "WAITING  FOR  USB  ·  PRESS  ANY  KEY  TO  CANCEL";
   const std::string truncPill =
-      renderer.truncatedText(SMALL_FONT_ID, pillTxt, std::max(40, pillW - 16), EpdFontFamily::BOLD);
+      renderer.truncatedText(SMALL_FONT_ID, pillTxt, std::max(40, cardInnerW - 24), EpdFontFamily::BOLD);
   const int finalPillW = renderer.getTextWidth(SMALL_FONT_ID, truncPill.c_str(), EpdFontFamily::BOLD);
-  renderer.drawText(SMALL_FONT_ID, pillX + (pillW - finalPillW) / 2, pillY + (pillH - smallLH) / 2, truncPill.c_str(),
-                    false, EpdFontFamily::BOLD);
+  const int pillW = std::min(cardInnerW, finalPillW + (isLarge ? 36 : 24));
+  const int pillX = cardInnerX + (cardInnerW - pillW) / 2;
+
+  if (connected) {
+    renderer.fillRect(pillX, pillY, pillW, pillH, true);
+    renderer.drawText(SMALL_FONT_ID, pillX + (pillW - finalPillW) / 2, pillY + (pillH - smallLH) / 2, truncPill.c_str(),
+                      false, EpdFontFamily::BOLD);
+  } else {
+    renderer.drawRect(pillX, pillY, pillW, pillH, true);
+    renderer.drawText(SMALL_FONT_ID, pillX + (pillW - finalPillW) / 2, pillY + (pillH - smallLH) / 2, truncPill.c_str(),
+                      true, EpdFontFamily::BOLD);
+  }
 
   // ---- 3. Quiet Editorial Footer ----
   renderer.drawLine(leftX, footRuleY, rightX, footRuleY, true);
@@ -163,7 +186,27 @@ inline void paintUsbDriveScreen() {
 #endif
   const int modelW = renderer.getTextWidth(SMALL_FONT_ID, model);
   renderer.drawText(SMALL_FONT_ID, rightX - modelW, footTextY, model);
+}
 
+inline void paintUsbDriveScreen() {
+  RenderLock lock;
+
+  // 1. Pre-render the "USB Connected" Bitter Editorial screen into /var/tmp (RAM tmpfs)
+  //    while /mnt/us and Bitter-TTF are still mounted, so launch.sh can blit it to /dev/fb0
+  //    the instant volumd mounts the Kindle on a computer!
+  drawUsbScreenToFramebuffer(/*connected=*/true);
+  if (const uint8_t* bwFb = ::display.getFrameBuffer()) {
+    std::vector<uint8_t> fb4(kindle3::page_cache::kFb4Bytes);
+    kindle3::display::packPlanesToFb4(bwFb, nullptr, nullptr, false, ::display.isInverted(), fb4.data());
+    if (FILE* f = std::fopen("/var/tmp/cinder-usb-connected.fb4", "wb")) {
+      std::fwrite(fb4.data(), 1, fb4.size(), f);
+      std::fflush(f);
+      std::fclose(f);
+    }
+  }
+
+  // 2. Render and display the initial "Waiting for USB" screen on the e-ink glass.
+  drawUsbScreenToFramebuffer(/*connected=*/false);
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);
   ::display.waitRefreshComplete();
 
