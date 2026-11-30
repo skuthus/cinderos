@@ -482,7 +482,7 @@ void SettingsActivity::toggleSelectedSetting() {
   }
   if (setting.key && std::strcmp(setting.key, "k3RebootKindle") == 0) {
     static constexpr const char* kOpts[] = {"Reboot Kindle", "Cancel"};
-    optionPopup.show("Reboot Kindle 3?", kOpts, 2, 1, [](int idx) {
+    optionPopup.show("Reboot Kindle?", kOpts, 2, 1, [](int idx) {
       if (idx != 0) return;
       kindle3::progress::flushPending();
       SETTINGS.saveToFile();
@@ -494,7 +494,7 @@ void SettingsActivity::toggleSelectedSetting() {
   }
   if (setting.key && std::strcmp(setting.key, "k3PowerDown") == 0) {
     static constexpr const char* kOpts[] = {"Power Down", "Cancel"};
-    optionPopup.show("Power down Kindle 3?", kOpts, 2, 1, [this](int idx) {
+    optionPopup.show("Power down Kindle?", kOpts, 2, 1, [this](int idx) {
       if (idx != 0) return;
       kindle3::progress::flushPending();
       SETTINGS.saveToFile();
