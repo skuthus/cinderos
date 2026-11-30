@@ -25,7 +25,9 @@
 #include "Kindle3PageCache.h"
 #include "Kindle3Radio.h"
 #include "Kindle3TextTone.h"
+#include "KindleDeviceName.h"
 #include "KindleUiFontSize.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
@@ -285,6 +287,7 @@ void SettingsActivity::rebuildSettings() {
       s.key = key;
       settings.push_back(std::move(s));
     };
+    addK3GeneralAction("k3DeviceName");
     addK3GeneralAction("k3ShowAllFiles");
     addK3GeneralAction("k3ParallelBoot");
     addK3GeneralAction("k3UsbDriveMode");
@@ -332,6 +335,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Text Contrast";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3WifiToggle") == 0) {
       item.label = "Wi-Fi";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3DeviceName") == 0) {
+      item.label = "Device Name";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3ShowAllFiles") == 0) {
       item.label = "Show All Files";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3ParallelBoot") == 0) {
@@ -447,6 +452,19 @@ void SettingsActivity::toggleSelectedSetting() {
   }
 
   // Direct USB Drive Mode & power/lifecycle controls (Settings -> General)
+  if (setting.key && std::strcmp(setting.key, "k3DeviceName") == 0) {
+    startActivityForResult(
+        std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, "Device Name", kindle3::device_name::get(),
+                                                kindle3::device_name::kMaxLength, InputType::Text),
+        [this](const ActivityResult& result) {
+          if (!result.isCancelled) {
+            const auto& kb = std::get<KeyboardResult>(result.data);
+            kindle3::device_name::set(kb.text);
+          }
+          requestUpdate();
+        });
+    return;
+  }
   if (setting.key && std::strcmp(setting.key, "k3UsbDriveMode") == 0) {
     static constexpr const char* kOpts[] = {"Enter USB Mode", "Cancel"};
     optionPopup.show("Enter USB Drive Mode?", kOpts, 2, 0, [](int idx) {
@@ -853,6 +871,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   }
   if (setting.key && std::strcmp(setting.key, "k3WifiToggle") == 0) {
     return kindle3::radio::radioStatusSummary();
+  }
+  if (setting.key && std::strcmp(setting.key, "k3DeviceName") == 0) {
+    return kindle3::device_name::get();
   }
   if (setting.key && std::strcmp(setting.key, "k3ShowAllFiles") == 0) {
     return kindle3::file_filter::isShowAllFiles() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);

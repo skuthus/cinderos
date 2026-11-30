@@ -27,6 +27,7 @@
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
 #include "Kindle3ReadingStats.h"
+#include "KindleDeviceName.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
@@ -52,9 +53,54 @@ bool useCinderEditorialHome(const std::unique_ptr<CoverGridHomeUi>& coverGridUi)
 
 int cinderHeroCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 276 : 184; }
 
-int cinderMiniCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 68 : 52; }
+int cinderMiniCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 66 : 52; }
 
-int cinderMaxAlsoReading(int pageHeight) { return (pageHeight >= 1000) ? 3 : 2; }
+int cinderMaxAlsoReading(int pageHeight) { return (pageHeight >= 1000) ? 6 : 5; }
+
+struct CinderAlsoLayout {
+  int alsoTop = 0;
+  int listTop = 0;
+  int navTop = 0;
+  int rowH = 70;
+  int maxRows = 0;
+};
+
+CinderAlsoLayout computeCinderAlsoLayout(const GfxRenderer& renderer, const Rect& content, int pageHeight) {
+  const bool isDxg = (pageHeight >= 1000);
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
+
+  const int mastRuleY = isDxg ? 68 : 50;
+  const int heroY = mastRuleY + (isDxg ? 24 : 14);
+  const int heroCoverH = cinderHeroCoverHeight(pageHeight);
+  const int heroPadV = isDxg ? 20 : 14;
+  const int heroH = heroCoverH + heroPadV * 2;
+  const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
+  const int ledgerH = isDxg ? 132 : 98;
+  const int ledgerBot = ledgerTop + ledgerH;
+
+  const int navH = isDxg ? 68 : 54;
+  const int navTop = content.y + content.height - navH - (isDxg ? 14 : 10);
+
+  const int alsoTop = ledgerBot + (isDxg ? 22 : 14);
+  const int listTop = alsoTop + smallLH + (isDxg ? 12 : 8);
+  const int avail = (navTop - (isDxg ? 12 : 8)) - listTop;
+
+  // Natural editorial row height that adapts safely to UI font size and fills down to the bottom bar.
+  const int minTextRowH = ui10LH + smallLH + (isDxg ? 28 : 20);
+  const int targetRowH = std::max(isDxg ? 88 : 68, minTextRowH);
+  const int fitRows = (avail > 0) ? std::min(cinderMaxAlsoReading(pageHeight), avail / targetRowH) : 0;
+  const int rowH = (fitRows > 0) ? std::min(isDxg ? 98 : 76, avail / fitRows) : targetRowH;
+
+  return {alsoTop, listTop, navTop, rowH, fitRows};
+}
+
+int cinderVisibleBookCount(const GfxRenderer& renderer, int totalRecentBooks) {
+  if (totalRecentBooks <= 0) return 0;
+  const Rect content = UITheme::getInstance().getContentArea(renderer);
+  const auto lay = computeCinderAlsoLayout(renderer, content, renderer.getScreenHeight());
+  return std::min(totalRecentBooks, 1 + lay.maxRows);
+}
 
 uint32_t readLibraryBookCountFast() {
   library::LibraryIndexFile idx;
@@ -181,8 +227,7 @@ int cinderMenuItemToNavIndex(HomeMenuItem item, const std::vector<BottomNavEntry
 
 int HomeActivity::getMenuItemCount() const {
   if (useCinderEditorialHome(coverGridUi)) {
-    const int maxBooks = 1 + cinderMaxAlsoReading(renderer.getScreenHeight());
-    const int shownBooks = std::min(static_cast<int>(recentBooks.size()), maxBooks);
+    const int shownBooks = cinderVisibleBookCount(renderer, static_cast<int>(recentBooks.size()));
     const auto nav = buildCinderBottomNav(slotItem());
     return shownBooks + static_cast<int>(nav.size());
   }
@@ -472,8 +517,7 @@ void HomeActivity::loop() {
 
   // ---- Cinder Editorial Home: intuitive 2D D-pad (Up/Down books<->bar, Left/Right bottom bar) ----
   if (useCinderEditorialHome(coverGridUi)) {
-    const int bookCount = std::min(static_cast<int>(recentBooks.size()),
-                                   1 + cinderMaxAlsoReading(renderer.getScreenHeight()));
+    const int bookCount = cinderVisibleBookCount(renderer, static_cast<int>(recentBooks.size()));
     const auto nav = buildCinderBottomNav(slotItem());
     const int navCount = static_cast<int>(nav.size());
 
@@ -744,19 +788,7 @@ void HomeActivity::render(RenderLock&&) {
     const int mastRuleY = isDxg ? 68 : 50;
     const int mastTextY = mastTop + std::max(0, (mastRuleY - mastTop - ui10LH) / 2);
 
-    const char* brand = "CINDER";
-    renderer.drawText(UI_10_FONT_ID, leftX, mastTextY, brand, true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO,
-                      3);
-    const int brandW =
-        renderer.getTextAdvanceX(UI_10_FONT_ID, brand, EpdFontFamily::BOLD, 3);
-    const std::string dateStr = formatHeaderDate();
-    if (!dateStr.empty()) {
-      const int dateY = mastTextY + std::max(0, (ui10LH - smallLH) / 2);
-      renderer.drawText(SMALL_FONT_ID, leftX + brandW + (isDxg ? 18 : 12), dateY, dateStr.c_str(), true,
-                        EpdFontFamily::REGULAR);
-    }
-
-    // Right status: Battery icon + percentage + Wall clock
+    // Right status first so we know exact remaining width for custom Device Name + Date.
     const uint16_t battPct = powerManager.getBatteryPercentage();
     const int battW = metrics.batteryWidth;
     const int battH = metrics.batteryHeight;
@@ -779,6 +811,20 @@ void HomeActivity::render(RenderLock&&) {
       renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, clockStr.c_str());
     }
 
+    // Left: user-configurable Device Name + current date (with clean truncation guard).
+    const std::string dateStr = formatHeaderDate();
+    const int dateW = dateStr.empty() ? 0 : renderer.getTextWidth(SMALL_FONT_ID, dateStr.c_str());
+    const int dateGap = dateStr.empty() ? 0 : (isDxg ? 16 : 12);
+    const int maxNameW = std::max(80, rightCursor - leftX - dateW - dateGap - (isDxg ? 18 : 12));
+    const std::string devName =
+        renderer.truncatedText(UI_10_FONT_ID, kindle3::device_name::get().c_str(), maxNameW, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, leftX, mastTextY, devName.c_str(), true, EpdFontFamily::BOLD);
+    const int nameW = renderer.getTextWidth(UI_10_FONT_ID, devName.c_str(), EpdFontFamily::BOLD);
+    if (!dateStr.empty() && (leftX + nameW + dateGap + dateW) < (rightCursor - 8)) {
+      const int dateY = mastTextY + std::max(0, (ui10LH - smallLH) / 2);
+      renderer.drawText(SMALL_FONT_ID, leftX + nameW + dateGap, dateY, dateStr.c_str(), true, EpdFontFamily::REGULAR);
+    }
+
     renderer.drawLine(leftX, mastRuleY, rightX, mastRuleY, true);
 
     // ---- 2. Hero "Currently Reading" Band ----
@@ -787,7 +833,8 @@ void HomeActivity::render(RenderLock&&) {
     const int heroCoverW = (heroCoverH * 67) / 100;  // classic 2:3 book proportion
     const int heroPadV = isDxg ? 20 : 14;
     const int heroH = heroCoverH + heroPadV * 2;
-    const int bookCount = std::min(static_cast<int>(recentBooks.size()), 1 + cinderMaxAlsoReading(pageHeight));
+    const auto alsoLay = computeCinderAlsoLayout(renderer, content, pageHeight);
+    const int bookCount = std::min(static_cast<int>(recentBooks.size()), 1 + alsoLay.maxRows);
 
     if (bookCount > 0) {
       const bool heroFocused = (selectorIndex == 0);
@@ -957,25 +1004,22 @@ void HomeActivity::render(RenderLock&&) {
       }
     }
 
-    // ---- 5. Also Reading Band (fills cleanly between Reading Ledger and Bottom Bar) ----
-    const int alsoTop = ledgerBot + (isDxg ? 24 : 14);
-    const int alsoAvailableH = navTop - alsoTop - (isDxg ? 16 : 10);
-    if (bookCount > 1 && alsoAvailableH > smallLH + 60) {
-      renderer.drawText(SMALL_FONT_ID, leftX, alsoTop, "ALSO  READING", true, EpdFontFamily::REGULAR,
+    // ---- 5. Also Reading Band (fills naturally down to the Bottom Bar) ----
+    if (bookCount > 1 && alsoLay.maxRows > 0) {
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "ALSO  READING", true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
 
-      const int listTop = alsoTop + smallLH + (isDxg ? 14 : 8);
+      const int listTop = alsoLay.listTop;
       const int alsoCount = bookCount - 1;
       const bool showMiniCover = isDxg;
-      const int maxRowH = isDxg ? 104 : 72;
-      const int rowH = std::min(maxRowH, std::max(56, (alsoAvailableH - smallLH - 14) / std::max(1, alsoCount)));
+      const int rowH = alsoLay.rowH;
       const int miniH = std::min(cinderMiniCoverHeight(pageHeight), rowH - 16);
       const int miniW = std::max(28, (miniH * 67) / 100);
 
       for (int r = 0; r < alsoCount; ++r) {
         const int bookIdx = r + 1;
         const int ry = listTop + r * rowH;
-        if (ry + rowH > navTop - 8) break;
+        if (ry + rowH > alsoLay.navTop - 6) break;
 
         const bool focused = (selectorIndex == bookIdx);
         if (focused) {
