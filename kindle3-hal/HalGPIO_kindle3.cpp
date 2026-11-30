@@ -77,6 +77,8 @@ bool altHeld = false;
 bool shiftHeld = false;
 bool symHeld = false;
 bool symUsedAsChord = false;
+bool spaceSwallowedForScreenshot = false;
+std::atomic<bool> screenshotRequested{false};
 bool powerSliderDown = false;
 unsigned long powerSliderPressedAt = 0;
 bool sleepRequested = false;
@@ -356,6 +358,19 @@ void handleKindleKey(uint16_t code, int32_t value) {
     return;
   }
 
+  // Screenshot chord: Shift+Space anywhere (saves 16-level grayscale BMP to /screenshots/).
+  if (code == 57) {
+    if (down && shiftHeld) {
+      spaceSwallowedForScreenshot = true;
+      screenshotRequested.store(true, std::memory_order_relaxed);
+      return;
+    }
+    if (!down && spaceSwallowedForScreenshot) {
+      spaceSwallowedForScreenshot = false;
+      return;
+    }
+  }
+
   // Physical QWERTY keyboard routing when KeyboardEntryActivity is active.
   if (textActive) {
     if (code == 14) {  // Del -> Backspace (Shift+Del or Alt+Del clears all)
@@ -539,6 +554,7 @@ void setBackgroundWorkPending(bool pending) { bgWorkPending.store(pending, std::
 bool isBackgroundWorkPending() {
   return bgWorkPending.load(std::memory_order_relaxed) || menuKeyDown || menuShortTapReleasePending;
 }
+bool consumeScreenshotRequest() { return screenshotRequested.exchange(false, std::memory_order_relaxed); }
 
 void waitForEvents(int timeoutMs) {
   if (evdevFds.empty()) {
@@ -574,6 +590,8 @@ void drainEvents() {
   altHeld = false;
   shiftHeld = false;
   symHeld = false;
+  spaceSwallowedForScreenshot = false;
+  screenshotRequested.store(false, std::memory_order_relaxed);
   powerSliderDown = false;
   sleepRequested = false;
 }

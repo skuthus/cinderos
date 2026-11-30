@@ -27,6 +27,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "EinkFb.h"
+#include "FsHelpers.h"
 #include "GfxRenderer.h"
 #include "HalDisplay.h"
 #include "HalGPIO.h"
@@ -36,6 +37,7 @@
 #include "SimulatorLifecycle.h"
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepActivity.h"
+#include "util/ScreenshotUtil.h"
 
 extern void setup();
 extern void loop();
@@ -50,12 +52,15 @@ namespace kindle3::input {
 void waitForEvents(int timeoutMs);
 bool isBackgroundWorkPending();
 void drainEvents();
+bool consumeScreenshotRequest();
 }
 namespace kindle3::progress {
 void flushPending();
 }
 namespace kindle3::display {
 bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb);
+bool saveGrayscaleScreenshotBmp(const char *path);
+void flashScreenshotBorder();
 }
 
 namespace {
@@ -393,6 +398,35 @@ int waitForBackKeyAndTouchFlag(const char *flagPath) {
   }
 }
 
+void buildScreenshotFilename(const ScreenshotInfo &info, char *buf, size_t bufSize) {
+  char stamp[32];
+  const time_t now = std::time(nullptr);
+  struct tm lt {};
+  if (now > 1577836800 && localtime_r(&now, &lt) != nullptr) {
+    std::snprintf(stamp, sizeof(stamp), "%04d%02d%02d_%02d%02d%02d", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday,
+                  lt.tm_hour, lt.tm_min, lt.tm_sec);
+  } else {
+    std::snprintf(stamp, sizeof(stamp), "%lu", millis());
+  }
+
+  if (info.readerType != ScreenshotInfo::ReaderType::None && info.title[0] != '\0') {
+    char sanitized[64];
+    FsHelpers::sanitizePathComponentForFat32(info.title, sanitized, sizeof(sanitized));
+    if (sanitized[0] != '\0') {
+      const int pct = std::max(0, std::min(100, info.progressPercent));
+      if (info.readerType == ScreenshotInfo::ReaderType::Epub && info.spineIndex >= 0) {
+        std::snprintf(buf, bufSize, "/screenshots/%s/%s_ch%d_p%d_%dpct_%s.bmp", sanitized, sanitized,
+                      info.spineIndex + 1, info.currentPage, pct, stamp);
+      } else {
+        std::snprintf(buf, bufSize, "/screenshots/%s/%s_p%d_%dpct_%s.bmp", sanitized, sanitized, info.currentPage, pct,
+                      stamp);
+      }
+      return;
+    }
+  }
+  std::snprintf(buf, bufSize, "/screenshots/cinder_%s.bmp", stamp);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -450,6 +484,18 @@ int main(int argc, char **argv) {
       continue;
     }
     display.presentIfNeeded();
+    if (kindle3::input::consumeScreenshotRequest()) {
+      RenderLock lock;
+      char filename[256];
+      buildScreenshotFilename(activityManager.getScreenshotInfo(), filename, sizeof(filename));
+      if (kindle3::display::saveGrayscaleScreenshotBmp(filename)) {
+        std::fprintf(stderr, "[K3-SCR] saved grayscale screenshot: %s\n", filename);
+        kindle3::display::flashScreenshotBorder();
+      } else {
+        ScreenshotUtil::takeScreenshot(renderer);
+      }
+      lastActiveMs = millis();
+    }
     const unsigned long now = millis();
     if (gpio.rawInputActive() || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasHomeKeyPressed() ||
         gpio.wasUsbStateChanged()) {

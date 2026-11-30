@@ -1,5 +1,7 @@
 #include "HalDisplay.h"
 
+#include <HalStorage.h>
+
 #include "EinkFb.h"
 #include "Kindle3PageCache.h"
 #include "Kindle3TextTone.h"
@@ -888,6 +890,143 @@ bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb) {
   hasLastGrayPageTurnTime = false;
   submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_full, false);
   return true;
+}
+
+bool saveGrayscaleScreenshotBmp(const char *path) {
+  if (!path || !*path) return false;
+  std::lock_guard<std::mutex> lock(displayMutex);
+  refreshWorker.waitIdle();
+
+  const bool useFb4 = prevFb4Valid;
+  const bool invPol = fbDev.invertFbPolarity;
+
+  // Ensure /screenshots and any book subdirectory exist before writing.
+  std::string fullPath(path);
+  for (size_t pos = 1; pos < fullPath.size(); ++pos) {
+    if (fullPath[pos] == '/') {
+      std::string dir = fullPath.substr(0, pos);
+      if (!Storage.exists(dir.c_str())) {
+        if (!Storage.mkdir(dir.c_str())) return false;
+      }
+    }
+  }
+
+  HalFile file;
+  if (!Storage.openFileForWrite("SCR", path, file)) {
+    return false;
+  }
+
+  constexpr uint32_t kWidth = static_cast<uint32_t>(kPhysWidth);
+  constexpr uint32_t kHeight = static_cast<uint32_t>(kPhysHeight);
+  constexpr uint32_t kRowStride = (kWidth + 3u) & ~3u;
+  constexpr uint32_t kPixelDataSize = kRowStride * kHeight;
+  constexpr uint32_t kHeaderSize = 14u + 40u + 256u * 4u;  // 1078 bytes
+  constexpr uint32_t kFileSize = kHeaderSize + kPixelDataSize;
+
+  uint8_t hdr[54] = {};
+  auto putU16 = [&](size_t off, uint16_t v) {
+    hdr[off] = static_cast<uint8_t>(v & 0xFFu);
+    hdr[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  };
+  auto putU32 = [&](size_t off, uint32_t v) {
+    hdr[off] = static_cast<uint8_t>(v & 0xFFu);
+    hdr[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    hdr[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    hdr[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+  };
+
+  // BITMAPFILEHEADER
+  hdr[0] = 'B';
+  hdr[1] = 'M';
+  putU32(2, kFileSize);
+  putU32(10, kHeaderSize);
+  // BITMAPINFOHEADER
+  putU32(14, 40u);
+  putU32(18, kWidth);
+  putU32(22, kHeight);  // positive = bottom-up rows
+  putU16(26, 1u);       // planes
+  putU16(28, 8u);       // 8bpp indexed grayscale
+  putU32(30, 0u);       // BI_RGB uncompressed
+  putU32(34, kPixelDataSize);
+  putU32(38, 2835u);    // ~72 DPI X
+  putU32(42, 2835u);    // ~72 DPI Y
+  putU32(46, 256u);     // colors used
+  putU32(50, 256u);     // important colors
+
+  uint8_t palette[256 * 4];
+  for (int i = 0; i < 256; ++i) {
+    palette[i * 4 + 0] = static_cast<uint8_t>(i);
+    palette[i * 4 + 1] = static_cast<uint8_t>(i);
+    palette[i * 4 + 2] = static_cast<uint8_t>(i);
+    palette[i * 4 + 3] = 0u;
+  }
+
+  bool ok = (file.write(hdr, sizeof(hdr)) == sizeof(hdr)) &&
+            (file.write(palette, sizeof(palette)) == sizeof(palette));
+
+  std::array<uint8_t, kRowStride> row{};
+  constexpr int kFb4Stride = kPhysWidth / 2;
+  for (int y = kPhysHeight - 1; ok && y >= 0; --y) {
+    row.fill(0);
+    if (useFb4) {
+      const uint8_t *src = prevFb4.data() + static_cast<size_t>(y) * kFb4Stride;
+      for (int x = 0; x < kPhysWidth; x += 2) {
+        const uint8_t b = src[x >> 1];
+        uint8_t p0 = static_cast<uint8_t>((b >> 4) & 0x0Fu);
+        uint8_t p1 = static_cast<uint8_t>(b & 0x0Fu);
+        if (invPol) {
+          p0 = static_cast<uint8_t>(0x0Fu - p0);
+          p1 = static_cast<uint8_t>(0x0Fu - p1);
+        }
+        row[x] = static_cast<uint8_t>(p0 * 17u);
+        if (x + 1 < kPhysWidth) row[x + 1] = static_cast<uint8_t>(p1 * 17u);
+      }
+    } else {
+      const uint8_t *src = portraitGray.data() + static_cast<size_t>(y) * kPhysWidth;
+      std::memcpy(row.data(), src, kPhysWidth);
+    }
+    if (file.write(row.data(), kRowStride) != kRowStride) {
+      ok = false;
+    }
+  }
+
+  file.close();
+  if (!ok) {
+    Storage.remove(path);
+    return false;
+  }
+  return true;
+}
+
+void flashScreenshotBorder() {
+  std::lock_guard<std::mutex> lock(displayMutex);
+  if (fbDev.fd < 0 || !fbDev.map || fbDev.bpp != 4 || !prevFb4Valid) return;
+  constexpr int kStride = kPhysWidth / 2;
+  if (fbDev.lineLength != kStride) return;
+  refreshWorker.waitIdle();
+
+  const uint8_t blackNib = encodeNibble(kNibbleBlack);
+  const uint8_t blackByte = static_cast<uint8_t>((blackNib << 4) | blackNib);
+  constexpr int kBorder = 4;
+
+  // Draw crisp 4px black perimeter directly onto /dev/fb0 without altering prevFb4.
+  for (int y = 0; y < kBorder; ++y) {
+    std::memset(fbDev.map + static_cast<size_t>(y) * kStride, blackByte, kStride);
+    std::memset(fbDev.map + static_cast<size_t>(kPhysHeight - 1 - y) * kStride, blackByte, kStride);
+  }
+  for (int y = kBorder; y < kPhysHeight - kBorder; ++y) {
+    uint8_t *dst = fbDev.map + static_cast<size_t>(y) * kStride;
+    dst[0] = blackByte;
+    dst[1] = blackByte;
+    dst[kStride - 2] = blackByte;
+    dst[kStride - 1] = blackByte;
+  }
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_partial, true);
+  usleep(280000);
+
+  // Restore exact 16-level grayscale frame from prevFb4.
+  std::memcpy(fbDev.map, prevFb4.data(), prevFb4.size());
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_partial, true);
 }
 }  // namespace kindle3::display
 
