@@ -112,31 +112,43 @@ if [ "$FROM_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Prepare executable binary: /mnt/us (vfat+fuse) has no +x bit.
-# Cache on persistent /var/local/crosspoint/ (native ext3, survives reboots) when >=15 MB
-# free so cold boots skip copying 8.5 MB over FUSE+vfat and demand-page straight from ext3.
-# Falls back to /var/tmp/crosspoint-kindle3 if /var/local is low on space or read-only.
+# Prepare executable binary OFF /mnt/us (vfat+fuse mounts with fmask=0022 -> 0755 so
+# `[ ! -x "$BIN" ]` is FALSE on Kindle 3/DXG, which previously left RUNBIN on /mnt/us
+# where it vanished the instant volumd unmounted /mnt/us for USB Drive Mode!).
+# Always cache onto persistent /var/local/crosspoint/ (native ext3, survives reboots)
+# when >=15 MB free, or /var/tmp/ otherwise, so RUNBIN stays runnable while /mnt/us is
+# exported over USB and cold boots demand-page straight from ext3.
 prepare_bin() {
   RUNBIN="$BIN"
-  if [ ! -x "$BIN" ]; then
-    _cache_bin="/var/tmp/$BIN_NAME"
-    _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
-    if [ -w /var/local ] && [ "${_vl_free:-0}" -ge 15360 ] 2>/dev/null; then
-      mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="/var/local/crosspoint/$BIN_NAME"
-    fi
-    _need_copy=1
-    if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
-      _src_sz="$(wc -c < "$BIN" 2>/dev/null || echo 0)"
-      _dst_sz="$(wc -c < "$_cache_bin" 2>/dev/null || echo 1)"
-      if [ "$_src_sz" = "$_dst_sz" ] && [ "$_src_sz" != "0" ]; then
-        _need_copy=0
-      fi
-    fi
-    if [ "$_need_copy" -eq 1 ]; then
-      cp -f "$BIN" "${_cache_bin}.tmp" && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
-    fi
-    [ -x "$_cache_bin" ] && RUNBIN="$_cache_bin"
+  _cache_bin="/var/tmp/$BIN_NAME"
+  _vl_bin="/var/local/crosspoint/$BIN_NAME"
+  _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
+  _vl_existing=0
+  if [ -f "$_vl_bin" ]; then
+    _vl_existing="$(wc -c < "$_vl_bin" 2>/dev/null || echo 0)"
+    _vl_existing=$(( _vl_existing / 1024 ))
   fi
+  if [ -w /var/local ] && [ "$(( ${_vl_free:-0} + ${_vl_existing:-0} ))" -ge 14336 ] 2>/dev/null; then
+    mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="$_vl_bin"
+  fi
+  _need_copy=1
+  if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
+    _src_sz="$(wc -c < "$BIN" 2>/dev/null || echo 0)"
+    _dst_sz="$(wc -c < "$_cache_bin" 2>/dev/null || echo 1)"
+    if [ "$_src_sz" = "$_dst_sz" ] && [ "$_src_sz" != "0" ]; then
+      _need_copy=0
+    fi
+  fi
+  if [ "$_need_copy" -eq 1 ]; then
+    rm -f "$_cache_bin" "${_cache_bin}.tmp" 2>/dev/null || true
+    cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
+    if [ ! -x "$_cache_bin" ] && [ "$_cache_bin" != "/var/tmp/$BIN_NAME" ]; then
+      rm -f "${_cache_bin}.tmp" 2>/dev/null || true
+      _cache_bin="/var/tmp/$BIN_NAME"
+      cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
+    fi
+  fi
+  [ -x "$_cache_bin" ] && RUNBIN="$_cache_bin"
 }
 prepare_bin
 
@@ -515,9 +527,9 @@ do_usb_drive_mode() {
   USBLOG="/var/tmp/crosspoint-usb.log"
   : > "$USBLOG"
   usblog() {
-    [ "$DEBUG" -eq 1 ] && echo "[K3-USB] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$USBLOG"
+    echo "[K3-USB] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$USBLOG"
   }
-  usblog "entering USB drive mode"
+  usblog "entering USB drive mode (RUNBIN=$RUNBIN)"
 
   CINDER_USB_UI=0
   if [ -f /var/tmp/cinder-usb-screen-painted ]; then
@@ -579,9 +591,10 @@ do_usb_drive_mode() {
     rm -f "$USB_CANCEL_FLAG" 2>/dev/null || true
 
     if [ "$ENTERED_USB" -eq 1 ]; then
-      usblog "USB drive mode ACTIVE; waiting for safe eject"
+      usblog "USB drive mode ACTIVE (CINDER_USB_UI=$CINDER_USB_UI); waiting for safe eject"
       if [ "$CINDER_USB_UI" -eq 1 ] && [ -f /var/tmp/cinder-usb-connected.fb4 ]; then
-        "$RUNBIN" --blit-fb4 /var/tmp/cinder-usb-connected.fb4 2>>"$USBLOG" || true
+        "$RUNBIN" --blit-fb4 /var/tmp/cinder-usb-connected.fb4 2>>"$USBLOG"
+        usblog "blit-fb4 rc=$?"
       elif [ "$CINDER_USB_UI" -eq 0 ] && has_cmd eips; then
         eips 4 20 "                                          " 2>/dev/null || true
         eips 4 20 "USB CONNECTED - Safely eject when done." 2>/dev/null || true
@@ -614,8 +627,9 @@ do_usb_drive_mode() {
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
   prepare_bin
 
-  if [ "$DEBUG" -eq 1 ] && [ -f "$USBLOG" ] && [ -d "$EXTDIR" ]; then
-    cat "$USBLOG" >> "$LOGFILE" 2>/dev/null || true
+  if [ -f "$USBLOG" ] && [ -d "$EXTDIR" ]; then
+    cp -f "$USBLOG" "$EXTDIR/usb.log" 2>/dev/null || true
+    [ "$DEBUG" -eq 1 ] && cat "$USBLOG" >> "$LOGFILE" 2>/dev/null || true
   fi
   rm -f "$USBLOG" /var/tmp/cinder-usb-connected.fb4 /var/tmp/cinder-usb-screen-painted /var/tmp/cinder-usb-cancel 2>/dev/null || true
 }
