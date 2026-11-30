@@ -44,6 +44,7 @@ namespace {
 
 constexpr int kNumButtons = 7;
 constexpr unsigned long kHomeLongPressMs = 700;
+constexpr unsigned long kMenuUsbHoldMs = 850;
 
 struct ScriptEvent {
   unsigned long atMs = 0;
@@ -65,6 +66,11 @@ bool homeKeyTappedThisFrame = false;
 bool homeKeyLongPressedThisFrame = false;
 bool homeKeyLongFired = false;
 unsigned long homeKeyPressedAt = 0;
+
+bool menuKeyDown = false;
+bool menuUsbFired = false;
+bool menuShortTapReleasePending = false;
+unsigned long menuKeyPressedAt = 0;
 
 bool altHeld = false;
 bool shiftHeld = false;
@@ -449,8 +455,28 @@ void handleKindleKey(uint16_t code, int32_t value) {
       }
       break;
 
-    // Menu (139) and Aa (190 / 90) -> CrossPoint BTN_POWER (short press = menu/action, hold = sleep)
+    // Menu (139): short press -> CrossPoint BTN_POWER (opens menu);
+    // hold (~850 ms) -> direct USB Drive Mode (exit code 43) on both K3 and DXG.
     case 139:
+      if (down) {
+        if (!menuKeyDown) {
+          menuKeyDown = true;
+          menuUsbFired = false;
+          menuKeyPressedAt = millis();
+        }
+      } else {
+        if (menuKeyDown && !menuUsbFired) {
+          // Emit a clean short BTN_POWER tap (pressed this frame, released next frame)
+          // so holding Menu never accidentally triggers CrossPoint's long-press sleep.
+          emitButtonEdge(HalGPIO::BTN_POWER, true);
+          menuShortTapReleasePending = true;
+        }
+        menuKeyDown = false;
+        menuUsbFired = false;
+      }
+      break;
+
+    // Aa (190 / 90) -> CrossPoint BTN_POWER (short press = menu/action, hold = sleep)
     case 190:
     case 90:
       emitButtonEdge(HalGPIO::BTN_POWER, down);
@@ -512,7 +538,9 @@ namespace kindle3::input {
 std::atomic<bool> bgWorkPending{false};
 
 void setBackgroundWorkPending(bool pending) { bgWorkPending.store(pending, std::memory_order_relaxed); }
-bool isBackgroundWorkPending() { return bgWorkPending.load(std::memory_order_relaxed); }
+bool isBackgroundWorkPending() {
+  return bgWorkPending.load(std::memory_order_relaxed) || menuKeyDown || menuShortTapReleasePending;
+}
 
 void waitForEvents(int timeoutMs) {
   if (evdevFds.empty()) {
@@ -542,6 +570,9 @@ void drainEvents() {
   homeKeyPressedThisFrame = false;
   homeKeyTappedThisFrame = false;
   homeKeyLongPressedThisFrame = false;
+  menuKeyDown = false;
+  menuUsbFired = false;
+  menuShortTapReleasePending = false;
   altHeld = false;
   shiftHeld = false;
   symHeld = false;
@@ -571,6 +602,12 @@ void HalGPIO::beginFrame() {
 void HalGPIO::update() {
   if (!inputInitialized) openEvdevDevices();
   parseTestScriptIfNeeded();
+
+  // Finish synthetic short Menu tap release from previous frame.
+  if (menuShortTapReleasePending) {
+    menuShortTapReleasePending = false;
+    emitButtonEdge(HalGPIO::BTN_POWER, false);
+  }
 
   // Poll all opened Kindle evdev nodes without blocking.
   for (int fd : evdevFds) {
@@ -620,6 +657,18 @@ void HalGPIO::update() {
   if (homeKeyDown && !homeKeyLongFired && (now - homeKeyPressedAt) >= kHomeLongPressMs) {
     homeKeyLongFired = true;
     homeKeyLongPressedThisFrame = true;
+  }
+
+  // Classify Menu key hold (~850 ms) -> direct USB Drive Mode (exit code 43).
+  if (menuKeyDown && !menuUsbFired && (now - menuKeyPressedAt) >= kMenuUsbHoldMs) {
+    menuUsbFired = true;
+    std::fprintf(stderr, "[K3-INPUT] Menu held (%lu ms) -> USB drive mode requested (exit 43)\n",
+                 now - menuKeyPressedAt);
+    std::fflush(stderr);
+    kindle3::progress::flushPending();
+    sync();
+    quitRequested.store(true);
+    _exit(43);
   }
 
   pollKindleUsbState();

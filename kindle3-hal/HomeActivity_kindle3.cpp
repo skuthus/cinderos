@@ -305,10 +305,15 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
   Rect popupRect;
 
   const bool editorial = useCinderEditorialHome(coverGridUi);
+  const bool isDxg = (renderer.getScreenHeight() >= 1000);
   const int miniHeight = cinderMiniCoverHeight(renderer.getScreenHeight());
 
   int progress = 0;
   for (size_t idx = 0; idx < recentBooks.size(); ++idx) {
+    if (editorial && idx > 0 && !isDxg) {
+      progress++;
+      continue;
+    }
     RecentBook& book = recentBooks[idx];
     const int thumbHeight =
         coverGridUi ? coverGridUi->thumbHeightFor() : (editorial && idx > 0 ? miniHeight : coverHeight);
@@ -961,8 +966,9 @@ void HomeActivity::render(RenderLock&&) {
 
       const int listTop = alsoTop + smallLH + (isDxg ? 14 : 8);
       const int alsoCount = bookCount - 1;
-      const int maxRowH = isDxg ? 104 : 76;
-      const int rowH = std::min(maxRowH, std::max(60, (alsoAvailableH - smallLH - 14) / std::max(1, alsoCount)));
+      const bool showMiniCover = isDxg;
+      const int maxRowH = isDxg ? 104 : 72;
+      const int rowH = std::min(maxRowH, std::max(56, (alsoAvailableH - smallLH - 14) / std::max(1, alsoCount)));
       const int miniH = std::min(cinderMiniCoverHeight(pageHeight), rowH - 16);
       const int miniW = std::max(28, (miniH * 67) / 100);
 
@@ -978,9 +984,11 @@ void HomeActivity::render(RenderLock&&) {
         }
 
         const int cx = leftX + (isDxg ? 18 : 14);
-        const int cy = ry + (rowH - 2 - miniH) / 2;
-        drawEditorialCoverSlot(renderer, recentBooks[bookIdx], Rect{cx, cy, miniW, miniH},
-                               cinderMiniCoverHeight(pageHeight), false);
+        if (showMiniCover) {
+          const int cy = ry + (rowH - 2 - miniH) / 2;
+          drawEditorialCoverSlot(renderer, recentBooks[bookIdx], Rect{cx, cy, miniW, miniH},
+                                 cinderMiniCoverHeight(pageHeight), false);
+        }
 
         // Right-aligned % complete
         int pct = (bookIdx < static_cast<int>(gCinderHome.recentProgress.size())) ? gCinderHome.recentProgress[bookIdx]
@@ -995,7 +1003,7 @@ void HomeActivity::render(RenderLock&&) {
         renderer.drawText(SMALL_FONT_ID, rightX - pctW - (isDxg ? 12 : 8), ry + (rowH - smallLH) / 2, pctBuf);
 
         // Title + italic author
-        const int tx = cx + miniW + (isDxg ? 18 : 12);
+        const int tx = showMiniCover ? (cx + miniW + 18) : (leftX + 16);
         const int maxTextW = std::max(40, rightX - pctW - (isDxg ? 28 : 20) - tx);
         const int blockH = ui10LH + (recentBooks[bookIdx].author.empty() ? 0 : (smallLH + 4));
         const int ty = ry + std::max(4, (rowH - 2 - blockH) / 2);
@@ -1011,7 +1019,7 @@ void HomeActivity::render(RenderLock&&) {
         }
 
         if (r + 1 < alsoCount) {
-          renderer.drawLine(leftX + (isDxg ? 18 : 14), ry + rowH - 1, rightX, ry + rowH - 1, true);
+          renderer.drawLine(showMiniCover ? (leftX + 18) : leftX, ry + rowH - 1, rightX, ry + rowH - 1, true);
         }
       }
     }
