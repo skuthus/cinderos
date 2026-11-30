@@ -8,7 +8,11 @@ namespace {
 constexpr size_t MAGIC_LEN = sizeof("CROSSPOINT-BOARD-V1:") - 1;
 }  // namespace
 
+#ifdef KINDLE_DX_NATIVE
+const char TAG[] = "CROSSPOINT-BOARD-V1:kindledx;";
+#else
 const char TAG[] = "CROSSPOINT-BOARD-V1:kindle3;";
+#endif
 
 const char *boardName() { return TAG + MAGIC_LEN; }
 size_t boardNameLen() { return sizeof(TAG) - 1 - MAGIC_LEN - 1; }

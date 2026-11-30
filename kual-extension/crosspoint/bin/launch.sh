@@ -30,7 +30,12 @@ if [ "$(dirname "$0")" != "/var/tmp" ]; then
 fi
 
 EXTDIR="$CROSSPOINT_EXTDIR"
-BIN="$EXTDIR/bin/crosspoint-kindle3"
+if [ -f "$EXTDIR/bin/crosspoint-kindledx" ]; then
+  BIN_NAME="crosspoint-kindledx"
+else
+  BIN_NAME="crosspoint-kindle3"
+fi
+BIN="$EXTDIR/bin/$BIN_NAME"
 LOGFILE="$EXTDIR/crosspoint.log"
 PIDFILE="/var/tmp/crosspoint.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-lwe.pid"
@@ -114,10 +119,10 @@ fi
 prepare_bin() {
   RUNBIN="$BIN"
   if [ ! -x "$BIN" ]; then
-    _cache_bin="/var/tmp/crosspoint-kindle3"
+    _cache_bin="/var/tmp/$BIN_NAME"
     _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
     if [ -w /var/local ] && [ "${_vl_free:-0}" -ge 15360 ] 2>/dev/null; then
-      mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="/var/local/crosspoint/crosspoint-kindle3"
+      mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="/var/local/crosspoint/$BIN_NAME"
     fi
     _need_copy=1
     if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
@@ -196,12 +201,20 @@ apply_saved_wifi_pref() {
 }
 
 CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+CPU_DRV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver"
 ONDEMAND_DIR="/sys/devices/system/cpu/cpu0/cpufreq/ondemand"
 
 boost_cpu_governor() {
   if [ -w "$CPU_GOV_PATH" ]; then
     [ -z "$ORIG_CPU_GOV" ] && ORIG_CPU_GOV="$(cat "$CPU_GOV_PATH" 2>/dev/null || true)"
-    echo ondemand > "$CPU_GOV_PATH" 2>/dev/null || true
+    _cpu_drv="$(cat "$CPU_DRV_PATH" 2>/dev/null || true)"
+    if [ "$_cpu_drv" = "MX31" ]; then
+      # Kindle DX (MX31 2.6.22): keep 532 MHz instant wake from WFI while reading so
+      # 824x1200 page turns & menus never stall at 266 MHz; restored to ondemand on sleep.
+      echo performance > "$CPU_GOV_PATH" 2>/dev/null || echo ondemand > "$CPU_GOV_PATH" 2>/dev/null || true
+    else
+      echo ondemand > "$CPU_GOV_PATH" 2>/dev/null || true
+    fi
   fi
   if [ -d "$ONDEMAND_DIR" ]; then
     if [ -w "$ONDEMAND_DIR/up_threshold" ]; then
@@ -345,8 +358,8 @@ cleanup() {
   fi
 
   # Clean up /var/tmp files
-  if [ "$RUNBIN" = "/var/tmp/crosspoint-kindle3" ]; then
-    rm -f /var/tmp/crosspoint-kindle3 2>/dev/null || true
+  if [ "$RUNBIN" = "/var/tmp/$BIN_NAME" ]; then
+    rm -f "/var/tmp/$BIN_NAME" 2>/dev/null || true
   fi
   rm -f "$PIDFILE" "$LWE_PIDFILE" /var/tmp/crosspoint-launch.sh /var/tmp/crosspoint-usb.log 2>/dev/null || true
 }

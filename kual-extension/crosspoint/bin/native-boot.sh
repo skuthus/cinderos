@@ -34,9 +34,13 @@ fallback_stock() {
 }
 
 # Step 1: Wait for /mnt/us (and powerd unless running in --early parallel mode)
+has_cp_bin() {
+  [ -f "$EXTDIR/bin/crosspoint-kindledx" ] || [ -f "$EXTDIR/bin/crosspoint-kindle3" ]
+}
+
 i=0
 while [ "$i" -lt 12 ]; do
-  if [ -f "$EXTDIR/bin/launch.sh" ] && [ -f "$EXTDIR/bin/crosspoint-kindle3" ]; then
+  if [ -f "$EXTDIR/bin/launch.sh" ] && has_cp_bin; then
     if [ "$EARLY" -eq 1 ] || pidof powerd >/dev/null 2>&1; then
       break
     fi
@@ -49,7 +53,7 @@ done
 [ -f "$EXTDIR/native_boot" ] || fallback_stock
 [ -f "$EXTDIR/disable_autostart" ] && fallback_stock
 [ -f "$EXTDIR/bin/launch.sh" ] || fallback_stock
-[ -f "$EXTDIR/bin/crosspoint-kindle3" ] || fallback_stock
+has_cp_bin || fallback_stock
 
 # Step 3: Boot-loop protection (at most one native-boot attempt per kernel boot)
 if [ -f "$ATTEMPTS_FILE" ]; then

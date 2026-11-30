@@ -21,7 +21,11 @@ inline constexpr uint8_t kWeightCount = 6;  // 0 (Default) .. +5 (Extra Heavy)
 inline constexpr uint8_t kDefaultWeight = 0;
 
 inline constexpr uint8_t kContrastCount = 5;  // Light, Normal, Dark, Extra Dark, Max
+#ifdef KINDLE_DX_NATIVE
+inline constexpr uint8_t kDefaultContrast = 2;  // Dark: crisper text & less halo on aging 9.7" DX Pearl panel
+#else
 inline constexpr uint8_t kDefaultContrast = 1;
+#endif
 
 inline std::mutex& registryMutex() {
   static std::mutex m;

@@ -188,11 +188,16 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   };
   SETTINGS.sdFontResolverCtx = this;
 
-  // On a fresh Kindle Keyboard 3 install (no saved settings.json yet), default
-  // reader font size to 11 pt to match the 6.0" 167 PPI screen comfortably.
-  if (!Storage.exists("/.crosspoint/settings.json") &&
-      SETTINGS.fontPointSize == CrossPointSettings::DEFAULT_FONT_POINT_SIZE) {
-    SETTINGS.fontPointSize = kindle3::uifont::kDefaultPointSize;
+  // On a fresh Kindle 3 / DX install (no saved settings.json yet), default reader
+  // font size to 11 pt; on Kindle DX also default refreshFrequency to Every 5 pages
+  // to keep aging 9.7" Pearl panels crisp and ghost-free.
+  if (!Storage.exists("/.crosspoint/settings.json")) {
+    if (SETTINGS.fontPointSize == CrossPointSettings::DEFAULT_FONT_POINT_SIZE) {
+      SETTINGS.fontPointSize = kindle3::uifont::kDefaultPointSize;
+    }
+#ifdef KINDLE_DX_NATIVE
+    SETTINGS.refreshFrequency = CrossPointSettings::REFRESH_5;
+#endif
   }
 
   // If user has a saved SD font selection, load it

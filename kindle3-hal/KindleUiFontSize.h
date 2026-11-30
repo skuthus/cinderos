@@ -160,3 +160,48 @@ inline void setOnScreenKeyboardEnabled(bool enabled) {
 }
 
 }  // namespace kindle3::keyboard_ui
+
+namespace kindle3::volume_keys {
+
+inline constexpr const char* kConfigPath = "/.crosspoint/volume_page_turn.txt";
+
+inline bool& enabledRef() {
+  static bool enabled = false;  // Default Off on Kindle Keyboard 3 / Kindle DX
+  return enabled;
+}
+
+inline bool& loadedRef() {
+  static bool loaded = false;
+  return loaded;
+}
+
+inline bool isPageTurnEnabled() {
+  if (!loadedRef()) {
+    loadedRef() = true;
+    enabledRef() = false;
+    HalFile f;
+    if (Storage.openFileForRead("VOLK", kConfigPath, f)) {
+      char buf[8] = {};
+      const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+      f.close();
+      if (n > 0) {
+        enabledRef() = (buf[0] == '1');
+      }
+    }
+  }
+  return enabledRef();
+}
+
+inline void setPageTurnEnabled(bool enabled) {
+  enabledRef() = enabled;
+  loadedRef() = true;
+
+  HalFile f;
+  if (Storage.openFileForWrite("VOLK", kConfigPath, f)) {
+    const uint8_t v[2] = {static_cast<uint8_t>(enabled ? '1' : '0'), '\n'};
+    f.write(v, sizeof(v));
+    f.close();
+  }
+}
+
+}  // namespace kindle3::volume_keys

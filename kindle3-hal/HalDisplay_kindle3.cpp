@@ -103,9 +103,24 @@ struct AsyncRefreshWorker {
 
       if (fbDev.fd >= 0) {
         update_area_t local = job;
+#ifdef KINDLE_DX_NATIVE
+        // Kindle DX (Linux 2.6.22 einkfb) only implements fx_update_partial (0) and
+        // fx_update_full (1); fx_update_fast (2) and fx_update_slow (3) were added in 2.6.26
+        // and cause 2.6.22 UPDATE_DISPLAY_AREA to reject or fall back slowly.
+        if (local.which_fx == fx_update_fast) local.which_fx = fx_update_partial;
+        if (local.which_fx == fx_update_slow) local.which_fx = fx_update_full;
+        const bool isFullScreen =
+            (local.x1 <= 0 && local.y1 <= 0 && local.x2 >= fbDev.xres && local.y2 >= fbDev.yres);
+        if (isFullScreen) {
+          ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(local.which_fx));
+        } else if (ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY_AREA, &local) != 0) {
+          ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(local.which_fx));
+        }
+#else
         if (ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY_AREA, &local) != 0) {
           ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(local.which_fx));
         }
+#endif
       }
 
       lock.lock();
@@ -160,6 +175,7 @@ std::array<uint8_t, static_cast<size_t>(kPhysWidth / 2) * kPhysHeight> prevFb4{}
 bool prevFb4Valid = false;
 std::chrono::steady_clock::time_point lastGrayPageTurnTime{};
 bool hasLastGrayPageTurnTime = false;
+bool lastFrameWasBwUi = false;
 std::atomic<int> dumpFrameCounter{0};
 
 bool dumpRequested() {
@@ -609,6 +625,7 @@ void presentBwFrame(const uint8_t *fb, bool invert, int x1, int y1, int x2, int 
     return;
   }
 
+  lastFrameWasBwUi = true;
   submitFbUpdate(x1, y1, x2, y2, fx, synchronous);
   if (profileEnabled()) {
     const auto dt =
@@ -622,6 +639,10 @@ void presentBwFrame(const uint8_t *fb, bool invert, int x1, int y1, int x2, int 
 // hardware DU (fx_update_fast, ~220 ms) for 2x faster skimming; normal reading turns
 // stay in crisp 4-level AA grayscale (fx_update_partial, ~450 ms).
 fx_type applyAdaptiveSkimFx(fx_type fx) {
+#ifdef KINDLE_DX_NATIVE
+  // Kindle DX (2.6.22 einkfb) does not implement fx_update_fast (DU); keep fx_update_partial.
+  return fx;
+#else
   const auto now = std::chrono::steady_clock::now();
   fx_type out = fx;
   if (fx == fx_update_partial && hasLastGrayPageTurnTime) {
@@ -633,6 +654,7 @@ fx_type applyAdaptiveSkimFx(fx_type fx) {
   lastGrayPageTurnTime = now;
   hasLastGrayPageTurnTime = true;
   return out;
+#endif
 }
 
 void presentGrayFrame(bool invert, fx_type fx, bool synchronous) {
@@ -646,6 +668,15 @@ void presentGrayFrame(bool invert, fx_type fx, bool synchronous) {
     dumpPortraitPgmIfRequested();
     copyPortraitToFbDev(0, 0, kPhysWidth, kPhysHeight);
   }
+
+#ifdef KINDLE_DX_NATIVE
+  // Anti-ghosting on aging 9.7" Pearl panel: cleanly flash once when returning from
+  // pure-B/W UI screens (Home/Library/Settings/Menu) to a grayscale reading page.
+  if (lastFrameWasBwUi && fx == fx_update_partial) {
+    fx = fx_update_full;
+  }
+#endif
+  lastFrameWasBwUi = false;
 
   fx = applyAdaptiveSkimFx(fx);
   int x1 = 0, y1 = 0, x2 = kPhysWidth, y2 = kPhysHeight;
@@ -680,9 +711,23 @@ fx_type refreshModeToFx(HalDisplay::RefreshMode mode) {
 namespace kindle3::display {
 void forceFullRefresh() {
   std::lock_guard<std::mutex> lock(displayMutex);
-  std::fprintf(stderr, "[K3-DISP] manual full screen refresh (fx_update_slow)\n");
   refreshWorker.waitIdle();
+#ifdef KINDLE_DX_NATIVE
+  // Kindle DX (Linux 2.6.22 einkfb) ignores fx_update_slow and skips fx_update_full when
+  // skip_buffers_equal sees identical framebuffer contents. Flipping 1 invisible LSB in the
+  // bottom-right corner guarantees a crisp full-screen flashing GC16 waveform every time.
+  std::fprintf(stderr, "[DX-DISP] manual full screen refresh (forced fx_update_full)\n");
+  if (fbDev.fd >= 0 && fbDev.map && fbDev.lineLength > 0 && fbDev.yres > 0) {
+    const size_t lastIdx = static_cast<size_t>(fbDev.lineLength) * static_cast<size_t>(fbDev.yres) - 1;
+    const uint8_t orig = fbDev.map[lastIdx];
+    fbDev.map[lastIdx] = static_cast<uint8_t>(orig ^ 0x01u);
+    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
+    fbDev.map[lastIdx] = orig;
+  }
+#else
+  std::fprintf(stderr, "[K3-DISP] manual full screen refresh (fx_update_slow)\n");
   submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_slow, true);
+#endif
 }
 
 void packPlanesToFb4(const uint8_t *bwBuf, const uint8_t *lsbBuf, const uint8_t *msbBuf, bool isGrayscale,
@@ -728,6 +773,12 @@ bool presentCachedFrame(const uint8_t *srcFb4, const uint8_t *srcBwFb, bool isGr
       (mode == HalDisplay::FULL_REFRESH || mode == HalDisplay::HALF_REFRESH)
           ? fx_update_full
           : (isGrayscale ? fx_update_partial : fx_update_fast);
+#ifdef KINDLE_DX_NATIVE
+  if (lastFrameWasBwUi && fx == fx_update_partial) {
+    fx = fx_update_full;
+  }
+#endif
+  lastFrameWasBwUi = false;
   if (isGrayscale) {
     fx = applyAdaptiveSkimFx(fx);
   }
@@ -789,7 +840,13 @@ HalDisplay::~HalDisplay() {
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
 
-const char *HalDisplay::controllerName() const { return "Kindle3 einkfb (600x800 4bpp)"; }
+const char *HalDisplay::controllerName() const {
+#ifdef KINDLE_DX_NATIVE
+  return "KindleDX einkfb (824x1200 4bpp)";
+#else
+  return "Kindle3 einkfb (600x800 4bpp)";
+#endif
+}
 
 void HalDisplay::begin() {
   std::lock_guard<std::mutex> lock(displayMutex);
@@ -849,14 +906,14 @@ void HalDisplay::clearScreen(uint8_t color) const {
 void HalDisplay::drawImage(const uint8_t *imageData, uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool) const {
   uint8_t *fb = getFrameBuffer();
   if (!fb || !imageData) return;
-  const uint16_t imageWidthBytes = w / 8;
+  const size_t imageWidthBytes = static_cast<size_t>(w) / 8;
   for (uint16_t row = 0; row < h; row++) {
     const uint16_t destY = y + row;
     if (destY >= DISPLAY_HEIGHT) break;
-    const uint16_t destOffset = destY * DISPLAY_WIDTH_BYTES + (x / 8);
-    const uint16_t srcOffset = row * imageWidthBytes;
-    for (uint16_t col = 0; col < imageWidthBytes; col++) {
-      if ((x / 8 + col) >= DISPLAY_WIDTH_BYTES) break;
+    const size_t destOffset = static_cast<size_t>(destY) * DISPLAY_WIDTH_BYTES + (static_cast<size_t>(x) / 8);
+    const size_t srcOffset = static_cast<size_t>(row) * imageWidthBytes;
+    for (size_t col = 0; col < imageWidthBytes; col++) {
+      if ((static_cast<size_t>(x) / 8 + col) >= DISPLAY_WIDTH_BYTES) break;
       fb[destOffset + col] = imageData[srcOffset + col];
     }
   }
@@ -866,14 +923,14 @@ void HalDisplay::drawImageTransparent(const uint8_t *imageData, uint16_t x, uint
                                       bool) const {
   uint8_t *fb = getFrameBuffer();
   if (!fb || !imageData) return;
-  const uint16_t imageWidthBytes = w / 8;
+  const size_t imageWidthBytes = static_cast<size_t>(w) / 8;
   for (uint16_t row = 0; row < h; row++) {
     const uint16_t destY = y + row;
     if (destY >= DISPLAY_HEIGHT) break;
-    const uint16_t destOffset = destY * DISPLAY_WIDTH_BYTES + (x / 8);
-    const uint16_t srcOffset = row * imageWidthBytes;
-    for (uint16_t col = 0; col < imageWidthBytes; col++) {
-      if ((x / 8 + col) >= DISPLAY_WIDTH_BYTES) break;
+    const size_t destOffset = static_cast<size_t>(destY) * DISPLAY_WIDTH_BYTES + (static_cast<size_t>(x) / 8);
+    const size_t srcOffset = static_cast<size_t>(row) * imageWidthBytes;
+    for (size_t col = 0; col < imageWidthBytes; col++) {
+      if ((static_cast<size_t>(x) / 8 + col) >= DISPLAY_WIDTH_BYTES) break;
       fb[destOffset + col] &= imageData[srcOffset + col];
     }
   }

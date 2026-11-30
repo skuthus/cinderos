@@ -1,9 +1,10 @@
 # CrossPoint Reader for Amazon Kindle
 
-Native Linux ports of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) for jailbroken **Amazon Kindle** e-readers — verified running on real hardware for both:
+Native Linux ports of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) for jailbroken **Amazon Kindle** e-readers — verified running on real hardware for:
 
 1. **Amazon Kindle Voyage** (`icewine` / `wario`, 1072×1448 @ 300 PPI Carta E-Ink, FW 5.13.6, `Linux 3.0.35-lab126`, i.MX6SL Cortex-A9)
 2. **Amazon Kindle Keyboard (3rd Generation)** (`luigi`, 600×800 @ 167 PPI Pearl E-Ink, `B008`, `Linux 2.6.26-rt-lab126`, ARM1136)
+3. **Amazon Kindle DX / DX Graphite** (`nell` / `mario`, 824×1200 @ 150 PPI 9.7" Pearl E-Ink, `B009`, `Linux 2.6.22.19-lab126`, i.MX31 ARM1136)
 
 Instead of replacing Amazon's locked bootloader or kernel, each target compiles CrossPoint Reader as a **single statically linked ARM musl ELF binary** that runs on top of the stock Kindle kernel via **KUAL**, **Native Boot**, or **SSH**, keeping the upstream `crosspoint-reader/` submodule completely untouched.
 
@@ -78,6 +79,7 @@ Place custom `.ttf` / `.otf` / `.ttc` font families under **`/mnt/us/.fonts/<Fam
 | **Left / Right Next Page** | Next page / Down |
 | **Left / Right Prev Page** | Previous page / Up |
 | **5-way D-Pad (Up / Down / Left / Right)** | Navigate menus, lists, tabs, and pages |
+| **Volume Up / Down** | Disabled by default (opt-in page turn via **Settings → Controls → Volume Keys Turn Pages**) |
 | **5-way Center Press / Enter / Space** | Confirm / Select *(inside text entry: physical QWERTY typing!)* |
 | **Back / Del** | Back *(inside text entry: `Del` = Backspace, `Shift/Alt+Del` = Clear All)* |
 | **Home** | CrossPoint Home Key (tap / double-tap / long-press configurable in Settings) |
@@ -96,6 +98,14 @@ Place custom `.ttf` / `.otf` / `.ttc` font families under **`/mnt/us/.fonts/<Fam
 
 ---
 
+## Amazon Kindle DX / DX Graphite (9.7", 824×1200)
+
+Shares the entire Kindle 3 Pinnacle engine (`kindle-dx-hal/` 824×1200 overlay + `kindle3-hal/`) with dedicated hardware tuning for **Kindle DX Graphite (`B009`, `Linux 2.6.22.19-lab126`, i.MX31 ARM1136, `hwcap=0x1d7`)**:
+- **Native 824×1200 4bpp Pearl E-Ink:** 32-bit framebuffer indexing ([DirectPixelWriter.h](kindle-dx-hal/Epub/converters/DirectPixelWriter.h) for the 123,600-byte 1bpp buffer), `Linux 2.6.22`-compatible `einkfb` waveform handling (`fx_update_partial` dirty-rect transfers + direct `FBIO_EINK_UPDATE_DISPLAY` full-panel refreshes), forced full-screen clean flash on **`R`**, automatic UI → book transition flash, Every-5-pages default refresh cadence, and **Dark** default text contrast for aging 9.7" Pearl panels.
+- **Full K3 Pinnacle Speed & Battery Parity:** Hardware VFPv2 FPU (`-mcpu=arm926ej_s+vfp2 -mfloat-abi=softfp`), 4-slot bidirectional 4bpp page cache (`N-1`, `N`, `N+1`, `N+2`), background next-chapter pre-indexing, EPUB RAM pre-warmer, `MX31` instant 532 MHz awake performance (restored to `ondemand` before sleep), `gasgauge-info` / `charger/vbatt` battery & USB telemetry, opt-in **Volume Keys Turn Pages** (default Off), instant in-RAM Power slider suspend/resume, direct USB Drive Mode, **Power Down**, and **Splash-Free Early Parallel Native Boot (`S01crosspoint-early`)**.
+
+---
+
 ## Building from Source
 
 ```bash
@@ -111,13 +121,21 @@ make package-voyage
 # -> dist/kual-extensions/crosspoint-voyage/
 # -> dist/crosspoint-voyage-kual.tar.gz
 
-# ---- Amazon Kindle Keyboard 3 (ARMv5TE arm926ej_s) ----
+# ---- Amazon Kindle Keyboard 3 (ARMv5TE+VFPv2, 600x800) ----
 make -j$(nproc) kindle3
 # -> build/crosspoint-kindle3 (stripped) + build/crosspoint-kindle3.debug
 
 make package
 # -> dist/kual-extensions/crosspoint/
 # -> dist/crosspoint-kindle3-kual.tar.gz
+
+# ---- Amazon Kindle DX / DX Graphite (ARMv5TE+VFPv2, 824x1200) ----
+make -j$(nproc) kindledx
+# -> build/crosspoint-kindledx (stripped) + build/crosspoint-kindledx.debug
+
+make package-dx
+# -> dist/kual-extensions/crosspoint-dx/
+# -> dist/crosspoint-kindledx-kual.tar.gz
 
 # ---- Desktop 600x800 SDL2 Preview Simulator ----
 make -j$(nproc) sim

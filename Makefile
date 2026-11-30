@@ -1,10 +1,12 @@
-# CrossPoint Reader port for Amazon Kindle Keyboard 3 ("Luigi") & Kindle Voyage ("Icewine"/"Wario")
+# CrossPoint Reader port for Amazon Kindle Keyboard 3 ("Luigi"), Kindle DX ("Nell"/"Mario"), & Kindle Voyage ("Icewine"/"Wario")
 #
 # Targets:
-#   make kindle3         -> build/crosspoint-kindle3       (static ARMv5TE ELF binary for Kindle Keyboard 3)
-#   make voyage          -> build/crosspoint-voyage        (static ARMv7-A ELF binary for Kindle Voyage)
+#   make kindle3         -> build/crosspoint-kindle3       (static ARMv5TE+VFPv2 ELF binary for Kindle Keyboard 3, 600x800)
+#   make kindledx        -> build/crosspoint-kindledx      (static ARMv5TE+VFPv2 ELF binary for Kindle DX / DXG, 824x1200)
+#   make voyage          -> build/crosspoint-voyage        (static ARMv7-A ELF binary for Kindle Voyage, 1072x1448)
 #   make sim             -> build/crosspoint-kindle3-sim   (x86_64 desktop SDL2 600x800 preview build)
 #   make package         -> dist/kual-extensions/crosspoint/ + dist/crosspoint-kindle3-kual.tar.gz
+#   make package-dx      -> dist/kual-extensions/crosspoint-dx/ + dist/crosspoint-kindledx-kual.tar.gz
 #   make package-voyage  -> dist/kual-extensions/crosspoint-voyage/ + dist/crosspoint-voyage-kual.tar.gz
 #   make clean           -> remove build artifacts
 
@@ -14,6 +16,7 @@ SIM         := crosspoint-simulator
 SDK         := $(CP)/freeink-sdk/libs
 DEPS        := deps
 HAL         := kindle3-hal
+DX_HAL      := kindle-dx-hal
 VOYAGE_HAL  := kindle-voyage-hal
 HOST_ARCH   := $(shell uname -m)
 ZIG         := $(if $(wildcard $(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig),$(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig,$(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig)
@@ -223,6 +226,25 @@ K3_OBJS := \
 	$(patsubst %.cpp,$(K3_BUILD)/%.o,$(SHARED_CPP) $(K3_HAL_CPP)) \
 	$(patsubst %.c,$(K3_BUILD)/%.o,$(SHARED_C) $(K3_HAL_C))
 
+# ---- Target 1b: Kindle DX / DX Graphite (824x1200 @ 150 PPI, ARM1136 i.MX31, Linux 2.6.22, hwcap=0x1d7) ----
+DX_BUILD    := build/kindledx
+DX_BIN      := build/crosspoint-kindledx
+DX_DEBUG    := build/crosspoint-kindledx.debug
+DX_INCLUDES := -I$(DX_HAL) $(COMMON_INCLUDES)
+DX_DEFS     := \
+	-DFREEINK_DEVICE_KINDLE3=1 \
+	-DFREEINK_DEVICE_KINDLE_DX=1 \
+	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
+	-DFREEINK_FONT_ENABLE_CFF=1 \
+	-DCROSSPOINT_VERSION=\"2.0.0-kindledx\" \
+	$(COMMON_BASE_DEFS)
+DX_CFLAGS   := -O2 -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
+DX_CXXFLAGS := -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 -include $(HAL)/KindleCompat.h $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
+
+DX_OBJS := \
+	$(patsubst %.cpp,$(DX_BUILD)/%.o,$(SHARED_CPP) $(K3_HAL_CPP)) \
+	$(patsubst %.c,$(DX_BUILD)/%.o,$(SHARED_C) $(K3_HAL_C))
+
 # ---- Target 2: Desktop SDL2 600x800 Simulator ----
 SIM_BUILD   := build/sim
 SIM_BIN     := build/crosspoint-kindle3-sim
@@ -297,11 +319,13 @@ VOYAGE_OBJS := \
 	$(patsubst %.cpp,$(VOYAGE_BUILD)/%.o,$(VOYAGE_SHARED_CPP) $(VOYAGE_HAL_CPP)) \
 	$(patsubst %.c,$(VOYAGE_BUILD)/%.o,$(SHARED_C))
 
-.PHONY: all kindle3 voyage dropbear-voyage sim package package-voyage clean
+.PHONY: all kindle3 kindledx voyage dropbear-voyage sim package package-dx package-voyage clean
 
 all: kindle3
 
 kindle3: $(K3_BIN)
+
+kindledx: $(DX_BIN)
 
 voyage: $(VOYAGE_BIN)
 
@@ -351,6 +375,58 @@ $(K3_BUILD)/%.o: %.cpp
 $(K3_BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(K3_CC) $(K3_CFLAGS) -c $< -o $@
+
+$(DX_BIN): $(DX_OBJS)
+	@mkdir -p $(dir $@)
+	$(K3_CXX) $(DX_OBJS) -o $(DX_DEBUG) $(K3_LDFLAGS)
+	$(ZIG) objcopy --strip-all $(DX_DEBUG) $@
+	@echo "Built Kindle DX ARM binary: $@ (symbols: $(DX_DEBUG))"
+	@ls -lh $@ $(DX_DEBUG)
+
+# Use 32-bit DirectPixelWriter.h on 824x1200 DX (123,600 B framebuffer > uint16_t max 65,535).
+# -I$(DX_HAL) is first in DX_INCLUDES, so "Epub/converters/DirectPixelWriter.h" resolves to kindle-dx-hal/.
+$(DX_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(DX_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	sed 's|#include "DirectPixelWriter.h"|#include "Epub/converters/DirectPixelWriter.h"|' $< > $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(DX_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
+
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3TextTone.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "Kindle3TextTone.h"@' \
+	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle3::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle3::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle3::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
+	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle3::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
+	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
+
+$(DX_BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(K3_CC) $(DX_CFLAGS) -c $< -o $@
 
 $(VOYAGE_BIN): $(VOYAGE_OBJS)
 	@mkdir -p $(dir $@)
@@ -447,6 +523,19 @@ package: $(K3_BIN)
 	tar -czf dist/crosspoint-kindle3-kual.tar.gz -C dist/kual-extensions crosspoint
 	@echo "Packaged KUAL extension: dist/crosspoint-kindle3-kual.tar.gz"
 	@ls -lh dist/crosspoint-kindle3-kual.tar.gz
+
+package-dx: $(DX_BIN)
+	@rm -rf dist/kual-extensions/crosspoint-dx
+	@mkdir -p dist/kual-extensions/crosspoint-dx/bin
+	cp -r kual-extension/crosspoint/* dist/kual-extensions/crosspoint-dx/
+	cp $(DX_BIN) dist/kual-extensions/crosspoint-dx/bin/crosspoint-kindledx
+	chmod +x dist/kual-extensions/crosspoint-dx/bin/*.sh dist/kual-extensions/crosspoint-dx/bin/crosspoint-kindledx
+	@rm -rf dist/stage-dx && mkdir -p dist/stage-dx
+	cp -r dist/kual-extensions/crosspoint-dx dist/stage-dx/crosspoint
+	tar -czf dist/crosspoint-kindledx-kual.tar.gz -C dist/stage-dx crosspoint
+	@rm -rf dist/stage-dx
+	@echo "Packaged Kindle DX KUAL extension: dist/crosspoint-kindledx-kual.tar.gz"
+	@ls -lh dist/crosspoint-kindledx-kual.tar.gz
 
 $(VOYAGE_DROPBEAR): scripts/build-dropbear-voyage.sh
 	bash scripts/build-dropbear-voyage.sh

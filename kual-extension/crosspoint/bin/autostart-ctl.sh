@@ -63,7 +63,7 @@ case "$1" in
     if [ -f /mnt/us/extensions/crosspoint/native_boot ] \
        && [ ! -f /mnt/us/extensions/crosspoint/disable_autostart ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/native-boot.sh ] \
-       && [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; then
+       && { [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindledx ] || [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; }; then
       # Signal early-boot launch.sh that stock rc5.d (dbus, powerd, cmd, volumd) is ready
       touch /var/tmp/crosspoint-rc5-ready 2>/dev/null || true
       # If S01crosspoint-early already launched CrossPoint, avoid touching einkfb/progressbar
@@ -100,7 +100,7 @@ case "$1" in
     if [ -f /mnt/us/extensions/crosspoint/native_boot ] \
        && [ ! -f /mnt/us/extensions/crosspoint/disable_autostart ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/native-boot.sh ] \
-       && [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; then
+       && { [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindledx ] || [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; }; then
       # Suppress Kindle boot progressbar immediately so S02..S98 never paint over CrossPoint
       [ -f /etc/rc.d/functions ] && . /etc/rc.d/functions
       platform_startup_end >/dev/null 2>&1 || true
@@ -138,7 +138,7 @@ case "$1" in
       show_msg "Error: /etc/init.d/framework missing"
       exit 1
     fi
-    if [ ! -f "$EXTDIR/bin/native-boot.sh" ] || [ ! -f "$EXTDIR/bin/crosspoint-kindle3" ]; then
+    if [ ! -f "$EXTDIR/bin/native-boot.sh" ] || { [ ! -f "$EXTDIR/bin/crosspoint-kindledx" ] && [ ! -f "$EXTDIR/bin/crosspoint-kindle3" ]; }; then
       show_msg "Error: CrossPoint files missing"
       exit 1
     fi

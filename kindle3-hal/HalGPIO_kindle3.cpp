@@ -24,6 +24,7 @@
 
 #include "HalDisplay.h"
 #include "KindleKeyboardInput.h"
+#include "KindleUiFontSize.h"
 
 extern std::atomic<bool> quitRequested;
 
@@ -417,24 +418,35 @@ void handleKindleKey(uint16_t code, int32_t value) {
       break;
 
     // Previous Page & Up: 5-way Up (FW 3.x = 103, FW 2.x = 122),
-    // Left Prev Page (193), Right Prev Page (109), Volume Up (115)
+    // Left Prev Page (193), Right Prev Page (109)
     case 103:
     case 122:
     case 193:
     case 109:
-    case 115:
       emitButtonEdge(HalGPIO::BTN_UP, down);
       break;
 
     // Next Page & Down: 5-way Down (FW 3.x = 108, FW 2.x = 123),
-    // Left Next Page (104), Right Next Page (FW 3.x = 191, FW 2.x = 124), Volume Down (114)
+    // Left Next Page (104), Right Next Page (FW 3.x = 191, FW 2.x = 124)
     case 108:
     case 123:
     case 104:
     case 191:
     case 124:
-    case 114:
       emitButtonEdge(HalGPIO::BTN_DOWN, down);
+      break;
+
+    // Volume Up (115) / Volume Down (114): opt-in page turn (default Off)
+    case 115:
+      if (kindle3::volume_keys::isPageTurnEnabled() || !down) {
+        emitButtonEdge(HalGPIO::BTN_UP, down);
+      }
+      break;
+
+    case 114:
+      if (kindle3::volume_keys::isPageTurnEnabled() || !down) {
+        emitButtonEdge(HalGPIO::BTN_DOWN, down);
+      }
       break;
 
     // Menu (139) and Aa (190 / 90) -> CrossPoint BTN_POWER (short press = menu/action, hold = sleep)
@@ -469,6 +481,8 @@ bool readUsbChargingSysfs() {
   const char *paths[] = {
       "/sys/devices/platform/fsl-usb2-udc/charging",
       "/sys/devices/system/luigi_battery/luigi_battery0/battery_charging",
+      "/sys/devices/platform/charger/charging",
+      "/sys/devices/platform/arc_udc/connected",
   };
   for (const char *p : paths) {
     if (FILE *f = std::fopen(p, "r")) {

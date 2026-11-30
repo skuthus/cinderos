@@ -49,10 +49,21 @@ class BatteryMonitor {
       if (pct > 100) pct = 100;
       cachedPercent_ = pct;
       cachedVoltageMv_ = 3400 + (pct * 800) / 100;
+    } else if (FILE *p = popen("gasgauge-info -s 2>/dev/null", "r")) {
+      // Kindle DX / Mario platform exposes battery SoC via gasgauge-info (cached 30 s).
+      if (std::fscanf(p, "%d", &pct) == 1) {
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        cachedPercent_ = pct;
+        cachedVoltageMv_ = 3400 + (pct * 800) / 100;
+      }
+      pclose(p);
     }
 
     int mv = -1;
-    if (readSysfsInt("/sys/devices/system/luigi_battery/luigi_battery0/battery_voltage", mv) && mv > 2000) {
+    if ((readSysfsInt("/sys/devices/system/luigi_battery/luigi_battery0/battery_voltage", mv) ||
+         readSysfsInt("/sys/devices/platform/charger/vbatt", mv)) &&
+        mv > 2000) {
       cachedVoltageMv_ = mv;
     }
   }

@@ -196,6 +196,11 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
+      settings.push_back(SettingInfo::DynamicEnum(
+          StrId::STR_NONE_OPT, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+          []() -> uint8_t { return kindle3::volume_keys::isPageTurnEnabled() ? 1 : 0; },
+          [](uint8_t val) { kindle3::volume_keys::setPageTurnEnabled(val != 0); },
+          "k3VolumePageTurn", StrId::STR_CAT_CONTROLS));
     } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
@@ -339,6 +344,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Exit to Kindle";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3RebootKindle") == 0) {
       item.label = "Reboot Kindle";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3VolumePageTurn") == 0) {
+      item.label = "Volume Keys Turn Pages";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3PowerDown") == 0) {
       item.label = "Power Down";
     } else {
