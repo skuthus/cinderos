@@ -2,8 +2,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/input.h>
+#undef BTN_BACK
+#undef BTN_CONFIRM
+#undef BTN_LEFT
+#undef BTN_RIGHT
+#undef BTN_UP
+#undef BTN_DOWN
+#undef BTN_POWER
+#include <poll.h>
 #include <sys/auxv.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -265,30 +275,122 @@ bool performInRamSleep() {
 
 int blitRawFb4AndRefresh(const char *fb4Path) {
   FILE *f = std::fopen(fb4Path, "rb");
-  if (!f) return 1;
+  if (!f) {
+    std::fprintf(stderr, "[K3-USB] blit: cannot open %s\n", fb4Path);
+    return 1;
+  }
   std::vector<uint8_t> buf(kindle3::page_cache::kFb4Bytes);
   const size_t nread = std::fread(buf.data(), 1, buf.size(), f);
   std::fclose(f);
-  if (nread != buf.size()) return 2;
+  if (nread != buf.size()) {
+    std::fprintf(stderr, "[K3-USB] blit: short read %zu/%zu\n", nread, buf.size());
+    return 2;
+  }
 
   const int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-  if (fd < 0) return 3;
+  if (fd < 0) {
+    std::fprintf(stderr, "[K3-USB] blit: cannot open /dev/fb0\n");
+    return 3;
+  }
+  struct fb_var_screeninfo vinfo {};
   struct fb_fix_screeninfo finfo {};
+  int xres = HalDisplay::DISPLAY_HEIGHT;
+  int yres = HalDisplay::DISPLAY_WIDTH;
   size_t mapSize = buf.size();
+  if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.xres > 0 && vinfo.yres > 0) {
+    xres = static_cast<int>(vinfo.xres);
+    yres = static_cast<int>(vinfo.yres);
+  }
   if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) == 0 && finfo.smem_len >= buf.size()) {
     mapSize = finfo.smem_len;
   }
   void *mapped = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if (mapped == MAP_FAILED) {
+    std::fprintf(stderr, "[K3-USB] blit: mmap(%zu) failed\n", mapSize);
     close(fd);
     return 4;
   }
   std::memcpy(mapped, buf.data(), buf.size());
-  ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY,
-        static_cast<unsigned long>(kindle3::einkfb::fx_update_partial));
+  msync(mapped, buf.size(), MS_SYNC);
+
+#ifdef KINDLE_DX_NATIVE
+  // Kindle DX (2.6.22 einkfb): full-screen refresh via FBIO_EINK_UPDATE_DISPLAY.
+  if (ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY,
+            static_cast<unsigned long>(kindle3::einkfb::fx_update_full)) != 0) {
+    ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY,
+          static_cast<unsigned long>(kindle3::einkfb::fx_update_partial));
+  }
+#else
+  // Kindle 3 (2.6.26 einkfb): use FBIO_EINK_UPDATE_DISPLAY_AREA (matching HalDisplay_kindle3.cpp)
+  // with fx_update_full so the screen unmistakably transitions to "USB Connected".
+  kindle3::einkfb::update_area_t area{};
+  area.x1 = 0;
+  area.y1 = 0;
+  area.x2 = xres;
+  area.y2 = yres;
+  area.which_fx = kindle3::einkfb::fx_update_full;
+  area.buffer = nullptr;
+  if (ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY_AREA, &area) != 0) {
+    ioctl(fd, kindle3::einkfb::FBIO_EINK_UPDATE_DISPLAY,
+          static_cast<unsigned long>(kindle3::einkfb::fx_update_full));
+  }
+#endif
+
   munmap(mapped, mapSize);
   close(fd);
   return 0;
+}
+
+int waitForBackKeyAndTouchFlag(const char *flagPath) {
+  // Ensure keypad/fiveway are unlocked and drain any stale release events (e.g. Menu hold).
+  writeProcText("/proc/keypad", "unlock\n");
+  writeProcText("/proc/fiveway", "unlock\n");
+
+  std::vector<int> fds;
+  if (DIR *dir = opendir("/dev/input")) {
+    while (struct dirent *ent = readdir(dir)) {
+      if (std::strncmp(ent->d_name, "event", 5) != 0) continue;
+      std::string devPath = std::string("/dev/input/") + ent->d_name;
+      const int fd = open(devPath.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+      if (fd >= 0) fds.push_back(fd);
+    }
+    closedir(dir);
+  }
+  if (fds.empty()) return 1;
+
+  // Brief settle + drain so releasing the Menu key never fires immediately.
+  usleep(250000);
+  for (int fd : fds) {
+    struct input_event ev {};
+    while (read(fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {}
+  }
+
+  std::vector<struct pollfd> pfds(fds.size());
+  for (size_t i = 0; i < fds.size(); ++i) {
+    pfds[i].fd = fds[i];
+    pfds[i].events = POLLIN;
+    pfds[i].revents = 0;
+  }
+
+  while (true) {
+    const int rc = poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 500);
+    if (rc <= 0) continue;
+    for (size_t i = 0; i < pfds.size(); ++i) {
+      if (!(pfds[i].revents & POLLIN)) continue;
+      struct input_event ev {};
+      while (read(pfds[i].fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+        // Back key: 158 (Kindle 3 FW 3.x), 91 (Kindle DX / FW 2.x), 1 (Esc)
+        if (ev.type == EV_KEY && ev.value == 1 && (ev.code == 158 || ev.code == 91 || ev.code == 1)) {
+          if (FILE *f = std::fopen(flagPath, "wb")) {
+            std::fputs("1\n", f);
+            std::fclose(f);
+          }
+          for (int fd : fds) close(fd);
+          return 0;
+        }
+      }
+    }
+  }
 }
 
 }  // namespace
@@ -296,6 +398,9 @@ int blitRawFb4AndRefresh(const char *fb4Path) {
 int main(int argc, char **argv) {
   if (argc >= 3 && std::strcmp(argv[1], "--blit-fb4") == 0) {
     return blitRawFb4AndRefresh(argv[2]);
+  }
+  if (argc >= 3 && std::strcmp(argv[1], "--wait-back-key") == 0) {
+    return waitForBackKeyAndTouchFlag(argv[2]);
   }
 
   installCrashHandlers();

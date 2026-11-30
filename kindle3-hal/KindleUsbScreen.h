@@ -146,7 +146,7 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
 
   y += isLarge ? 16 : 10;
   const char* body2 = connected ? "Safely eject from your computer when finished — Cinder resumes automatically."
-                                : "Press any key to cancel and return to Cinder right away.";
+                                : "Press Back to cancel and return to Cinder right away.";
   const auto lines2 = renderer.wrappedText(UI_10_FONT_ID, body2, cardInnerW, 3, EpdFontFamily::ITALIC);
   for (const auto& line : lines2) {
     UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui10LH}, UI_10_FONT_ID, y, line.c_str(), true,
@@ -158,7 +158,7 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   const int pillH = smallLH + (isLarge ? 20 : 14);
   const int pillY = cardY + cardH - pillH - (isLarge ? 34 : 24);
   const char* pillTxt =
-      connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : "WAITING  FOR  USB  ·  PRESS  ANY  KEY  TO  CANCEL";
+      connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : "WAITING  FOR  USB  ·  PRESS  BACK  TO  CANCEL";
   const std::string truncPill =
       renderer.truncatedText(SMALL_FONT_ID, pillTxt, std::max(40, cardInnerW - 24), EpdFontFamily::BOLD);
   const int finalPillW = renderer.getTextWidth(SMALL_FONT_ID, truncPill.c_str(), EpdFontFamily::BOLD);
