@@ -5,10 +5,12 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 
 #include "MappedInputManager.h"
@@ -83,13 +85,13 @@ constexpr ThemeMetrics values = {
     .popupFrameThickness = 2,
     .popupCornerRadius = 0,
     .popupTextBold = false,
-    .popupTextInverted = false,
+    .popupTextInverted = true,
     .popupTextBaselineOffsetY = -2,
     .popupProgressBarHeight = 4,
     .popupProgressDrawOutline = false,
     .popupProgressClampPercent = false,
-    .popupProgressFillInverted = false,
-    .popupProgressOutlineInverted = false,
+    .popupProgressFillInverted = true,
+    .popupProgressOutlineInverted = true,
     .optionPopupItemSpacing = 10,
     .optionPopupInnerPadding = 24,
     .optionPopupSelectionVPadding = 14,
@@ -159,13 +161,13 @@ constexpr ThemeMetrics values = {
     .popupFrameThickness = 2,
     .popupCornerRadius = 0,
     .popupTextBold = false,
-    .popupTextInverted = false,
+    .popupTextInverted = true,
     .popupTextBaselineOffsetY = -2,
     .popupProgressBarHeight = 4,
     .popupProgressDrawOutline = false,
     .popupProgressClampPercent = false,
-    .popupProgressFillInverted = false,
-    .popupProgressOutlineInverted = false,
+    .popupProgressFillInverted = true,
+    .popupProgressOutlineInverted = true,
     .optionPopupItemSpacing = 8,
     .optionPopupInnerPadding = 20,
     .optionPopupSelectionVPadding = 12,
@@ -190,6 +192,13 @@ class Kindle3ThemeWrapper : public ThemeT {
  public:
   void drawButtonHints(GfxRenderer&, const char*, const char*, const char*, const char*) const override {}
   void drawSideButtonHints(const GfxRenderer&, const char*, const char*) const override {}
+  Rect drawPopup(const GfxRenderer& renderer, const char* message) const override {
+    // Sleep renders straight to the sleep screen without flashing an intermediate popup box.
+    if (message != nullptr && std::strcmp(message, tr(STR_ENTERING_SLEEP)) == 0) {
+      return Rect{0, 0, 0, 0};
+    }
+    return ThemeT::drawPopup(renderer, message);
+  }
 };
 
 // Cinder Editorial theme: sharp rules, generous Kindle-scaled margins, crisp subheaders.
