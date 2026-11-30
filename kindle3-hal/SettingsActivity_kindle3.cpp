@@ -27,6 +27,7 @@
 #include "Kindle3TextTone.h"
 #include "KindleDeviceName.h"
 #include "KindleUiFontSize.h"
+#include "KindleUsbScreen.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -469,9 +470,7 @@ void SettingsActivity::toggleSelectedSetting() {
     static constexpr const char* kOpts[] = {"Enter USB Mode", "Cancel"};
     optionPopup.show("Enter USB Drive Mode?", kOpts, 2, 0, [](int idx) {
       if (idx != 0) return;
-      SETTINGS.saveToFile();
-      sync();
-      _exit(43);
+      kindle3::usb_ui::enterUsbDriveMode();
     });
     requestUpdate();
     return;
@@ -548,14 +547,24 @@ void SettingsActivity::toggleSelectedSetting() {
     const auto enumLabels = setting.enumLabels();
     if (enumLabels.size() > 2) {
       const auto valuePtr = setting.valuePtr;
-      optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
-                       [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
-                         SETTINGS.*valuePtr = idx;
-                         syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
-                         SETTINGS.saveToFile();
-                         rebuildSettings();
-                         applyUiSettingChange(valuePtr);
-                       });
+      auto onSelect = [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
+        SETTINGS.*valuePtr = idx;
+        syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
+        SETTINGS.saveToFile();
+        rebuildSettings();
+        applyUiSettingChange(valuePtr);
+      };
+      if (valuePtr == &CrossPointSettings::uiTheme) {
+        std::vector<std::string> themeOpts;
+        themeOpts.reserve(enumLabels.size());
+        for (size_t i = 0; i < enumLabels.size(); ++i) {
+          themeOpts.emplace_back(i == CrossPointSettings::LYRA ? "Editorial" : I18N.get(enumLabels[i]));
+        }
+        optionPopup.show(setting.nameId, std::move(themeOpts), currentValue, std::move(onSelect));
+      } else {
+        optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
+                         std::move(onSelect));
+      }
       requestUpdate();
       return;
     }
@@ -892,6 +901,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     const uint8_t value = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
     if (value >= enumLabels.size()) return "";
+    if (setting.valuePtr == &CrossPointSettings::uiTheme && value == CrossPointSettings::LYRA) {
+      return "Editorial";
+    }
     return I18N.get(enumLabels[value]);
   }
   if (setting.type == SettingType::ENUM && setting.valueGetter) {

@@ -928,7 +928,7 @@ void HomeActivity::render(RenderLock&&) {
     renderer.drawLine(leftX, ledgerBot, rightX, ledgerBot, true);
 
     const int ledgerHeadY = ledgerTop + (isDxg ? 14 : 10);
-    renderer.drawText(SMALL_FONT_ID, leftX, ledgerHeadY, "READING  LEDGER", true, EpdFontFamily::REGULAR,
+    renderer.drawText(SMALL_FONT_ID, leftX, ledgerHeadY, "LEDGER", true, EpdFontFamily::REGULAR,
                       BidiUtils::BidiBaseDir::AUTO, 1);
     const char* scopeLabel = gCinderHome.stats.showingAllTime ? "ALL  TIME" : "PAST  7  DAYS";
     const int scopeW = renderer.getTextAdvanceX(SMALL_FONT_ID, scopeLabel, EpdFontFamily::REGULAR, 1);

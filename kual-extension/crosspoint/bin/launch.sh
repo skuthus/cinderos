@@ -519,9 +519,13 @@ do_usb_drive_mode() {
   }
   usblog "entering USB drive mode"
 
-  if has_cmd eips; then
+  CINDER_USB_UI=0
+  if [ -f /var/tmp/cinder-usb-screen-painted ]; then
+    CINDER_USB_UI=1
+    rm -f /var/tmp/cinder-usb-screen-painted 2>/dev/null || true
+  elif has_cmd eips; then
     eips -c 2>/dev/null || true
-    eips 4 14 "CrossPoint Reader - USB Drive Mode" 2>/dev/null || true
+    eips 4 14 "Cinder OS - USB Drive Mode" 2>/dev/null || true
     eips 4 16 "Connect USB cable to transfer books." 2>/dev/null || true
     eips 4 18 "Safely eject when done to resume." 2>/dev/null || true
     eips 4 20 "(Resumes automatically in 60s if no USB)" 2>/dev/null || true
@@ -557,7 +561,7 @@ do_usb_drive_mode() {
 
     if [ "$ENTERED_USB" -eq 1 ]; then
       usblog "USB drive mode ACTIVE; waiting for safe eject"
-      if has_cmd eips; then
+      if [ "$CINDER_USB_UI" -eq 0 ] && has_cmd eips; then
         eips 4 20 "                                          " 2>/dev/null || true
         eips 4 20 "USB CONNECTED - Safely eject when done." 2>/dev/null || true
       fi

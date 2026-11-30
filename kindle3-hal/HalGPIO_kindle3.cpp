@@ -25,6 +25,7 @@
 #include "HalDisplay.h"
 #include "KindleKeyboardInput.h"
 #include "KindleUiFontSize.h"
+#include "KindleUsbScreen.h"
 
 extern std::atomic<bool> quitRequested;
 
@@ -345,10 +346,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
     if (symHeld) symUsedAsChord = true;
     std::fprintf(stderr, "[K3-INPUT] USB drive mode requested (exit 43)\n");
     std::fflush(stderr);
-    kindle3::progress::flushPending();
-    sync();
-    quitRequested.store(true);
-    _exit(43);
+    kindle3::usb_ui::enterUsbDriveMode();
   }
 
   // Instant full-screen e-ink refresh shortcut: R (or Shift+R / Sym+R / Alt+G) outside text entry.
@@ -644,9 +642,7 @@ void HalGPIO::update() {
       case ScriptEvent::Type::Usb:
         std::fprintf(stderr, "[K3-INPUT] scripted USB drive mode requested (exit 43)\n");
         std::fflush(stderr);
-        sync();
-        quitRequested.store(true);
-        _exit(43);
+        kindle3::usb_ui::enterUsbDriveMode();
       case ScriptEvent::Type::Quit:
         quitRequested.store(true);
         break;
@@ -665,10 +661,7 @@ void HalGPIO::update() {
     std::fprintf(stderr, "[K3-INPUT] Menu held (%lu ms) -> USB drive mode requested (exit 43)\n",
                  now - menuKeyPressedAt);
     std::fflush(stderr);
-    kindle3::progress::flushPending();
-    sync();
-    quitRequested.store(true);
-    _exit(43);
+    kindle3::usb_ui::enterUsbDriveMode();
   }
 
   pollKindleUsbState();
