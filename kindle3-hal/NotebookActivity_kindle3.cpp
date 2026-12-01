@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "Kindle3NotesExport.h"
 #include "Kindle3ReaderJump.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
@@ -113,6 +114,34 @@ std::string buildQuoteSharePayload(const std::string& text, const std::string& t
   return payload;
 }
 
+std::string urlEncode(const std::string& s) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(s.size() * 2);
+  for (unsigned char c : s) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+        c == '.' || c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(c >> 4) & 0x0Fu]);
+      out.push_back(kHex[c & 0x0Fu]);
+    }
+  }
+  return out;
+}
+
+std::string formatQrPayload(int mode, const std::string& rawText, const std::string& subject) {
+  if (mode == 0) {
+    return "sms:&body=" + urlEncode(rawText);
+  }
+  if (mode == 1) {
+    const std::string subj = subject.empty() ? "Reading Quote" : subject;
+    return "mailto:?subject=" + urlEncode(subj) + "&body=" + urlEncode(rawText);
+  }
+  return rawText;
+}
+
 }  // namespace
 
 NotebookActivity::NotebookActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, Tab initialTab,
@@ -128,6 +157,7 @@ void NotebookActivity::onEnter() {
   showingQr_ = false;
   deleteConfirm_ = false;
   reloadAll();
+  kindle3::notes_export::syncAllToNotesFolder();
   requestUpdate();
 }
 
@@ -395,6 +425,7 @@ void NotebookActivity::openNewNoteKeyboard() {
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
         kindle3::notes::addNote(activeBookPath_, activeBookTitle_, text);
+        kindle3::notes_export::syncAllToNotesFolder();
         loadNotes();
         sel_[static_cast<int>(Tab::Notes)] = 1;  // Focus newly created note
       }
@@ -412,6 +443,7 @@ void NotebookActivity::openEditNoteKeyboard(const kindle3::notes::NoteEntry& not
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
         kindle3::notes::updateNote(noteId, text);
+        kindle3::notes_export::syncAllToNotesFolder();
         loadNotes();
       }
     }
@@ -425,6 +457,17 @@ void NotebookActivity::loop() {
         mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       showingQr_ = false;
       requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+      qrMode_ = (qrMode_ + 2) % 3;
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+      qrMode_ = (qrMode_ + 1) % 3;
+      requestUpdate();
+      return;
     }
     return;
   }
@@ -463,7 +506,8 @@ void NotebookActivity::loop() {
           return;
         }
         qrHeading_ = "Share Quote";
-        qrPayload_ = buildQuoteSharePayload(qr.text, qr.bookTitle, qr.bookAuthor);
+        qrRawText_ = buildQuoteSharePayload(qr.text, qr.bookTitle, qr.bookAuthor);
+        qrSubject_ = qr.bookTitle;
         qrPreview_ = qr.bookTitle + (qr.bookAuthor.empty() ? "" : (" · " + qr.bookAuthor));
         showingQr_ = true;
         requestUpdate();
@@ -477,6 +521,7 @@ void NotebookActivity::loop() {
       if (deleteConfirm_) {
         if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
           kindle3::notes::deleteNote(note.id);
+          kindle3::notes_export::syncAllToNotesFolder();
           loadNotes();
           deleteConfirm_ = false;
           inDetail_ = false;
@@ -491,7 +536,8 @@ void NotebookActivity::loop() {
       }
       if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
         qrHeading_ = "Share Note";
-        qrPayload_ = note.bookTitle.empty() ? note.text : (note.text + "\n— " + note.bookTitle);
+        qrRawText_ = note.bookTitle.empty() ? note.text : (note.text + "\n— " + note.bookTitle);
+        qrSubject_ = note.bookTitle.empty() ? "Reading Note" : note.bookTitle;
         qrPreview_ = note.bookTitle.empty() ? "Reading Note" : note.bookTitle;
         showingQr_ = true;
         requestUpdate();
@@ -890,8 +936,9 @@ void NotebookActivity::renderQrShare(const Rect& content, int pageWidth, int pag
   const int footH = smallLH + (isDxg ? 24 : 16);
   const int footTop = content.y + content.height - footH - (isDxg ? 10 : 6);
 
-  // Reserve space below QR for scan prompt + book attribution.
-  const int captionH = ui10LH + smallLH + (isDxg ? 36 : 24);
+  // Reserve space below QR for SMS/Email/Text mode pills + scan prompt + book attribution.
+  const int pillH = smallLH + (isDxg ? 16 : 12);
+  const int captionH = pillH + ui10LH + smallLH + (isDxg ? 48 : 34);
   const int qrAreaH = std::max(180, (footTop - captionH) - topY);
   const int framePad = isDxg ? 24 : 16;
   const int frameSide = std::min(innerW - (isDxg ? 80 : 40), qrAreaH);
@@ -902,14 +949,42 @@ void NotebookActivity::renderQrShare(const Rect& content, int pageWidth, int pag
   renderer.fillRect(frameX, frameY, frameSide, frameSide, false);
   renderer.drawRect(frameX, frameY, frameSide, frameSide, true);
   const Rect qrBounds{frameX + framePad, frameY + framePad, frameSide - framePad * 2, frameSide - framePad * 2};
-  QrUtils::drawQrCode(renderer, qrBounds, qrPayload_);
+  const std::string encodedPayload = formatQrPayload(qrMode_, qrRawText_, qrSubject_);
+  QrUtils::drawQrCode(renderer, qrBounds, encodedPayload);
 
-  int capY = frameY + frameSide + (isDxg ? 22 : 14);
-  const char* scanPrompt = "Scan with your phone camera to copy";
+  // 3-segment format toggle: SMS | EMAIL | TEXT
+  const char* modeLabels[3] = {"SMS", "EMAIL", "TEXT"};
+  const int modeGap = isDxg ? 12 : 8;
+  const int pillW = isDxg ? 104 : 82;
+  const int totalModeW = pillW * 3 + modeGap * 2;
+  int mx = leftX + std::max(0, (innerW - totalModeW) / 2);
+  int capY = frameY + frameSide + (isDxg ? 18 : 12);
+  for (int i = 0; i < 3; ++i) {
+    const bool active = (qrMode_ == i);
+    const int tw = renderer.getTextAdvanceX(SMALL_FONT_ID, modeLabels[i],
+                                            active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, 1);
+    const int tx = mx + std::max(4, (pillW - tw) / 2);
+    const int ty = capY + std::max(0, (pillH - smallLH) / 2);
+    if (active) {
+      renderer.fillRect(mx, capY, pillW, pillH, true);
+      renderer.drawText(SMALL_FONT_ID, tx, ty, modeLabels[i], false, EpdFontFamily::BOLD,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+    } else {
+      renderer.drawRect(mx, capY, pillW, pillH, true);
+      renderer.drawText(SMALL_FONT_ID, tx, ty, modeLabels[i], true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+    }
+    mx += pillW + modeGap;
+  }
+  capY += pillH + (isDxg ? 14 : 9);
+
+  const char* scanPrompt = (qrMode_ == 0) ? "Scan to open pre-filled in Messages"
+                           : (qrMode_ == 1) ? "Scan to open pre-filled in Mail"
+                                            : "Scan plain text (also saved in /notes/)";
   const int spW = renderer.getTextWidth(UI_10_FONT_ID, scanPrompt, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, leftX + std::max(0, (innerW - spW) / 2), capY, scanPrompt, true,
                     EpdFontFamily::BOLD);
-  capY += ui10LH + (isDxg ? 8 : 5);
+  capY += ui10LH + (isDxg ? 6 : 4);
 
   if (!qrPreview_.empty() && capY + smallLH < footTop - 4) {
     const auto trunc = renderer.truncatedText(SMALL_FONT_ID, qrPreview_.c_str(), innerW, EpdFontFamily::ITALIC);
@@ -919,5 +994,5 @@ void NotebookActivity::renderQrShare(const Rect& content, int pageWidth, int pag
   }
 
   renderer.drawLine(leftX, footTop, rightX, footTop, true);
-  renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7), "Back / Confirm: Return");
+  renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7), "Left/Right: Format  ·  Back / Confirm: Return");
 }

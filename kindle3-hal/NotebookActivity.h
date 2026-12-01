@@ -69,8 +69,10 @@ class NotebookActivity final : public Activity {
   bool showingQr_ = false;
   int detailIndex_ = -1;
   int detailBtn_ = 0;  // Quote detail action: 0 = Go to Page, 1 = Share QR
+  int qrMode_ = 0;     // 0 = SMS (Messages), 1 = Email (Mail), 2 = Plain Text
   bool deleteConfirm_ = false;
-  std::string qrPayload_;
+  std::string qrRawText_;
+  std::string qrSubject_;
   std::string qrHeading_;
   std::string qrPreview_;
 

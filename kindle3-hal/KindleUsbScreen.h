@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "Kindle3NotesExport.h"
 #include "Kindle3PageCache.h"
 #include "KindleDeviceName.h"
 #include "activities/RenderLock.h"
@@ -220,6 +221,7 @@ inline void paintUsbDriveScreen() {
 
 [[noreturn]] inline void enterUsbDriveMode() {
   kindle3::progress::flushPending();
+  kindle3::notes_export::syncAllToNotesFolder();
   SETTINGS.saveToFile();
   detail::paintUsbDriveScreen();
   sync();

@@ -105,7 +105,7 @@ inline bool isEbookExtension(const std::string_view path) {
 inline bool isSkippedLibraryDir(const std::string_view relPath) {
   const std::string_view top = firstPathComponent(relPath);
   if (top.empty()) return false;
-  if (isKindleSystemDir(top)) return true;
+  if (isKindleSystemDir(top) || equalsLowerAscii(top, "notes")) return true;
   if (!isShowAllFiles() && isKindleClutterDir(top)) return true;
   const size_t lastSlash = relPath.rfind('/');
   const std::string_view leaf = (lastSlash == std::string_view::npos) ? relPath : relPath.substr(lastSlash + 1);

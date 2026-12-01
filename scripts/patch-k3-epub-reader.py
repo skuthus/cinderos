@@ -32,6 +32,7 @@ def main() -> None:
         '#include "EpubReaderActivity.h"',
         '#include "EpubReaderActivity.h"\n'
         '#include "EpubReaderUtils.h"\n'
+        '#include "Kindle3NotesExport.h"\n'
         '#include "Kindle3PageCache.h"\n'
         '#include "Kindle3ReaderJump.h"\n'
         '#include "Kindle3ReadingStats.h"\n'
@@ -195,6 +196,7 @@ def main() -> None:
         "  gK3NextChapter.reset();\n"
         "  gK3Progress.flush();\n"
         "  kindle3::reading_stats::onReaderExit();\n"
+        "  kindle3::notes_export::syncAllToNotesFolder();\n"
         "  gK3Progress.epub = nullptr;\n"
         "  kindle3::progress::registerFlushCallback(nullptr);\n"
         "  ImageBlock::setExtractor(nullptr, nullptr);",

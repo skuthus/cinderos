@@ -345,7 +345,7 @@ $(K3_BIN): $(K3_OBJS)
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
 
-$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -408,7 +408,7 @@ $(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
 
-$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
