@@ -360,6 +360,11 @@ $(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderClippingListActivity.o: $(CP)/
 	python3 scripts/patch-k3-clipping-list.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+$(K3_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/src/activities/reader/DictionaryWordSelectActivity.cpp scripts/patch-k3-dict-popup.py $(HAL)/DictionaryPopupActivity.h $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 $(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
@@ -431,6 +436,11 @@ $(DX_BUILD)/$(CP)/src/activities/reader/ClipSelectionActivity.o: $(CP)/src/activ
 $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderClippingListActivity.o: $(CP)/src/activities/reader/EpubReaderClippingListActivity.cpp scripts/patch-k3-clipping-list.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3NotesStore.h $(HAL)/NoteEditorActivity.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-clipping-list.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/src/activities/reader/DictionaryWordSelectActivity.cpp scripts/patch-k3-dict-popup.py $(HAL)/DictionaryPopupActivity.h $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py

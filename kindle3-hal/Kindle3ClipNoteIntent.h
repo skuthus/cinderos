@@ -121,4 +121,14 @@ inline void clearExistingAction() {
   st.clippingIndex = 0;
 }
 
+// Vertical screen coordinate of the most recently looked-up word so the floating
+// dictionary card positions itself in the opposite half of the book page.
+inline int& lastLookupWordYSlot() {
+  static int y = -1;
+  return y;
+}
+
+inline void setLastLookupWordY(const int y) { lastLookupWordYSlot() = y; }
+inline int getLastLookupWordY() { return lastLookupWordYSlot(); }
+
 }  // namespace kindle3::clip_note_intent

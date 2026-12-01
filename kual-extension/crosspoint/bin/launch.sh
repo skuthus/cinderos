@@ -146,11 +146,13 @@ prepare_bin() {
   fi
   if [ "$_need_copy" -eq 1 ]; then
     rm -f "$_cache_bin" "${_cache_bin}.tmp" 2>/dev/null || true
-    cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
+    cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && touch -r "$BIN" "${_cache_bin}.tmp" 2>/dev/null || true
+    mv -f "${_cache_bin}.tmp" "$_cache_bin" 2>/dev/null || true
     if [ ! -x "$_cache_bin" ] && [ "$_cache_bin" != "/var/tmp/$BIN_NAME" ]; then
       rm -f "${_cache_bin}.tmp" 2>/dev/null || true
       _cache_bin="/var/tmp/$BIN_NAME"
-      cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && mv -f "${_cache_bin}.tmp" "$_cache_bin"
+      cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && touch -r "$BIN" "${_cache_bin}.tmp" 2>/dev/null || true
+      mv -f "${_cache_bin}.tmp" "$_cache_bin" 2>/dev/null || true
     fi
   fi
   [ -x "$_cache_bin" ] && RUNBIN="$_cache_bin"
@@ -619,6 +621,12 @@ do_usb_drive_mode() {
         usleep 250000 2>/dev/null || sleep 1
       done
       usblog "USB ejected and /mnt/us remounted"
+      # Clear the USB Connected screen immediately so the user gets instant feedback
+      # even if prepare_bin() needs to copy a newly deployed binary to /var/local.
+      if has_cmd eips; then
+        eips -c 2>/dev/null || true
+        eips 14 20 "Resuming CinderOS..." 2>/dev/null || true
+      fi
     else
       usblog "USB drive mode timed out without entering drive mode"
     fi
@@ -633,7 +641,9 @@ do_usb_drive_mode() {
   fi
 
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
+  usblog "prepare_bin start"
   prepare_bin
+  usblog "prepare_bin done (RUNBIN=$RUNBIN need_copy=$_need_copy)"
 
   # Skip the redundant boot splash when resuming directly from USB Drive Mode
   export CROSSPOINT_K3_SKIP_SPLASH=1
