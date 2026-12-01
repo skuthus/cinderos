@@ -263,7 +263,16 @@ inline void syncAllToNotesFolder() {
   }
 
   // 3. Reading Notes from /.crosspoint/notes.json
+  // Map quote-attached notes by normalized quote key so they nest right under their quote.
+  std::map<std::string, std::vector<std::string>> quoteNotes;
   for (const auto& n : kindle3::notes::loadAll()) {
+    if (!n.quoteText.empty()) {
+      const std::string qk = detail::normalizeQuoteKey(n.quoteText);
+      if (!qk.empty() && seenQuotes.count(qk) > 0) {
+        quoteNotes[qk].push_back(n.text);
+        continue;
+      }
+    }
     const std::string dateStr = detail::formatDateIso(n.createdAt);
     if (n.bookTitle.empty() && n.bookPath.empty()) {
       generalNotes.emplace_back(n.text, dateStr);
@@ -344,6 +353,12 @@ inline void syncAllToNotesFolder() {
       for (const auto& q : b.quotes) {
         out << "- \"" << q.first << "\"\n";
         if (!q.second.empty()) out << "  (" << q.second << ")\n";
+        const auto qnIt = quoteNotes.find(detail::normalizeQuoteKey(q.first));
+        if (qnIt != quoteNotes.end()) {
+          for (const auto& nt : qnIt->second) {
+            out << "  Note: " << nt << "\n";
+          }
+        }
         out << "\n";
       }
     }

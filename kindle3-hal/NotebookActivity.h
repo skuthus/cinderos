@@ -84,6 +84,8 @@ class NotebookActivity final : public Activity {
   void clampSelection(int pageHeight);
   void openNewNoteKeyboard();
   void openEditNoteKeyboard(const kindle3::notes::NoteEntry& note);
+  void openQuoteNoteKeyboard(const QuoteRow& quote);
+  void deleteQuote(const QuoteRow& quote);
 
   void renderList(const Rect& content, int pageWidth, int pageHeight);
   void renderDetail(const Rect& content, int pageWidth, int pageHeight);

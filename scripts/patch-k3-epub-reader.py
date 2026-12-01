@@ -32,6 +32,8 @@ def main() -> None:
         '#include "EpubReaderActivity.h"',
         '#include "EpubReaderActivity.h"\n'
         '#include "EpubReaderUtils.h"\n'
+        '#include "activities/util/ConfirmationActivity.h"\n'
+        '#include "activities/util/KeyboardEntryActivity.h"\n'
         '#include "Kindle3NotesExport.h"\n'
         '#include "Kindle3PageCache.h"\n'
         '#include "Kindle3ReaderJump.h"\n'
@@ -170,6 +172,68 @@ def main() -> None:
         '  }\n'
         '  loadLinkStack();\n',
         "notebook pending exact-page jump in loadBook",
+    )
+
+    # 1b3. Offer to attach a reading note right after highlighting selected text in the reader
+    s = replace_once(
+        s,
+        '    bool exported = false;\n'
+        '    if (addResult == ClippingStore::AddResult::Added) {\n'
+        '      exported = ClippingsManager::saveClipping(bookTitle, author, chapterTitle, startPage + 1, clipping.text);\n'
+        '    }\n'
+        '    clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_CLIPPING_LIMIT_REACHED\n'
+        '                      : exported                                          ? StrId::STR_CLIPPING_SAVED\n'
+        '                      : addResult == ClippingStore::AddResult::Added      ? StrId::STR_CLIPPING_EXPORT_FAILED\n'
+        '                                                                          : StrId::STR_CLIPPING_FAILED;\n'
+        '    showClippingMessage = true;\n'
+        '    clippingMessageTime = millis();\n'
+        '    requestUpdate();',
+        '    bool exported = false;\n'
+        '    if (addResult == ClippingStore::AddResult::Added) {\n'
+        '      exported = ClippingsManager::saveClipping(bookTitle, author, chapterTitle, startPage + 1, clipping.text);\n'
+        '      kindle3::notes_export::syncAllToNotesFolder();\n'
+        '      const std::string savedPath = epub ? epub->getPath() : std::string{};\n'
+        '      const std::string savedTitle = bookTitle;\n'
+        '      const std::string savedQuote = clipping.text;\n'
+        '      auto prompt = makeUniqueNoThrow<ConfirmationActivity>(\n'
+        '          renderer, mappedInput, "Highlight Saved", "Add a note to this highlight?", "Done", "Add Note");\n'
+        '      if (prompt) {\n'
+        '        startActivityForResult(std::move(prompt), [this, savedPath, savedTitle, savedQuote, exported](\n'
+        '                                                      const ActivityResult& promptRes) {\n'
+        '          if (!promptRes.isCancelled) {\n'
+        '            auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(\n'
+        '                renderer, mappedInput, "Add Note to Highlight", "", 240, InputType::Text);\n'
+        '            if (kb) {\n'
+        '              startActivityForResult(std::move(kb), [this, savedPath, savedTitle, savedQuote](\n'
+        '                                                        const ActivityResult& kbRes) {\n'
+        '                if (!kbRes.isCancelled) {\n'
+        '                  const std::string nt = std::get<KeyboardResult>(kbRes.data).text;\n'
+        '                  if (!nt.empty()) {\n'
+        '                    kindle3::notes::addNote(savedPath, savedTitle, nt, savedQuote);\n'
+        '                    kindle3::notes_export::syncAllToNotesFolder();\n'
+        '                  }\n'
+        '                }\n'
+        '                requestUpdate();\n'
+        '              });\n'
+        '              return;\n'
+        '            }\n'
+        '          }\n'
+        '          clippingMessage = exported ? StrId::STR_CLIPPING_SAVED : StrId::STR_CLIPPING_EXPORT_FAILED;\n'
+        '          showClippingMessage = true;\n'
+        '          clippingMessageTime = millis();\n'
+        '          requestUpdate();\n'
+        '        });\n'
+        '        return;\n'
+        '      }\n'
+        '    }\n'
+        '    clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_CLIPPING_LIMIT_REACHED\n'
+        '                      : exported                                          ? StrId::STR_CLIPPING_SAVED\n'
+        '                      : addResult == ClippingStore::AddResult::Added      ? StrId::STR_CLIPPING_EXPORT_FAILED\n'
+        '                                                                          : StrId::STR_CLIPPING_FAILED;\n'
+        '    showClippingMessage = true;\n'
+        '    clippingMessageTime = millis();\n'
+        '    requestUpdate();',
+        "prompt to attach note after highlight",
     )
 
     # 1c. Cancel any in-flight next-chapter prebuild before opening TOC or jumping chapters

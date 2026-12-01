@@ -423,6 +423,105 @@ void NotebookActivity::openEditNoteKeyboard(const kindle3::notes::NoteEntry& not
   });
 }
 
+void NotebookActivity::openQuoteNoteKeyboard(const QuoteRow& quote) {
+  kindle3::notes::NoteEntry existing;
+  const bool hasExisting = kindle3::notes::findNoteForQuote(quote.text, existing);
+  const uint64_t existingId = existing.id;
+  const std::string bPath = quote.bookPath;
+  const std::string bTitle = quote.bookTitle;
+  const std::string qText = quote.text;
+
+  auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput,
+                                                     hasExisting ? "Edit Highlight Note" : "Add Note to Highlight",
+                                                     hasExisting ? existing.text : "", 240, InputType::Text);
+  if (!kb) return;
+  startActivityForResult(std::move(kb), [this, hasExisting, existingId, bPath, bTitle, qText](const ActivityResult& res) {
+    if (!res.isCancelled) {
+      const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
+      if (!text.empty()) {
+        if (hasExisting) {
+          kindle3::notes::updateNote(existingId, text);
+        } else {
+          kindle3::notes::addNote(bPath, bTitle, text, qText);
+        }
+        kindle3::notes_export::syncAllToNotesFolder();
+        loadNotes();
+      }
+    }
+    requestUpdate();
+  });
+}
+
+void NotebookActivity::deleteQuote(const QuoteRow& quote) {
+  const std::string targetKey = normalizeQuoteForDedupe(quote.text);
+  if (targetKey.empty()) return;
+
+  // 1. Remove from binary clipping store (/.crosspoint/clippings/*.bin) if backed by a book file.
+  if (!quote.bookPath.empty()) {
+    for (const char* btype : {"epub", "txt", "xtc"}) {
+      if (CLIPPINGS.loadForBook(quote.bookPath, quote.bookTitle, quote.bookAuthor, btype)) {
+        for (size_t i = CLIPPINGS.clippingCount(); i > 0; --i) {
+          std::string cText;
+          if (CLIPPINGS.readClippingText(i - 1, cText) && normalizeQuoteForDedupe(cText) == targetKey) {
+            CLIPPINGS.removeClippingAt(i - 1);
+          }
+        }
+        CLIPPINGS.unload();
+      }
+    }
+  }
+
+  // 2. Also remove any matching clipping block from /My Clippings.txt so it never reappears.
+  const std::string clipTxtPath = sdRoot() + "/My Clippings.txt";
+  std::ifstream in(clipTxtPath);
+  if (in) {
+    std::string line;
+    std::vector<std::string> block;
+    std::ostringstream rebuilt;
+    bool changed = false;
+    auto flushBlock = [&] {
+      if (block.empty()) return;
+      std::string body;
+      for (size_t i = 2; i < block.size(); ++i) {
+        std::string t = trimCopy(block[i]);
+        if (t.empty()) continue;
+        if (!body.empty()) body.push_back(' ');
+        body += t;
+      }
+      if (normalizeQuoteForDedupe(body) == targetKey) {
+        changed = true;
+      } else {
+        for (const auto& l : block) rebuilt << l << "\n";
+        rebuilt << "==========\n";
+      }
+      block.clear();
+    };
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.rfind("==========", 0) == 0) {
+        flushBlock();
+      } else {
+        block.push_back(line);
+      }
+    }
+    flushBlock();
+    in.close();
+    if (changed) {
+      const std::string tmp = clipTxtPath + ".tmp";
+      std::ofstream out(tmp, std::ios::trunc);
+      if (out) {
+        out << rebuilt.str();
+        out.flush();
+        out.close();
+        std::rename(tmp.c_str(), clipTxtPath.c_str());
+      }
+    }
+  }
+
+  kindle3::notes_export::syncAllToNotesFolder();
+  loadQuotes();
+}
+
 void NotebookActivity::loop() {
   if (showingQr_) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
@@ -446,15 +545,33 @@ void NotebookActivity::loop() {
 
     if (activeTab_ == Tab::Quotes && detailIndex_ >= 0 && detailIndex_ < static_cast<int>(quotes_.size())) {
       const auto& qr = quotes_[detailIndex_];
+      if (deleteConfirm_) {
+        if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+          const QuoteRow copy = qr;
+          deleteQuote(copy);
+          deleteConfirm_ = false;
+          inDetail_ = false;
+          clampSelection(renderer.getScreenHeight());
+          requestUpdate();
+        }
+        return;
+      }
       const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
-      if (canJump && (mappedInput.wasReleased(MappedInputManager::Button::Left) ||
-                      mappedInput.wasReleased(MappedInputManager::Button::Right))) {
-        detailBtn_ = (detailBtn_ == 0) ? 1 : 0;
+      const int numBtns = canJump ? 4 : 3;
+      if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+        detailBtn_ = (detailBtn_ + numBtns - 1) % numBtns;
+        requestUpdate();
+        return;
+      }
+      if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+        detailBtn_ = (detailBtn_ + 1) % numBtns;
         requestUpdate();
         return;
       }
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-        if (canJump && detailBtn_ == 0) {
+        // Button order: [GO TO PAGE (if canJump)], ADD/EDIT NOTE, SHARE QR, DELETE
+        const int actionSlot = canJump ? detailBtn_ : (detailBtn_ + 1);
+        if (actionSlot == 0 && canJump) {
           kindle3::reader_jump::PendingJump jmp;
           jmp.bookPath = qr.bookPath;
           jmp.spineIndex = qr.spineIndex;
@@ -466,12 +583,23 @@ void NotebookActivity::loop() {
           activityManager.goToReader(qr.bookPath);
           return;
         }
-        qrHeading_ = "Share Quote";
-        qrPayload_ = buildQuoteSharePayload(qr.text, qr.bookTitle, qr.bookAuthor);
-        qrPreview_ = qr.bookTitle + (qr.bookAuthor.empty() ? "" : (" · " + qr.bookAuthor));
-        showingQr_ = true;
-        requestUpdate();
-        return;
+        if (actionSlot == 1) {
+          openQuoteNoteKeyboard(qr);
+          return;
+        }
+        if (actionSlot == 2) {
+          qrHeading_ = "Share Quote";
+          qrPayload_ = buildQuoteSharePayload(qr.text, qr.bookTitle, qr.bookAuthor);
+          qrPreview_ = qr.bookTitle + (qr.bookAuthor.empty() ? "" : (" · " + qr.bookAuthor));
+          showingQr_ = true;
+          requestUpdate();
+          return;
+        }
+        if (actionSlot == 3) {
+          deleteConfirm_ = true;
+          requestUpdate();
+          return;
+        }
       }
       return;
     }
@@ -563,9 +691,8 @@ void NotebookActivity::loop() {
         }
       } else if (activeTab_ == Tab::Quotes) {
         detailIndex_ = sel_[t];
-        const auto& qr = quotes_[detailIndex_];
-        const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
-        detailBtn_ = canJump ? 0 : 1;  // Focus "Go to Page" by default when book exists
+        detailBtn_ = 0;  // Focus first action ("Go to Page" if book exists, else "Add/Edit Note")
+        deleteConfirm_ = false;
         inDetail_ = true;
         requestUpdate();
         return;
@@ -800,14 +927,19 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
     renderer.drawLine(leftX, y, rightX, y, true);
     y += isDxg ? 20 : 14;
 
-    // Reserve room at bottom for crisp "SHARE VIA QR CODE" action button above footer.
-    const int btnH = smallLH + (isDxg ? 22 : 16);
-    const int btnY = footTop - btnH - (isDxg ? 18 : 12);
+    // Reserve room at bottom for crisp action bar above footer.
+    const int btnH = smallLH + (isDxg ? 20 : 14);
+    const int btnY = footTop - btnH - (isDxg ? 16 : 12);
+
+    // Check if a note is attached to this highlight.
+    kindle3::notes::NoteEntry attachedNote;
+    const bool hasAttachedNote = kindle3::notes::findNoteForQuote(qr.text, attachedNote);
 
     // Editorial left-ruled blockquote
     const int quoteX = leftX + (isDxg ? 22 : 16);
     const int quoteW = rightX - quoteX;
-    const int maxLines = std::max(3, (btnY - y - 16) / (ui10LH + 6));
+    const int noteReserve = hasAttachedNote ? (isDxg ? 140 : 100) : 0;
+    const int maxLines = std::max(2, (btnY - noteReserve - y - 16) / (ui10LH + 6));
     const auto lines = renderer.wrappedText(UI_10_FONT_ID, qr.text.c_str(), quoteW, maxLines, EpdFontFamily::REGULAR);
     const int blockTop = y;
     for (const auto& l : lines) {
@@ -816,35 +948,55 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
     }
     renderer.fillRect(leftX, blockTop, isDxg ? 4 : 3, std::max(ui10LH, y - blockTop - 4), true);
 
-    // Action button(s): GO TO PAGE (when book exists) + SHARE VIA QR CODE
-    const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
-    int bx = leftX;
-    auto drawActionBtn = [&](const char* lbl, bool active) {
-      const int tw = renderer.getTextAdvanceX(SMALL_FONT_ID, lbl, EpdFontFamily::BOLD, 1);
-      const int bw = tw + (isDxg ? 32 : 22);
-      if (active) {
-        renderer.fillRect(bx, btnY, bw, btnH, true);
-        renderer.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, btnY + (btnH - smallLH) / 2, lbl, false,
-                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
-      } else {
-        renderer.fillRect(bx, btnY, bw, btnH, false);
-        renderer.drawRect(bx, btnY, bw, btnH, true);
-        renderer.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, btnY + (btnH - smallLH) / 2, lbl, true,
-                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+    if (hasAttachedNote && y + smallLH + ui10LH + 16 < btnY) {
+      y += isDxg ? 18 : 12;
+      renderer.drawLine(leftX, y, rightX, y, true);
+      y += isDxg ? 14 : 9;
+      renderer.drawText(SMALL_FONT_ID, leftX, y, "NOTE", true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      y += smallLH + (isDxg ? 8 : 5);
+      const int maxNoteLines = std::max(1, (btnY - y - 10) / (ui10LH + 4));
+      const auto noteLines =
+          renderer.wrappedText(UI_10_FONT_ID, attachedNote.text.c_str(), innerW, maxNoteLines, EpdFontFamily::REGULAR);
+      for (const auto& nl : noteLines) {
+        renderer.drawText(UI_10_FONT_ID, leftX, y, nl.c_str());
+        y += ui10LH + 4;
       }
-      bx += bw + (isDxg ? 16 : 12);
-    };
-    if (canJump) {
-      drawActionBtn("GO  TO  PAGE", detailBtn_ == 0);
-      drawActionBtn("SHARE  VIA  QR", detailBtn_ == 1);
-    } else {
-      drawActionBtn("SHARE  VIA  QR  CODE", true);
+    }
+
+    // Action bar: [GO TO PAGE (if canJump)] | [ADD/EDIT NOTE] | [SHARE QR] | [DELETE]
+    const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
+    std::vector<const char*> btnLabels;
+    if (canJump) btnLabels.push_back("GO TO PAGE");
+    btnLabels.push_back(hasAttachedNote ? "EDIT NOTE" : "ADD NOTE");
+    btnLabels.push_back("SHARE QR");
+    btnLabels.push_back("DELETE");
+
+    const int nBtns = static_cast<int>(btnLabels.size());
+    const int btnGap = isDxg ? 12 : 8;
+    const int btnW = (innerW - btnGap * (nBtns - 1)) / nBtns;
+    for (int i = 0; i < nBtns; ++i) {
+      const int bx = leftX + i * (btnW + btnGap);
+      const bool active = (detailBtn_ == i);
+      const auto style = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      const auto trunc = renderer.truncatedText(SMALL_FONT_ID, btnLabels[i], btnW - 8, style);
+      const int tw = renderer.getTextWidth(SMALL_FONT_ID, trunc.c_str(), style);
+      const int tx = bx + std::max(3, (btnW - tw) / 2);
+      const int ty = btnY + std::max(0, (btnH - smallLH) / 2);
+      if (active) {
+        renderer.fillRect(bx, btnY, btnW, btnH, true);
+        renderer.drawText(SMALL_FONT_ID, tx, ty, trunc.c_str(), false, EpdFontFamily::BOLD);
+      } else {
+        renderer.fillRect(bx, btnY, btnW, btnH, false);
+        renderer.drawRect(bx, btnY, btnW, btnH, true);
+        renderer.drawText(SMALL_FONT_ID, tx, ty, trunc.c_str(), true, EpdFontFamily::REGULAR);
+      }
     }
 
     renderer.drawLine(leftX, footTop, rightX, footTop, true);
-    renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7),
-                      canJump ? "Left/Right: Action  ·  Confirm: Select  ·  Back: Return"
-                              : "Confirm: Share QR  ·  Back: Return");
+    const char* qHint = deleteConfirm_ ? "Confirm: Delete this quote  ·  Back: Cancel"
+                                       : "Left/Right: Action  ·  Confirm: Select  ·  Back: Return";
+    renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7), qHint, true,
+                      deleteConfirm_ ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   } else if (activeTab_ == Tab::Notes && detailIndex_ >= 0 && detailIndex_ < static_cast<int>(notes_.size())) {
     const auto& note = notes_[detailIndex_];
     const std::string heading = note.bookTitle.empty() ? "General Note" : note.bookTitle;
@@ -860,7 +1012,21 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
     }
     y += isDxg ? 14 : 10;
     renderer.drawLine(leftX, y, rightX, y, true);
-    y += isDxg ? 20 : 14;
+    y += isDxg ? 18 : 12;
+
+    if (!note.quoteText.empty()) {
+      const int quoteX = leftX + (isDxg ? 20 : 14);
+      const int quoteW = rightX - quoteX;
+      const auto qLines =
+          renderer.wrappedText(SMALL_FONT_ID, note.quoteText.c_str(), quoteW, 3, EpdFontFamily::ITALIC);
+      const int qTop = y;
+      for (const auto& ql : qLines) {
+        renderer.drawText(SMALL_FONT_ID, quoteX, y, ql.c_str(), true, EpdFontFamily::ITALIC);
+        y += smallLH + 4;
+      }
+      renderer.fillRect(leftX, qTop, isDxg ? 4 : 3, std::max(smallLH, y - qTop - 2), true);
+      y += isDxg ? 16 : 10;
+    }
 
     const int maxLines = std::max(3, (footTop - y - 16) / (ui10LH + 6));
     const auto lines = renderer.wrappedText(UI_10_FONT_ID, note.text.c_str(), innerW, maxLines, EpdFontFamily::REGULAR);

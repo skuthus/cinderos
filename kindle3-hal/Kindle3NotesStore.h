@@ -23,9 +23,32 @@ struct NoteEntry {
   uint64_t id = 0;
   std::string bookPath;
   std::string bookTitle;
+  std::string quoteText;  // Optional: attached highlight/quote text
   std::string text;
   uint64_t createdAt = 0;  // epoch seconds (or monotonic counter when clock unset)
 };
+
+inline std::string normalizeQuoteKey(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  bool prevSpace = true;
+  for (unsigned char ch : s) {
+    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+      if (!prevSpace) {
+        out.push_back(' ');
+        prevSpace = true;
+      }
+    } else {
+      if (ch >= 'A' && ch <= 'Z') ch = static_cast<unsigned char>(ch + ('a' - 'A'));
+      out.push_back(static_cast<char>(ch));
+      prevSpace = false;
+    }
+  }
+  while (!out.empty() && (out.back() == ' ' || out.back() == '"')) out.pop_back();
+  size_t st = 0;
+  while (st < out.size() && (out[st] == ' ' || out[st] == '"')) ++st;
+  return out.substr(st);
+}
 
 struct BookAnnotationCounts {
   uint32_t bookmarks = 0;
@@ -70,6 +93,7 @@ inline std::vector<NoteEntry> loadAll() {
     n.id = obj["id"] | 0ull;
     n.bookPath = obj["bookPath"] | "";
     n.bookTitle = obj["bookTitle"] | "";
+    n.quoteText = obj["quote"] | "";
     n.text = obj["text"] | "";
     n.createdAt = obj["createdAt"] | 0ull;
     if (!n.text.empty()) out.push_back(std::move(n));
@@ -91,6 +115,7 @@ inline bool saveAll(const std::vector<NoteEntry>& notes) {
     obj["id"] = n.id;
     if (!n.bookPath.empty()) obj["bookPath"] = n.bookPath;
     if (!n.bookTitle.empty()) obj["bookTitle"] = n.bookTitle;
+    if (!n.quoteText.empty()) obj["quote"] = n.quoteText;
     obj["text"] = n.text;
     obj["createdAt"] = n.createdAt;
   }
@@ -108,7 +133,8 @@ inline bool saveAll(const std::vector<NoteEntry>& notes) {
   return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
 
-inline bool addNote(const std::string& bookPath, const std::string& bookTitle, const std::string& text) {
+inline bool addNote(const std::string& bookPath, const std::string& bookTitle, const std::string& text,
+                    const std::string& quoteText = {}) {
   if (text.empty()) return false;
   auto notes = loadAll();
   uint64_t nextId = static_cast<uint64_t>(std::time(nullptr)) * 1000ull;
@@ -120,11 +146,24 @@ inline bool addNote(const std::string& bookPath, const std::string& bookTitle, c
   entry.id = nextId;
   entry.bookPath = bookPath;
   entry.bookTitle = bookTitle;
+  entry.quoteText = quoteText;
   entry.text = text;
   const std::time_t now = std::time(nullptr);
   entry.createdAt = (now > 1577836800) ? static_cast<uint64_t>(now) : 0ull;
   notes.insert(notes.begin(), std::move(entry));
   return saveAll(notes);
+}
+
+inline bool findNoteForQuote(const std::string& quoteText, NoteEntry& out) {
+  const std::string key = normalizeQuoteKey(quoteText);
+  if (key.empty()) return false;
+  for (const auto& n : loadAll()) {
+    if (!n.quoteText.empty() && normalizeQuoteKey(n.quoteText) == key) {
+      out = n;
+      return true;
+    }
+  }
+  return false;
 }
 
 inline bool updateNote(uint64_t id, const std::string& newText) {
