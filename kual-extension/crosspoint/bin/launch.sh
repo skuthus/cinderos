@@ -118,6 +118,11 @@ fi
 # Always cache onto persistent /var/local/crosspoint/ (native ext3, survives reboots)
 # when >=15 MB free, or /var/tmp/ otherwise, so RUNBIN stays runnable while /mnt/us is
 # exported over USB and cold boots demand-page straight from ext3.
+# Fast inode-only file size helper (avoids reading 10+ MB via `wc -c` on slow vfat).
+file_size_bytes() {
+  stat -c %s "$1" 2>/dev/null || ls -ln "$1" 2>/dev/null | awk '{print $5+0}' || echo 0
+}
+
 prepare_bin() {
   RUNBIN="$BIN"
   _cache_bin="/var/tmp/$BIN_NAME"
@@ -125,7 +130,7 @@ prepare_bin() {
   _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
   _vl_existing=0
   if [ -f "$_vl_bin" ]; then
-    _vl_existing="$(wc -c < "$_vl_bin" 2>/dev/null || echo 0)"
+    _vl_existing="$(file_size_bytes "$_vl_bin")"
     _vl_existing=$(( _vl_existing / 1024 ))
   fi
   if [ -w /var/local ] && [ "$(( ${_vl_free:-0} + ${_vl_existing:-0} ))" -ge 14336 ] 2>/dev/null; then
@@ -133,8 +138,8 @@ prepare_bin() {
   fi
   _need_copy=1
   if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
-    _src_sz="$(wc -c < "$BIN" 2>/dev/null || echo 0)"
-    _dst_sz="$(wc -c < "$_cache_bin" 2>/dev/null || echo 1)"
+    _src_sz="$(file_size_bytes "$BIN")"
+    _dst_sz="$(file_size_bytes "$_cache_bin")"
     if [ "$_src_sz" = "$_dst_sz" ] && [ "$_src_sz" != "0" ]; then
       _need_copy=0
     fi
@@ -600,23 +605,22 @@ do_usb_drive_mode() {
         eips 4 20 "USB CONNECTED - Safely eject when done." 2>/dev/null || true
       fi
 
-      # Wait until host safely ejects and volumd remounts /mnt/us
+      # Wait until host safely ejects and volumd remounts /mnt/us (fast 250ms poll)
       while true; do
         DM="$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null || echo 0)"
         UA="$(lipc-get-prop com.lab126.volumd userstoreIsAvailable 2>/dev/null || echo 0)"
         if [ "$DM" = "0" ] && [ "$UA" = "1" ] && [ -f "$BIN" ]; then
           break
         fi
-        sleep 1
+        usleep 250000 2>/dev/null || sleep 1
       done
       usblog "USB ejected and /mnt/us remounted"
-      sleep 1
     else
       usblog "USB drive mode timed out without entering drive mode"
     fi
   else
     usblog "volumd or lipc unavailable"
-    sleep 2
+    sleep 1
   fi
 
   # Pause volumd again before returning to CrossPoint
@@ -626,6 +630,9 @@ do_usb_drive_mode() {
 
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
   prepare_bin
+
+  # Skip the redundant boot splash when resuming directly from USB Drive Mode
+  export CROSSPOINT_K3_SKIP_SPLASH=1
 
   if [ -f "$USBLOG" ] && [ -d "$EXTDIR" ]; then
     cp -f "$USBLOG" "$EXTDIR/usb.log" 2>/dev/null || true

@@ -439,7 +439,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
 
   int progress = 0;
   for (size_t idx = 0; idx < recentBooks.size(); ++idx) {
-    if (editorial && idx > 0 && !isDxg) {
+    if (editorial && idx > 0) {
       progress++;
       continue;
     }
@@ -1202,17 +1202,14 @@ void HomeActivity::render(RenderLock&&) {
       }
     }
 
-    // ---- 5. In Progress Band (fills naturally down to the Bottom Bar) ----
+    // ---- 5. In Progress Band (unified clean editorial list on both K3 and DXG) ----
     if (bookCount > 1 && alsoLay.maxRows > 0) {
       renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
 
       const int listTop = alsoLay.listTop;
       const int alsoCount = bookCount - 1;
-      const bool showMiniCover = isDxg;
       const int rowH = alsoLay.rowH;
-      const int miniH = std::min(cinderMiniCoverHeight(pageHeight), rowH - 16);
-      const int miniW = std::max(28, (miniH * 67) / 100);
 
       for (int r = 0; r < alsoCount; ++r) {
         const int bookIdx = r + 1;
@@ -1225,13 +1222,6 @@ void HomeActivity::render(RenderLock&&) {
           renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 2, true);
         }
 
-        const int cx = leftX + (isDxg ? 18 : 14);
-        if (showMiniCover) {
-          const int cy = ry + (rowH - 2 - miniH) / 2;
-          drawEditorialCoverSlot(renderer, recentBooks[bookIdx], Rect{cx, cy, miniW, miniH},
-                                 cinderMiniCoverHeight(pageHeight), false);
-        }
-
         // Right-aligned % complete
         int pct = (bookIdx < static_cast<int>(gCinderHome.recentProgress.size())) ? gCinderHome.recentProgress[bookIdx]
                                                                                  : -1;
@@ -1242,10 +1232,10 @@ void HomeActivity::render(RenderLock&&) {
           std::snprintf(pctBuf, sizeof(pctBuf), "New");
         }
         const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctBuf);
-        renderer.drawText(SMALL_FONT_ID, rightX - pctW - (isDxg ? 12 : 8), ry + (rowH - smallLH) / 2, pctBuf);
+        renderer.drawText(SMALL_FONT_ID, rightX - pctW - (isDxg ? 14 : 8), ry + (rowH - smallLH) / 2, pctBuf);
 
         // Title + italic author
-        const int tx = showMiniCover ? (cx + miniW + 18) : (leftX + 16);
+        const int tx = leftX + (isDxg ? 20 : 16);
         const int maxTextW = std::max(40, rightX - pctW - (isDxg ? 28 : 20) - tx);
         const int blockH = ui10LH + (recentBooks[bookIdx].author.empty() ? 0 : (smallLH + 4));
         const int ty = ry + std::max(4, (rowH - 2 - blockH) / 2);
@@ -1261,9 +1251,14 @@ void HomeActivity::render(RenderLock&&) {
         }
 
         if (r + 1 < alsoCount) {
-          renderer.drawLine(showMiniCover ? (leftX + 18) : leftX, ry + rowH - 1, rightX, ry + rowH - 1, true);
+          renderer.drawLine(leftX, ry + rowH - 1, rightX, ry + rowH - 1, true);
         }
       }
+    } else if (bookCount == 1 && alsoLay.maxRows > 0) {
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.listTop + (isDxg ? 10 : 6),
+                        "Open another book from Library to track it here.", true, EpdFontFamily::ITALIC);
     }
 
     renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH

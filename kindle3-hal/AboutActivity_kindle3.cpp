@@ -169,39 +169,6 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
-// Draw a crisp geometric Cinder emblem (open book + rising ember diamond).
-void drawCinderEmblem(const GfxRenderer& renderer, int x, int y, int w, int h) {
-  const int cx = x + w / 2;
-
-  const int flameTop = y + h / 10;
-  const int flameMidY = y + (h * 44) / 100;
-  const int flameBotY = y + (h * 66) / 100;
-  const int flameHalfW = (w * 28) / 100;
-
-  const int outerX[4] = {cx, cx + flameHalfW, cx, cx - flameHalfW};
-  const int outerY[4] = {flameTop, flameMidY, flameBotY, flameMidY};
-  renderer.fillPolygon(outerX, outerY, 4, true);
-
-  const int inTop = y + (h * 26) / 100;
-  const int inMidY = y + (h * 46) / 100;
-  const int inBotY = y + (h * 58) / 100;
-  const int inHalfW = (w * 12) / 100;
-  const int innerX[4] = {cx, cx + inHalfW, cx, cx - inHalfW};
-  const int innerY[4] = {inTop, inMidY, inBotY, inMidY};
-  renderer.fillPolygon(innerX, innerY, 4, false);
-
-  const int bookTop = y + (h * 72) / 100;
-  const int bookBot = y + (h * 84) / 100;
-  const int bookHalfW = (w * 38) / 100;
-  renderer.drawLine(cx, bookTop + 4, cx - bookHalfW, bookTop, 2, true);
-  renderer.drawLine(cx, bookTop + 4, cx + bookHalfW, bookTop, 2, true);
-  renderer.drawLine(cx, bookBot, cx - bookHalfW, bookBot - 4, 2, true);
-  renderer.drawLine(cx, bookBot, cx + bookHalfW, bookBot - 4, 2, true);
-  renderer.drawLine(cx - bookHalfW, bookTop, cx - bookHalfW, bookBot - 4, 2, true);
-  renderer.drawLine(cx + bookHalfW, bookTop, cx + bookHalfW, bookBot - 4, 2, true);
-  renderer.drawLine(cx, bookTop + 4, cx, bookBot, 2, true);
-}
-
 int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 10 : 8; }
 
 }  // namespace
@@ -340,34 +307,13 @@ void AboutActivity::renderAbout(const Rect& content, int pageWidth, int pageHeig
     y += ui10LH + 2;
   }
 
-  y += isLarge ? 16 : 10;
+  y += isLarge ? 14 : 9;
   renderer.drawLine(leftX, y, rightX, y, true);
   y += isLarge ? 14 : 9;
 
-  struct InfoRow {
-    const char* key;
-    const std::string* val;
-  };
-  const InfoRow osRows[4] = {
-      {"Device Name", &info_.deviceName},
-      {"Hardware", &info_.modelName},
-      {"UI Typeface", &info_.uiFontLine},
-      {"Reading Log", &info_.readingLine},
-  };
-  const int rowStep = ui10LH + (isLarge ? 13 : 8);
-  for (const auto& r : osRows) {
-    renderer.drawText(UI_10_FONT_ID, leftX, y, r.key, true, EpdFontFamily::BOLD);
-    const int kw = renderer.getTextWidth(UI_10_FONT_ID, r.key, EpdFontFamily::BOLD);
-    const int maxValW = std::max(60, innerW - kw - 20);
-    const auto vStr = renderer.truncatedText(UI_10_FONT_ID, r.val->c_str(), maxValW, EpdFontFamily::REGULAR);
-    const int vw = renderer.getTextWidth(UI_10_FONT_ID, vStr.c_str());
-    renderer.drawText(UI_10_FONT_ID, rightX - vw, y, vStr.c_str());
-    y += rowStep;
-  }
-
   // ---- 2. Bottom Interactive Row: Acknowledgements & Licenses ----
-  const int marginBot = isLarge ? 24 : 14;
-  const int licRowH = ui10LH + (isLarge ? 28 : 20);
+  const int marginBot = isLarge ? 22 : 12;
+  const int licRowH = ui10LH + (isLarge ? 26 : 18);
   const int licRowY = content.y + content.height - marginBot - licRowH;
 
   renderer.drawRect(leftX, licRowY, innerW, licRowH, true);
@@ -380,66 +326,53 @@ void AboutActivity::renderAbout(const Rect& content, int pageWidth, int pageHeig
   renderer.drawText(SMALL_FONT_ID, rightX - openW - (isLarge ? 18 : 12),
                     licRowY + std::max(0, (licRowH - smallLH) / 2), openLbl);
 
-  // ---- 3. Clean Editorial System Information Section ----
-  const int sysTop = y + (isLarge ? 14 : 8);
-  const int sysBot = licRowY - (isLarge ? 20 : 12);
-  const int sysH = sysBot - sysTop;
+  // ---- 3. Unified Editorial System & Device Info List (single page, zero redundancy) ----
+  struct InfoRow {
+    const char* key;
+    const std::string* val;
+  };
+  const InfoRow rows[] = {
+      {"Device Name", &info_.deviceName},
+      {"Hardware", &info_.modelName},
+      {"Display", &info_.displayLine},
+      {"Processor", &info_.cpuLine},
+      {"Kernel", &info_.kernelLine},
+      {"Memory", &info_.memoryLine},
+      {"Storage", &info_.storageLine},
+      {"Uptime", &info_.uptimeLine},
+      {"Battery", &info_.batteryLine},
+      {"UI Typeface", &info_.uiFontLine},
+      {"Reading Log", &info_.readingLine},
+  };
+  constexpr int kRowCount = static_cast<int>(sizeof(rows) / sizeof(rows[0]));
 
-  if (sysH >= 150) {
-    renderer.drawLine(leftX, sysTop, rightX, sysTop, true);
-    const int kickY = sysTop + (isLarge ? 14 : 9);
-    renderer.drawText(SMALL_FONT_ID, leftX, kickY, "SYSTEM  INFORMATION", true, EpdFontFamily::REGULAR,
-                      BidiUtils::BidiBaseDir::AUTO, 1);
+  const int listBot = licRowY - (isLarge ? 18 : 12);
+  const int availH = std::max(0, listBot - y);
+  const int rowFontId = isLarge ? UI_10_FONT_ID : SMALL_FONT_ID;
+  const int rowLH = isLarge ? ui10LH : smallLH;
+  const int naturalStep = rowLH + (isLarge ? 22 : 16);
+  const int fittedStep = (kRowCount > 0 && availH > rowLH) ? (availH / kRowCount) : naturalStep;
+  const int rowStep = std::max(rowLH + 6, std::min(naturalStep, fittedStep));
 
-    const int bodyY = kickY + smallLH + (isLarge ? 16 : 10);
-    const int bodyH = sysBot - bodyY;
+  for (int i = 0; i < kRowCount; ++i) {
+    if (y + rowLH > listBot) break;
+    const auto& r = rows[i];
+    renderer.drawText(rowFontId, leftX, y, r.key, true, EpdFontFamily::BOLD);
+    const int kw = renderer.getTextWidth(rowFontId, r.key, EpdFontFamily::BOLD);
+    const int maxValW = std::max(60, innerW - kw - 18);
+    const auto vStr = renderer.truncatedText(rowFontId, r.val->c_str(), maxValW, EpdFontFamily::REGULAR);
+    const int vw = renderer.getTextWidth(rowFontId, vStr.c_str(), EpdFontFamily::REGULAR);
+    renderer.drawText(rowFontId, rightX - vw, y, vStr.c_str());
 
-    // Right: clean generously-spaced spec table (compute its height first so emblem + divider align cleanly)
-    const int artW = isLarge ? 156 : 106;
-    const int artX = leftX + (isLarge ? 8 : 2);
-    const int divX = artX + artW + (isLarge ? 18 : 10);
-    const int specX = divX + (isLarge ? 22 : 14);
-    const int specW = rightX - specX;
-
-    struct SpecLine {
-      const char* k;
-      const std::string* v;
-    };
-    const SpecLine specs[] = {
-        {"OS", &info_.osLine},           {"Host", &info_.modelName},     {"Kernel", &info_.kernelLine},
-        {"CPU", &info_.cpuLine},         {"Display", &info_.displayLine}, {"Memory", &info_.memoryLine},
-        {"Storage", &info_.storageLine}, {"Uptime", &info_.uptimeLine},  {"Battery", &info_.batteryLine},
-    };
-
-    // Measure widest key label and add generous spacing so keys never crowd values.
-    int maxKeyW = 0;
-    for (const auto& sp : specs) {
-      maxKeyW = std::max(maxKeyW, renderer.getTextWidth(SMALL_FONT_ID, sp.k, EpdFontFamily::BOLD));
+    if (i + 1 < kRowCount) {
+      const int ruleY = y + rowLH + std::max(2, (rowStep - rowLH) / 2);
+      if (ruleY < listBot) {
+        for (int dx = leftX; dx <= rightX; dx += 6) {
+          renderer.drawPixel(dx, ruleY, true);
+        }
+      }
     }
-    const int keyColW = maxKeyW + (isLarge ? 30 : 22);
-    const int valMaxW = std::max(40, specW - keyColW);
-
-    const int count = static_cast<int>(sizeof(specs) / sizeof(specs[0]));
-    const int naturalStep = smallLH + (isLarge ? 12 : 7);
-    const int fittedStep = (count > 0 && bodyH > smallLH) ? std::min(naturalStep, bodyH / count) : naturalStep;
-    const int lineStep = std::max(smallLH + 2, fittedStep);
-
-    int sy = bodyY;
-    int drawnCount = 0;
-    for (const auto& sp : specs) {
-      if (sy + smallLH > sysBot) break;
-      renderer.drawText(SMALL_FONT_ID, specX, sy, sp.k, true, EpdFontFamily::BOLD);
-      const auto vStr = renderer.truncatedText(SMALL_FONT_ID, sp.v->c_str(), valMaxW, EpdFontFamily::REGULAR);
-      renderer.drawText(SMALL_FONT_ID, specX + keyColW, sy, vStr.c_str());
-      sy += lineStep;
-      ++drawnCount;
-    }
-
-    const int specsBlockH = (drawnCount > 0) ? ((drawnCount - 1) * lineStep + smallLH) : bodyH;
-    const int artH = std::min(specsBlockH, isLarge ? 188 : 132);
-    const int artY = bodyY + std::max(0, (specsBlockH - artH) / 2);
-    drawCinderEmblem(renderer, artX, artY, artW, artH);
-    renderer.drawLine(divX, bodyY, divX, bodyY + specsBlockH, true);
+    y += rowStep;
   }
 }
 

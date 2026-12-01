@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "HalDisplay.h"
+#include "Kindle3ClipNoteIntent.h"
 #include "KindleKeyboardInput.h"
 #include "KindleUiFontSize.h"
 #include "KindleUsbScreen.h"
@@ -356,6 +357,18 @@ void handleKindleKey(uint16_t code, int32_t value) {
     if (symHeld) symUsedAsChord = true;
     kindle3::display::forceFullRefresh();
     return;
+  }
+
+  // Reader 1-key shortcuts outside text entry: H = Page Highlights / Highlight, N = Quick Note.
+  if (down && !textActive && !altHeld && !shiftHeld && !symHeld) {
+    if (code == 35) {  // H
+      kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Highlights);
+      return;
+    }
+    if (code == 49) {  // N
+      kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Note);
+      return;
+    }
   }
 
   // Screenshot chord: Shift+Space anywhere (saves 16-level grayscale BMP to /screenshots/).
