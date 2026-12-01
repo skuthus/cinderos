@@ -126,6 +126,21 @@ inline void writeIfChanged(const std::string& fullPath, const std::string& conte
   }
 }
 
+inline void writeIndented(std::ostringstream& out, const char* firstPrefix, const char* contPrefix,
+                          const std::string& text) {
+  size_t pos = 0;
+  bool first = true;
+  while (pos <= text.size()) {
+    const size_t nl = text.find('\n', pos);
+    const bool hasNl = (nl != std::string::npos);
+    const std::string line = hasNl ? text.substr(pos, nl - pos) : text.substr(pos);
+    out << (first ? firstPrefix : contPrefix) << line << "\n";
+    first = false;
+    if (!hasNl) break;
+    pos = nl + 1;
+  }
+}
+
 struct BookBundle {
   std::string title;
   std::string author;
@@ -356,7 +371,7 @@ inline void syncAllToNotesFolder() {
         const auto qnIt = quoteNotes.find(detail::normalizeQuoteKey(q.first));
         if (qnIt != quoteNotes.end()) {
           for (const auto& nt : qnIt->second) {
-            out << "  Note: " << nt << "\n";
+            detail::writeIndented(out, "  Note: ", "        ", nt);
           }
         }
         out << "\n";
@@ -365,7 +380,7 @@ inline void syncAllToNotesFolder() {
     if (!b.notes.empty()) {
       out << "NOTES\n----------------------------------------\n";
       for (const auto& n : b.notes) {
-        out << "- " << n.first << "\n";
+        detail::writeIndented(out, "- ", "  ", n.first);
         if (!n.second.empty()) out << "  [" << n.second << "]\n";
         out << "\n";
       }
@@ -384,7 +399,7 @@ inline void syncAllToNotesFolder() {
     std::ostringstream out;
     out << "General Notes\n========================================\n\n";
     for (const auto& n : generalNotes) {
-      out << "- " << n.first << "\n";
+      detail::writeIndented(out, "- ", "  ", n.first);
       if (!n.second.empty()) out << "  [" << n.second << "]\n";
       out << "\n";
     }

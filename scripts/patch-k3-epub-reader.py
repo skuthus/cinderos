@@ -32,13 +32,13 @@ def main() -> None:
         '#include "EpubReaderActivity.h"',
         '#include "EpubReaderActivity.h"\n'
         '#include "EpubReaderUtils.h"\n'
-        '#include "activities/util/ConfirmationActivity.h"\n'
-        '#include "activities/util/KeyboardEntryActivity.h"\n'
+        '#include "Kindle3ClipNoteIntent.h"\n'
         '#include "Kindle3NotesExport.h"\n'
         '#include "Kindle3PageCache.h"\n'
         '#include "Kindle3ReaderJump.h"\n'
         '#include "Kindle3ReadingStats.h"\n'
         '#include "Kindle3TextTone.h"\n'
+        '#include "NoteEditorActivity.h"\n'
         '#include <HalPowerManager.h>\n'
         '#include <ctime>\n'
         '#include <fcntl.h>\n'
@@ -150,6 +150,7 @@ def main() -> None:
     s = replace_once(
         s,
         '  loadLinkStack();\n',
+        '  kindle3::clip_note_intent::setActiveReaderBook(epub->getPath(), epub->getTitle());\n'
         '  {\n'
         '    kindle3::reader_jump::PendingJump pendingJump{};\n'
         '    if (kindle3::reader_jump::consumePending(epub->getPath(), pendingJump) &&\n'
@@ -174,7 +175,7 @@ def main() -> None:
         "notebook pending exact-page jump in loadBook",
     )
 
-    # 1b3. Offer to attach a reading note right after highlighting selected text in the reader
+    # 1b3. Open multi-line Editorial Notepad right after highlighting if user chose "Highlight & Add Note"
     s = replace_once(
         s,
         '    bool exported = false;\n'
@@ -189,41 +190,34 @@ def main() -> None:
         '    clippingMessageTime = millis();\n'
         '    requestUpdate();',
         '    bool exported = false;\n'
+        '    const bool wantNote = kindle3::clip_note_intent::consumeAddNoteAfterClip();\n'
         '    if (addResult == ClippingStore::AddResult::Added) {\n'
         '      exported = ClippingsManager::saveClipping(bookTitle, author, chapterTitle, startPage + 1, clipping.text);\n'
+        '      kindle3::page_cache::invalidate();\n'
         '      kindle3::notes_export::syncAllToNotesFolder();\n'
-        '      const std::string savedPath = epub ? epub->getPath() : std::string{};\n'
-        '      const std::string savedTitle = bookTitle;\n'
-        '      const std::string savedQuote = clipping.text;\n'
-        '      auto prompt = makeUniqueNoThrow<ConfirmationActivity>(\n'
-        '          renderer, mappedInput, "Highlight Saved", "Add a note to this highlight?", "Done", "Add Note");\n'
-        '      if (prompt) {\n'
-        '        startActivityForResult(std::move(prompt), [this, savedPath, savedTitle, savedQuote, exported](\n'
-        '                                                      const ActivityResult& promptRes) {\n'
-        '          if (!promptRes.isCancelled) {\n'
-        '            auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(\n'
-        '                renderer, mappedInput, "Add Note to Highlight", "", 240, InputType::Text);\n'
-        '            if (kb) {\n'
-        '              startActivityForResult(std::move(kb), [this, savedPath, savedTitle, savedQuote](\n'
-        '                                                        const ActivityResult& kbRes) {\n'
-        '                if (!kbRes.isCancelled) {\n'
-        '                  const std::string nt = std::get<KeyboardResult>(kbRes.data).text;\n'
-        '                  if (!nt.empty()) {\n'
-        '                    kindle3::notes::addNote(savedPath, savedTitle, nt, savedQuote);\n'
-        '                    kindle3::notes_export::syncAllToNotesFolder();\n'
-        '                  }\n'
-        '                }\n'
-        '                requestUpdate();\n'
-        '              });\n'
-        '              return;\n'
+        '      if (wantNote) {\n'
+        '        const std::string savedPath = epub ? epub->getPath() : std::string{};\n'
+        '        const std::string savedTitle = bookTitle;\n'
+        '        const std::string savedQuote = clipping.text;\n'
+        '        auto ed = makeUniqueNoThrow<NoteEditorActivity>(\n'
+        '            renderer, mappedInput, "Highlight Note", "", savedTitle, savedQuote);\n'
+        '        if (ed) {\n'
+        '          startActivityForResult(std::move(ed), [this, savedPath, savedTitle, savedQuote, exported](\n'
+        '                                                    const ActivityResult& edRes) {\n'
+        '            if (!edRes.isCancelled) {\n'
+        '              const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n'
+        '              if (!nt.empty()) {\n'
+        '                kindle3::notes::addNote(savedPath, savedTitle, nt, savedQuote);\n'
+        '                kindle3::notes_export::syncAllToNotesFolder();\n'
+        '              }\n'
         '            }\n'
-        '          }\n'
-        '          clippingMessage = exported ? StrId::STR_CLIPPING_SAVED : StrId::STR_CLIPPING_EXPORT_FAILED;\n'
-        '          showClippingMessage = true;\n'
-        '          clippingMessageTime = millis();\n'
-        '          requestUpdate();\n'
-        '        });\n'
-        '        return;\n'
+        '            clippingMessage = exported ? StrId::STR_CLIPPING_SAVED : StrId::STR_CLIPPING_EXPORT_FAILED;\n'
+        '            showClippingMessage = true;\n'
+        '            clippingMessageTime = millis();\n'
+        '            requestUpdate();\n'
+        '          });\n'
+        '          return;\n'
+        '        }\n'
         '      }\n'
         '    }\n'
         '    clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_CLIPPING_LIMIT_REACHED\n'
@@ -233,7 +227,7 @@ def main() -> None:
         '    showClippingMessage = true;\n'
         '    clippingMessageTime = millis();\n'
         '    requestUpdate();',
-        "prompt to attach note after highlight",
+        "open notepad after Highlight & Add Note",
     )
 
     # 1c. Cancel any in-flight next-chapter prebuild before opening TOC or jumping chapters
@@ -261,6 +255,7 @@ def main() -> None:
         "  gK3Progress.flush();\n"
         "  kindle3::reading_stats::onReaderExit();\n"
         "  kindle3::notes_export::syncAllToNotesFolder();\n"
+        "  kindle3::clip_note_intent::clearActiveReaderBook();\n"
         "  gK3Progress.epub = nullptr;\n"
         "  kindle3::progress::registerFlushCallback(nullptr);\n"
         "  ImageBlock::setExtractor(nullptr, nullptr);",

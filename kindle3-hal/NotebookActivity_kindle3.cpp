@@ -25,9 +25,9 @@
 #include "Kindle3NotesExport.h"
 #include "Kindle3ReaderJump.h"
 #include "MappedInputManager.h"
+#include "NoteEditorActivity.h"
 #include "RecentBooksStore.h"
 #include "activities/ActivityManager.h"
-#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookmarkFile.h"
@@ -41,6 +41,31 @@ std::string sdRoot() {
   if (const char* p = std::getenv("CROSSPOINT_SIM_SD"); p && *p) return std::string(p);
   if (const char* p = std::getenv("CROSSPOINT_STORAGE_ROOT"); p && *p) return std::string(p);
   return "/mnt/us";
+}
+
+std::vector<std::string> wrapParagraphs(const GfxRenderer& renderer, const int fontId, const std::string& text,
+                                        const int maxWidth, const int maxLines,
+                                        const EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+  std::vector<std::string> out;
+  if (maxLines <= 0) return out;
+  size_t pos = 0;
+  while (pos <= text.size() && static_cast<int>(out.size()) < maxLines) {
+    const size_t nl = text.find('\n', pos);
+    const bool hasNl = (nl != std::string::npos);
+    const std::string para = hasNl ? text.substr(pos, nl - pos) : text.substr(pos);
+    const int rem = maxLines - static_cast<int>(out.size());
+    if (para.empty()) {
+      out.emplace_back();
+    } else {
+      auto wrapped = renderer.wrappedText(fontId, para.c_str(), maxWidth, rem, style);
+      for (auto& l : wrapped) {
+        if (static_cast<int>(out.size()) < maxLines) out.push_back(std::move(l));
+      }
+    }
+    if (!hasNl) break;
+    pos = nl + 1;
+  }
+  return out;
 }
 
 std::string trimCopy(const std::string& s) {
@@ -386,13 +411,9 @@ void NotebookActivity::clampSelection(int pageHeight) {
 }
 
 void NotebookActivity::openNewNoteKeyboard() {
-  std::string title = "New Note";
-  if (!activeBookTitle_.empty()) {
-    title = "Note: " + activeBookTitle_;
-  }
-  auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, title, "", 240, InputType::Text);
-  if (!kb) return;
-  startActivityForResult(std::move(kb), [this](const ActivityResult& res) {
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "New Note", "", activeBookTitle_, "");
+  if (!ed) return;
+  startActivityForResult(std::move(ed), [this](const ActivityResult& res) {
     if (!res.isCancelled) {
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
@@ -408,9 +429,10 @@ void NotebookActivity::openNewNoteKeyboard() {
 
 void NotebookActivity::openEditNoteKeyboard(const kindle3::notes::NoteEntry& note) {
   const uint64_t noteId = note.id;
-  auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, "Edit Note", note.text, 240, InputType::Text);
-  if (!kb) return;
-  startActivityForResult(std::move(kb), [this, noteId](const ActivityResult& res) {
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "Edit Note", note.text, note.bookTitle,
+                                                  note.quoteText);
+  if (!ed) return;
+  startActivityForResult(std::move(ed), [this, noteId](const ActivityResult& res) {
     if (!res.isCancelled) {
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
@@ -431,11 +453,11 @@ void NotebookActivity::openQuoteNoteKeyboard(const QuoteRow& quote) {
   const std::string bTitle = quote.bookTitle;
   const std::string qText = quote.text;
 
-  auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput,
-                                                     hasExisting ? "Edit Highlight Note" : "Add Note to Highlight",
-                                                     hasExisting ? existing.text : "", 240, InputType::Text);
-  if (!kb) return;
-  startActivityForResult(std::move(kb), [this, hasExisting, existingId, bPath, bTitle, qText](const ActivityResult& res) {
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput,
+                                                  hasExisting ? "Edit Highlight Note" : "Highlight Note",
+                                                  hasExisting ? existing.text : "", bTitle, qText);
+  if (!ed) return;
+  startActivityForResult(std::move(ed), [this, hasExisting, existingId, bPath, bTitle, qText](const ActivityResult& res) {
     if (!res.isCancelled) {
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
@@ -860,7 +882,11 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
           const int blockH = ui10LH + smallLH + 4;
           const int ty = ry + std::max(4, (rowH - 4 - blockH) / 2);
           const auto style = focused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-          const auto lbl = renderer.truncatedText(UI_10_FONT_ID, note.text.c_str(), maxW, style);
+          std::string oneLine = note.text;
+          for (char& ch : oneLine) {
+            if (ch == '\n' || ch == '\r') ch = ' ';
+          }
+          const auto lbl = renderer.truncatedText(UI_10_FONT_ID, oneLine.c_str(), maxW, style);
           const std::string subRaw = note.bookTitle.empty() ? "General" : note.bookTitle;
           const auto sub = renderer.truncatedText(SMALL_FONT_ID, subRaw.c_str(), maxW, EpdFontFamily::ITALIC);
           renderer.drawText(UI_10_FONT_ID, tx, ty, lbl.c_str(), true, style);
@@ -955,10 +981,9 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
       renderer.drawText(SMALL_FONT_ID, leftX, y, "NOTE", true, EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
       y += smallLH + (isDxg ? 8 : 5);
       const int maxNoteLines = std::max(1, (btnY - y - 10) / (ui10LH + 4));
-      const auto noteLines =
-          renderer.wrappedText(UI_10_FONT_ID, attachedNote.text.c_str(), innerW, maxNoteLines, EpdFontFamily::REGULAR);
+      const auto noteLines = wrapParagraphs(renderer, UI_10_FONT_ID, attachedNote.text, innerW, maxNoteLines);
       for (const auto& nl : noteLines) {
-        renderer.drawText(UI_10_FONT_ID, leftX, y, nl.c_str());
+        if (!nl.empty()) renderer.drawText(UI_10_FONT_ID, leftX, y, nl.c_str());
         y += ui10LH + 4;
       }
     }
@@ -1029,9 +1054,9 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
     }
 
     const int maxLines = std::max(3, (footTop - y - 16) / (ui10LH + 6));
-    const auto lines = renderer.wrappedText(UI_10_FONT_ID, note.text.c_str(), innerW, maxLines, EpdFontFamily::REGULAR);
+    const auto lines = wrapParagraphs(renderer, UI_10_FONT_ID, note.text, innerW, maxLines);
     for (const auto& l : lines) {
-      renderer.drawText(UI_10_FONT_ID, leftX, y, l.c_str());
+      if (!l.empty()) renderer.drawText(UI_10_FONT_ID, leftX, y, l.c_str());
       y += ui10LH + 6;
     }
 
