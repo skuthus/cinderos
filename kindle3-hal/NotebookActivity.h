@@ -30,8 +30,14 @@ class NotebookActivity final : public Activity {
   struct BookmarkRow {
     std::string bookPath;
     std::string bookTitle;
-    std::string label;
+    std::string chapterTitle;
+    std::string pageLabel;
     int percent = 0;
+    int spineIndex = -1;
+    int page = 0;
+    int totalPages = 0;
+    bool hasVisibleTextOffset = false;
+    uint32_t visibleTextOffset = 0;
   };
 
   struct QuoteRow {
@@ -40,6 +46,11 @@ class NotebookActivity final : public Activity {
     std::string bookAuthor;
     std::string chapter;
     std::string text;
+    int spineIndex = -1;
+    int page = 0;
+    int totalPages = 0;
+    bool hasVisibleTextOffset = false;
+    uint32_t visibleTextOffset = 0;
   };
 
   Tab activeTab_ = Tab::Bookmarks;
@@ -57,6 +68,7 @@ class NotebookActivity final : public Activity {
   bool inDetail_ = false;
   bool showingQr_ = false;
   int detailIndex_ = -1;
+  int detailBtn_ = 0;  // Quote detail action: 0 = Go to Page, 1 = Share QR
   bool deleteConfirm_ = false;
   std::string qrPayload_;
   std::string qrHeading_;

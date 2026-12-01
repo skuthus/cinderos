@@ -313,7 +313,7 @@ int HomeActivity::getMenuItemCount() const {
   if (useCinderEditorialHome(coverGridUi)) {
     const int shownBooks = cinderVisibleBookCount(renderer, static_cast<int>(recentBooks.size()));
     const auto nav = buildCinderBottomNav(slotItem());
-    return shownBooks + static_cast<int>(nav.size());
+    return shownBooks + 1 + static_cast<int>(nav.size());  // +1 for interactive Ledger band
   }
   int count = 4;  // File Browser, Library, File transfer, Settings
   if (!recentBooks.empty()) {
@@ -546,10 +546,14 @@ void HomeActivity::onEnter() {
 
   const auto base = static_cast<int>(recentBooks.size());
   if (editorial) {
+    const int shownBooks = cinderVisibleBookCount(renderer, base);
+    const int navBase = shownBooks + 1;
     const auto nav = buildCinderBottomNav(slotItem());
-    selectorIndex = (initialMenuItem == HomeMenuItem::NONE)
-                        ? 0
-                        : base + cinderMenuItemToNavIndex(initialMenuItem, nav);
+    if (initialMenuItem == HomeMenuItem::NONE) {
+      selectorIndex = (shownBooks > 0) ? 0 : navBase;
+    } else {
+      selectorIndex = navBase + cinderMenuItemToNavIndex(initialMenuItem, nav);
+    }
   } else {
     selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
   }
@@ -599,18 +603,33 @@ void HomeActivity::loop() {
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
-  // ---- Cinder Editorial Home: intuitive 2D D-pad (Up/Down books<->bar, Left/Right bottom bar) ----
+  // ---- Cinder Editorial Home: intuitive 2D D-pad (Hero -> Ledger -> In Progress -> Bottom Bar) ----
   if (useCinderEditorialHome(coverGridUi)) {
     const int bookCount = cinderVisibleBookCount(renderer, static_cast<int>(recentBooks.size()));
+    const int ledgerIdx = (bookCount > 0) ? 1 : 0;
+    const int navBase = bookCount + 1;
     const auto nav = buildCinderBottomNav(slotItem());
     const int navCount = static_cast<int>(nav.size());
 
-    auto activateCinderSelection = [this, bookCount, &nav] {
-      if (selectorIndex < bookCount) {
-        onRecentBookSelected(recentBooks[selectorIndex].path);
+    auto activateCinderSelection = [this, bookCount, ledgerIdx, navBase, &nav] {
+      if (selectorIndex == ledgerIdx) {
+        kindle3::reading_stats::cyclePeriod(+1);
+        gCinderHome.stats = kindle3::reading_stats::getSummary();
+        requestUpdate();
         return;
       }
-      const int navIdx = selectorIndex - bookCount;
+      if (bookCount > 0 && selectorIndex == 0) {
+        onRecentBookSelected(recentBooks[0].path);
+        return;
+      }
+      if (bookCount > 1 && selectorIndex > ledgerIdx && selectorIndex < navBase) {
+        const int bookIdx = selectorIndex - 1;  // shift past Ledger slot
+        if (bookIdx >= 1 && bookIdx < bookCount) {
+          onRecentBookSelected(recentBooks[bookIdx].path);
+        }
+        return;
+      }
+      const int navIdx = selectorIndex - navBase;
       if (navIdx < 0 || navIdx >= static_cast<int>(nav.size())) return;
       if (nav[navIdx].isNotebook) {
         const std::string bPath = recentBooks.empty() ? std::string{} : recentBooks[0].path;
@@ -656,52 +675,60 @@ void HomeActivity::loop() {
       return;
     }
 
-    // Down: walk vertically Hero -> Also Reading -> Bottom Bar (Library); wrap from Bottom Bar -> Hero.
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [this, bookCount, navCount] {
-      if (bookCount == 0) {
-        selectorIndex = (selectorIndex + 1) % std::max(1, navCount);
-      } else if (selectorIndex < bookCount) {
-        selectorIndex += 1;  // bookCount lands on first bottom-bar tab (Library)
+    // Down: Hero -> Ledger -> In Progress -> Bottom Bar (Library); wrap from Bottom Bar -> top.
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [this, navBase] {
+      if (selectorIndex < navBase) {
+        selectorIndex += 1;  // navBase lands on first bottom-bar tab (Library)
       } else {
-        selectorIndex = 0;   // wrap back to Hero book
+        selectorIndex = 0;   // wrap back to top (Hero or Ledger)
       }
       requestUpdate();
     });
 
-    // Up: walk vertically Bottom Bar -> last Also Reading -> Hero; wrap from Hero -> Bottom Bar (Library).
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, bookCount, navCount] {
-      if (bookCount == 0) {
-        selectorIndex = (selectorIndex + std::max(1, navCount) - 1) % std::max(1, navCount);
-      } else if (selectorIndex == 0) {
-        selectorIndex = bookCount;  // jump to bottom bar (Library)
-      } else if (selectorIndex >= bookCount) {
-        selectorIndex = bookCount - 1;  // step up from any bottom tab to last book
+    // Up: Bottom Bar -> last In Progress / Ledger -> Hero; wrap from top -> Bottom Bar (Library).
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, navBase] {
+      if (selectorIndex == 0) {
+        selectorIndex = navBase;
+      } else if (selectorIndex >= navBase) {
+        selectorIndex = navBase - 1;
       } else {
         selectorIndex -= 1;
       }
       requestUpdate();
     });
 
-    // Right: cycle across Bottom Bar tabs (jumps into Bottom Bar if currently on a book).
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, bookCount, navCount] {
+    // Right: cycle Ledger period when Ledger focused, otherwise cycle Bottom Bar tabs.
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, ledgerIdx, navBase, navCount] {
+      if (selectorIndex == ledgerIdx) {
+        kindle3::reading_stats::cyclePeriod(+1);
+        gCinderHome.stats = kindle3::reading_stats::getSummary();
+        requestUpdate();
+        return;
+      }
       if (navCount <= 0) return;
-      if (selectorIndex < bookCount) {
-        selectorIndex = bookCount;
+      if (selectorIndex < navBase) {
+        selectorIndex = navBase;
       } else {
-        const int navIdx = (selectorIndex - bookCount + 1) % navCount;
-        selectorIndex = bookCount + navIdx;
+        const int navIdx = (selectorIndex - navBase + 1) % navCount;
+        selectorIndex = navBase + navIdx;
       }
       requestUpdate();
     });
 
-    // Left: cycle across Bottom Bar tabs backward (jumps to last tab if currently on a book).
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, bookCount, navCount] {
+    // Left: cycle Ledger period backward when Ledger focused, otherwise cycle Bottom Bar tabs backward.
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, ledgerIdx, navBase, navCount] {
+      if (selectorIndex == ledgerIdx) {
+        kindle3::reading_stats::cyclePeriod(-1);
+        gCinderHome.stats = kindle3::reading_stats::getSummary();
+        requestUpdate();
+        return;
+      }
       if (navCount <= 0) return;
-      if (selectorIndex < bookCount) {
-        selectorIndex = bookCount + navCount - 1;
+      if (selectorIndex < navBase) {
+        selectorIndex = navBase + navCount - 1;
       } else {
-        const int navIdx = (selectorIndex - bookCount + navCount - 1) % navCount;
-        selectorIndex = bookCount + navIdx;
+        const int navIdx = (selectorIndex - navBase + navCount - 1) % navCount;
+        selectorIndex = navBase + navIdx;
       }
       requestUpdate();
     });
@@ -1066,21 +1093,45 @@ void HomeActivity::render(RenderLock&&) {
                                        UITheme::TextVerticalAlignment::CENTER);
     }
 
-    // ---- 3. Reading Ledger Band ----
+    // ---- 3. Reading Ledger Band (selectable: Confirm / Left / Right cycles 7d / 30d / 1y / All Time) ----
+    const int ledgerIdx = (bookCount > 0) ? 1 : 0;
+    const int navBase = bookCount + 1;
+    const bool ledgerFocused = (selectorIndex == ledgerIdx);
     const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
     const int ledgerH = isDxg ? 132 : 98;
     const int ledgerBot = ledgerTop + ledgerH;
 
-    renderer.drawLine(leftX, ledgerTop, rightX, ledgerTop, true);
-    renderer.drawLine(leftX, ledgerBot, rightX, ledgerBot, true);
+    if (ledgerFocused) {
+      renderer.drawRect(leftX, ledgerTop, innerW, ledgerH, true);
+      renderer.fillRect(leftX, ledgerTop, isDxg ? 6 : 5, ledgerH, true);
+    } else {
+      renderer.drawLine(leftX, ledgerTop, rightX, ledgerTop, true);
+      renderer.drawLine(leftX, ledgerBot, rightX, ledgerBot, true);
+    }
 
     const int ledgerHeadY = ledgerTop + (isDxg ? 14 : 10);
-    renderer.drawText(SMALL_FONT_ID, leftX, ledgerHeadY, "LEDGER", true, EpdFontFamily::REGULAR,
-                      BidiUtils::BidiBaseDir::AUTO, 1);
-    const char* scopeLabel = gCinderHome.stats.showingAllTime ? "ALL  TIME" : "PAST  7  DAYS";
-    const int scopeW = renderer.getTextAdvanceX(SMALL_FONT_ID, scopeLabel, EpdFontFamily::REGULAR, 1);
-    renderer.drawText(SMALL_FONT_ID, rightX - scopeW, ledgerHeadY, scopeLabel, true, EpdFontFamily::REGULAR,
-                      BidiUtils::BidiBaseDir::AUTO, 1);
+    const int ledgerTitleX = ledgerFocused ? (leftX + (isDxg ? 18 : 14)) : leftX;
+    renderer.drawText(SMALL_FONT_ID, ledgerTitleX, ledgerHeadY, "LEDGER", true,
+                      ledgerFocused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, 1);
+
+    const char* scopeLabel = kindle3::reading_stats::periodLabel(gCinderHome.stats.activePeriod);
+    if (ledgerFocused) {
+      const std::string pillText = std::string("<  ") + scopeLabel + "  >";
+      const int pw = renderer.getTextAdvanceX(SMALL_FONT_ID, pillText.c_str(), EpdFontFamily::BOLD, 1);
+      const int padPillX = isDxg ? 12 : 8;
+      const int padPillY = isDxg ? 4 : 2;
+      const int boxW = pw + padPillX * 2;
+      const int boxH = smallLH + padPillY * 2;
+      const int boxX = rightX - boxW - (isDxg ? 14 : 10);
+      const int boxY = ledgerHeadY - padPillY;
+      renderer.fillRect(boxX, boxY, boxW, boxH, true);
+      renderer.drawText(SMALL_FONT_ID, boxX + padPillX, ledgerHeadY, pillText.c_str(), false, EpdFontFamily::BOLD,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+    } else {
+      const int scopeW = renderer.getTextAdvanceX(SMALL_FONT_ID, scopeLabel, EpdFontFamily::REGULAR, 1);
+      renderer.drawText(SMALL_FONT_ID, rightX - scopeW, ledgerHeadY, scopeLabel, true, EpdFontFamily::REGULAR,
+                        BidiUtils::BidiBaseDir::AUTO, 1);
+    }
 
     const std::string pagesVal = kindle3::reading_stats::formatCount(gCinderHome.stats.periodPages);
     const std::string timeVal = kindle3::reading_stats::formatDuration(gCinderHome.stats.periodSeconds);
@@ -1131,7 +1182,7 @@ void HomeActivity::render(RenderLock&&) {
 
     for (int i = 0; i < navCount; ++i) {
       const int tx = leftX + i * (tabW + navGap);
-      const bool active = (selectorIndex == bookCount + i);
+      const bool active = (selectorIndex == navBase + i);
       std::string lbl = nav[i].label;
       if (nav[i].showCount && gCinderHome.libraryBookCount > 0) {
         lbl += " (" + std::to_string(gCinderHome.libraryBookCount) + ")";
@@ -1168,7 +1219,7 @@ void HomeActivity::render(RenderLock&&) {
         const int ry = listTop + r * rowH;
         if (ry + rowH > alsoLay.navTop - 6) break;
 
-        const bool focused = (selectorIndex == bookIdx);
+        const bool focused = (selectorIndex == bookIdx + 1);  // shifted +1 past Ledger slot
         if (focused) {
           renderer.drawRect(leftX, ry, innerW, rowH - 2, true);
           renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 2, true);

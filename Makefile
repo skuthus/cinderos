@@ -345,7 +345,7 @@ $(K3_BIN): $(K3_OBJS)
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
 
-$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -378,6 +378,10 @@ $(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activitie
 	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+$(K3_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h)
+	@mkdir -p $(dir $@)
+	$(K3_CXX) $(K3_CXXFLAGS) -c $< -o $@
+
 $(K3_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(K3_CXXFLAGS) -c $< -o $@
@@ -404,7 +408,7 @@ $(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
 
-$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -441,6 +445,10 @@ $(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activitie
 	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle3::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
 	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h) $(wildcard $(DX_HAL)/*.h)
+	@mkdir -p $(dir $@)
+	$(K3_CXX) $(DX_CXXFLAGS) -c $< -o $@
 
 $(DX_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
@@ -513,6 +521,10 @@ $(VOYAGE_BUILD)/$(CP)/src/activities/home/HomeActivity.o: $(CP)/src/activities/h
 	@mkdir -p $(dir $@)
 	python3 -c 'import sys; s = open(sys.argv[1]).read(); s = s.replace("#include \"HomeActivity.h\"", "#include \"HomeActivity.h\"\n#include \"VoyageFileFilter.h\"\n#include \"VoyageKindleBooks.h\"", 1); r1 = "if (RecentBooksStore::isMissing(book)) {\n      continue;\n    }"; r2 = "if ((!kindle_voyage::file_filter::isShowKindleBooks() && kindle_voyage::kindle_books::isKindleBookExtension(book.path)) || RecentBooksStore::isMissing(book)) {\n      continue;\n    }"; r3 = "RecentBooksStore::isMissing(book))\n      continue;"; r4 = "(!kindle_voyage::file_filter::isShowKindleBooks() && kindle_voyage::kindle_books::isKindleBookExtension(book.path)) || RecentBooksStore::isMissing(book))\n      continue;"; a = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n      auto xtc = makeUniqueNoThrow<Xtc>(book.path, \"/.crosspoint\");"; b = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n      book.coverBmpPath = kindle_voyage::kindle_books::getThumbBmpPath(book.path);\n    " + a; c = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n    auto xtc = makeUniqueNoThrow<Xtc>(book.path, \"/.crosspoint\");"; d = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n    book.coverBmpPath = kindle_voyage::kindle_books::getThumbBmpPath(book.path);\n    if (kindle_voyage::kindle_books::generateThumbBmp(book.path, height)) return;\n  " + c; e = "} else if (FsHelpers::hasXtcExtension(book.path)) {\n          // Handle XTC file"; f = "} else if (kindle_voyage::kindle_books::isKindleBookExtension(book.path)) {\n          if (kindle_voyage::kindle_books::generateThumbBmp(book.path, thumbHeight)) { coverRendered = false; requestUpdate(); }\n        " + e; assert r1 in s and r3 in s and a in s and c in s and e in s, "HomeActivity hook mismatch"; s = s.replace(r1, r2, 1).replace(r3, r4, 1).replace(a, b, 1).replace(c, d, 1).replace(e, f, 1); open(sys.argv[2], "w").write(s)' $< $@.gen.cpp && \
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(VOYAGE_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h)
+	@mkdir -p $(dir $@)
+	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -c $< -o $@
 
 $(VOYAGE_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)

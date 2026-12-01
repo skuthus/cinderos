@@ -1,6 +1,8 @@
 #include "NotebookActivity.h"
 
 #include <ClippingStore.h>
+#include <Epub.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
@@ -20,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "Kindle3ReaderJump.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/ActivityManager.h"
@@ -143,16 +146,43 @@ void NotebookActivity::loadBookmarks() {
     std::vector<BookmarkEntry> bms;
     if (!BookmarkFile::load(path, bms) || bms.empty()) return;
     const std::string cleanTitle = title.empty() ? fallbackTitleFromPath(path) : title;
+
+    // Fast cached TOC lookup (no CSS parsing, no cache rebuild) to resolve exact chapter titles.
+    std::unique_ptr<Epub> epubMeta;
+    if (FsHelpers::hasEpubExtension(path)) {
+      auto ep = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
+      if (ep && ep->load(false, true)) {
+        epubMeta = std::move(ep);
+      }
+    }
+
     for (const auto& bm : bms) {
       BookmarkRow row;
       row.bookPath = path;
       row.bookTitle = cleanTitle;
-      if (!bm.name.empty()) {
-        row.label = bm.name;
-      } else if (!bm.summary.empty()) {
-        row.label = bm.summary;
+      row.spineIndex = static_cast<int>(bm.computedSpineIndex);
+      row.page = static_cast<int>(bm.computedChapterProgress);
+      row.totalPages = static_cast<int>(bm.computedChapterPageCount);
+      row.hasVisibleTextOffset = bm.hasVisibleTextOffset;
+      row.visibleTextOffset = bm.visibleTextOffset;
+
+      std::string chapter;
+      if (epubMeta) {
+        const int tocIdx = epubMeta->getTocIndexForSpineIndex(bm.computedSpineIndex);
+        if (tocIdx >= 0) {
+          chapter = trimCopy(epubMeta->getTocItem(tocIdx).title);
+        }
+      }
+      if (chapter.empty()) {
+        chapter = "Section " + std::to_string(static_cast<unsigned>(bm.computedSpineIndex) + 1u);
+      }
+      row.chapterTitle = std::move(chapter);
+
+      if (bm.computedChapterPageCount > 0) {
+        row.pageLabel = "Page " + std::to_string(static_cast<unsigned>(bm.computedChapterProgress) + 1u) + " of " +
+                        std::to_string(static_cast<unsigned>(bm.computedChapterPageCount));
       } else {
-        row.label = "Bookmark";
+        row.pageLabel = "Page " + std::to_string(static_cast<unsigned>(bm.computedChapterProgress) + 1u);
       }
       row.percent = std::clamp(static_cast<int>(bm.percentage * 100.0f + 0.5f), 0, 100);
       bookmarks_.push_back(std::move(row));
@@ -252,6 +282,11 @@ void NotebookActivity::loadQuotes() {
             qr.bookAuthor = trimCopy(author);
             qr.chapter = c.chapterTitle;
             qr.text = std::move(txt);
+            qr.spineIndex = static_cast<int>(c.spineIndex);
+            qr.page = static_cast<int>(c.startPage);
+            qr.totalPages = static_cast<int>(c.pageCount);
+            qr.hasVisibleTextOffset = (c.startOffset != UINT32_MAX);
+            qr.visibleTextOffset = c.startOffset;
             quotes_.push_back(std::move(qr));
           }
         }
@@ -407,19 +442,32 @@ void NotebookActivity::loop() {
 
     if (activeTab_ == Tab::Quotes && detailIndex_ >= 0 && detailIndex_ < static_cast<int>(quotes_.size())) {
       const auto& qr = quotes_[detailIndex_];
+      const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
+      if (canJump && (mappedInput.wasReleased(MappedInputManager::Button::Left) ||
+                      mappedInput.wasReleased(MappedInputManager::Button::Right))) {
+        detailBtn_ = (detailBtn_ == 0) ? 1 : 0;
+        requestUpdate();
+        return;
+      }
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+        if (canJump && detailBtn_ == 0) {
+          kindle3::reader_jump::PendingJump jmp;
+          jmp.bookPath = qr.bookPath;
+          jmp.spineIndex = qr.spineIndex;
+          jmp.page = qr.page;
+          jmp.totalPages = qr.totalPages;
+          jmp.hasVisibleTextOffset = qr.hasVisibleTextOffset;
+          jmp.visibleTextOffset = qr.visibleTextOffset;
+          kindle3::reader_jump::setPending(std::move(jmp));
+          activityManager.goToReader(qr.bookPath);
+          return;
+        }
         qrHeading_ = "Share Quote";
         qrPayload_ = buildQuoteSharePayload(qr.text, qr.bookTitle, qr.bookAuthor);
         qrPreview_ = qr.bookTitle + (qr.bookAuthor.empty() ? "" : (" · " + qr.bookAuthor));
         showingQr_ = true;
         requestUpdate();
         return;
-      }
-      if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-        if (!qr.bookPath.empty() && Storage.exists(qr.bookPath.c_str())) {
-          activityManager.goToReader(qr.bookPath);
-          return;
-        }
       }
       return;
     }
@@ -493,13 +541,26 @@ void NotebookActivity::loop() {
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       if (activeTab_ == Tab::Bookmarks) {
-        const std::string path = bookmarks_[sel_[t]].bookPath;
-        if (!path.empty() && Storage.exists(path.c_str())) {
-          activityManager.goToReader(path);
+        const auto& bm = bookmarks_[sel_[t]];
+        if (!bm.bookPath.empty() && Storage.exists(bm.bookPath.c_str())) {
+          if (bm.spineIndex >= 0) {
+            kindle3::reader_jump::PendingJump jmp;
+            jmp.bookPath = bm.bookPath;
+            jmp.spineIndex = bm.spineIndex;
+            jmp.page = bm.page;
+            jmp.totalPages = bm.totalPages;
+            jmp.hasVisibleTextOffset = bm.hasVisibleTextOffset;
+            jmp.visibleTextOffset = bm.visibleTextOffset;
+            kindle3::reader_jump::setPending(std::move(jmp));
+          }
+          activityManager.goToReader(bm.bookPath);
           return;
         }
       } else if (activeTab_ == Tab::Quotes) {
         detailIndex_ = sel_[t];
+        const auto& qr = quotes_[detailIndex_];
+        const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
+        detailBtn_ = canJump ? 0 : 1;  // Focus "Go to Page" by default when book exists
         inDetail_ = true;
         requestUpdate();
         return;
@@ -626,9 +687,10 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
         const int blockH = ui10LH + smallLH + 4;
         const int ty = ry + std::max(4, (rowH - 4 - blockH) / 2);
         const auto style = focused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-        const auto lbl = renderer.truncatedText(UI_10_FONT_ID, bm.label.c_str(), maxW, style);
-        const auto sub = renderer.truncatedText(SMALL_FONT_ID, bm.bookTitle.c_str(), maxW, EpdFontFamily::ITALIC);
-        renderer.drawText(UI_10_FONT_ID, tx, ty, lbl.c_str(), true, style);
+        const auto bookLbl = renderer.truncatedText(UI_10_FONT_ID, bm.bookTitle.c_str(), maxW, style);
+        const std::string loc = bm.chapterTitle + " · " + bm.pageLabel;
+        const auto sub = renderer.truncatedText(SMALL_FONT_ID, loc.c_str(), maxW, EpdFontFamily::ITALIC);
+        renderer.drawText(UI_10_FONT_ID, tx, ty, bookLbl.c_str(), true, style);
         renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
       } else if (activeTab_ == Tab::Quotes) {
         const auto& qr = quotes_[idx];
@@ -749,18 +811,34 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
     }
     renderer.fillRect(leftX, blockTop, isDxg ? 4 : 3, std::max(ui10LH, y - blockTop - 4), true);
 
-    // Primary editorial CTA: Share via QR Code
-    const char* qrBtn = "SHARE  VIA  QR  CODE";
-    const int qrBtnTextW = renderer.getTextAdvanceX(SMALL_FONT_ID, qrBtn, EpdFontFamily::BOLD, 1);
-    const int qrBtnW = std::min(innerW, qrBtnTextW + (isDxg ? 36 : 26));
-    renderer.fillRect(leftX, btnY, qrBtnW, btnH, true);
-    renderer.drawText(SMALL_FONT_ID, leftX + (qrBtnW - qrBtnTextW) / 2, btnY + (btnH - smallLH) / 2, qrBtn, false,
-                      EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+    // Action button(s): GO TO PAGE (when book exists) + SHARE VIA QR CODE
+    const bool canJump = !qr.bookPath.empty() && qr.spineIndex >= 0 && Storage.exists(qr.bookPath.c_str());
+    int bx = leftX;
+    auto drawActionBtn = [&](const char* lbl, bool active) {
+      const int tw = renderer.getTextAdvanceX(SMALL_FONT_ID, lbl, EpdFontFamily::BOLD, 1);
+      const int bw = tw + (isDxg ? 32 : 22);
+      if (active) {
+        renderer.fillRect(bx, btnY, bw, btnH, true);
+        renderer.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, btnY + (btnH - smallLH) / 2, lbl, false,
+                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      } else {
+        renderer.fillRect(bx, btnY, bw, btnH, false);
+        renderer.drawRect(bx, btnY, bw, btnH, true);
+        renderer.drawText(SMALL_FONT_ID, bx + (bw - tw) / 2, btnY + (btnH - smallLH) / 2, lbl, true,
+                          EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      }
+      bx += bw + (isDxg ? 16 : 12);
+    };
+    if (canJump) {
+      drawActionBtn("GO  TO  PAGE", detailBtn_ == 0);
+      drawActionBtn("SHARE  VIA  QR", detailBtn_ == 1);
+    } else {
+      drawActionBtn("SHARE  VIA  QR  CODE", true);
+    }
 
     renderer.drawLine(leftX, footTop, rightX, footTop, true);
-    const bool canOpen = !qr.bookPath.empty() && Storage.exists(qr.bookPath.c_str());
     renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7),
-                      canOpen ? "Confirm: Share QR  ·  Right: Open Book  ·  Back: Return"
+                      canJump ? "Left/Right: Action  ·  Confirm: Select  ·  Back: Return"
                               : "Confirm: Share QR  ·  Back: Return");
   } else if (activeTab_ == Tab::Notes && detailIndex_ >= 0 && detailIndex_ < static_cast<int>(notes_.size())) {
     const auto& note = notes_[detailIndex_];

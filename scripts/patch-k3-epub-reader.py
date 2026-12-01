@@ -33,6 +33,7 @@ def main() -> None:
         '#include "EpubReaderActivity.h"\n'
         '#include "EpubReaderUtils.h"\n'
         '#include "Kindle3PageCache.h"\n'
+        '#include "Kindle3ReaderJump.h"\n'
         '#include "Kindle3ReadingStats.h"\n'
         '#include "Kindle3TextTone.h"\n'
         '#include <HalPowerManager.h>\n'
@@ -140,6 +141,34 @@ def main() -> None:
         '#include "EpubReaderChapterSelectionActivity.h"\n'
         '#endif',
         "DX chapter selection header",
+    )
+
+    # 1b2. Consume optional pending Bookmark / Quote exact-page jump from CinderOS Notebook
+    s = replace_once(
+        s,
+        '  loadLinkStack();\n',
+        '  {\n'
+        '    kindle3::reader_jump::PendingJump pendingJump{};\n'
+        '    if (kindle3::reader_jump::consumePending(epub->getPath(), pendingJump) &&\n'
+        '        pendingJump.spineIndex >= 0 && pendingJump.spineIndex < epub->getSpineItemsCount()) {\n'
+        '      currentSpineIndex = pendingJump.spineIndex;\n'
+        '      nextPageNumber = std::max(0, pendingJump.page);\n'
+        '      cachedSpineIndex = currentSpineIndex;\n'
+        '      cachedChapterTotalPageCount = pendingJump.totalPages;\n'
+        '      cachedVisibleTextOffset.reset();\n'
+        '      if (pendingJump.hasVisibleTextOffset) {\n'
+        '        pendingOffsetJump = pendingJump.visibleTextOffset;\n'
+        '      } else {\n'
+        '        pendingOffsetJump.reset();\n'
+        '      }\n'
+        '      progressLoaded = true;\n'
+        '      LOG_DBG("ERS", "Notebook jump: spine=%d page=%d hasOffset=%d offset=%u",\n'
+        '              currentSpineIndex, nextPageNumber, pendingJump.hasVisibleTextOffset ? 1 : 0,\n'
+        '              pendingJump.visibleTextOffset);\n'
+        '    }\n'
+        '  }\n'
+        '  loadLinkStack();\n',
+        "notebook pending exact-page jump in loadBook",
     )
 
     # 1c. Cancel any in-flight next-chapter prebuild before opening TOC or jumping chapters

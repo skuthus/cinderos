@@ -19,6 +19,27 @@
 
 namespace kindle3::reading_stats {
 
+enum class Period : uint8_t {
+  Days7 = 0,
+  Days30 = 1,
+  Year1 = 2,
+  AllTime = 3,
+};
+
+inline const char* periodLabel(Period p) {
+  switch (p) {
+    case Period::Days7:
+      return "PAST  7  DAYS";
+    case Period::Days30:
+      return "PAST  30  DAYS";
+    case Period::Year1:
+      return "PAST  1  YEAR";
+    case Period::AllTime:
+    default:
+      return "ALL  TIME";
+  }
+}
+
 struct DayBucket {
   uint32_t pages = 0;
   uint32_t seconds = 0;
@@ -30,7 +51,8 @@ struct Summary {
   uint32_t totalPages = 0;
   uint32_t totalSeconds = 0;
   uint32_t streakDays = 0;
-  uint32_t notesCount = 0;  // highlights (clippings) + bookmarks
+  uint32_t notesCount = 0;  // highlights (clippings) + bookmarks + notes
+  Period activePeriod = Period::Days7;
   bool showingAllTime = false;
 };
 
@@ -138,6 +160,7 @@ struct State {
   bool dirty = false;
   uint32_t totalPages = 0;
   uint32_t totalSeconds = 0;
+  Period selectedPeriod = Period::Days7;
   std::map<std::string, DayBucket> days;
 
   bool sessionActive = false;
@@ -154,6 +177,8 @@ struct State {
     if (deserializeJson(doc, in)) return;
     totalPages = doc["totalPages"] | 0u;
     totalSeconds = doc["totalSeconds"] | 0u;
+    const uint8_t pRaw = doc["period"] | 0u;
+    selectedPeriod = (pRaw <= 3u) ? static_cast<Period>(pRaw) : Period::Days7;
     JsonObjectConst daysObj = doc["days"].as<JsonObjectConst>();
     if (!daysObj.isNull()) {
       for (JsonPairConst kv : daysObj) {
@@ -169,8 +194,8 @@ struct State {
   }
 
   void pruneOldDaysLocked() {
-    // Keep up to 60 days so streaks up to 2 months stay exact while file stays tiny (~2 KB).
-    while (days.size() > 60) {
+    // Keep up to 366 days so 7d / 30d / 1y windows and long streaks remain exact (~10 KB max).
+    while (days.size() > 366) {
       days.erase(days.begin());
     }
   }
@@ -185,6 +210,7 @@ struct State {
     JsonDocument doc;
     doc["totalPages"] = totalPages;
     doc["totalSeconds"] = totalSeconds;
+    doc["period"] = static_cast<uint8_t>(selectedPeriod);
     JsonObject daysObj = doc["days"].to<JsonObject>();
     for (const auto& kv : days) {
       JsonObject b = daysObj[kv.first].to<JsonObject>();
@@ -216,7 +242,7 @@ struct State {
     if (todayIt == days.end() || todayIt->second.pages == 0) {
       startOffset = 1;
     }
-    for (int d = startOffset; d < 60; ++d) {
+    for (int d = startOffset; d < 366; ++d) {
       const auto it = days.find(dateDaysAgo(d));
       if (it == days.end() || it->second.pages == 0) break;
       ++streak;
@@ -295,6 +321,18 @@ inline void flush() {
   st.saveLocked();
 }
 
+inline Period cyclePeriod(int delta = 1) {
+  auto& st = detail::state();
+  std::lock_guard<std::mutex> lock(st.mtx);
+  st.ensureLoadedLocked();
+  const int cur = static_cast<int>(st.selectedPeriod);
+  const int next = ((cur + delta) % 4 + 4) % 4;
+  st.selectedPeriod = static_cast<Period>(next);
+  st.dirty = true;
+  st.saveLocked();
+  return st.selectedPeriod;
+}
+
 inline Summary getSummary() {
   Summary out{};
   {
@@ -303,23 +341,25 @@ inline Summary getSummary() {
     st.ensureLoadedLocked();
     out.totalPages = st.totalPages;
     out.totalSeconds = st.totalSeconds;
-    uint32_t wPages = 0;
-    uint32_t wSeconds = 0;
-    for (int d = 0; d < 7; ++d) {
-      const auto it = st.days.find(detail::dateDaysAgo(d));
-      if (it != st.days.end()) {
-        wPages += it->second.pages;
-        wSeconds += it->second.seconds;
-      }
-    }
-    if (wPages == 0 && wSeconds == 0 && (st.totalPages > 0 || st.totalSeconds > 0)) {
+    out.activePeriod = st.selectedPeriod;
+    out.showingAllTime = (st.selectedPeriod == Period::AllTime);
+    if (st.selectedPeriod == Period::AllTime) {
       out.periodPages = st.totalPages;
       out.periodSeconds = st.totalSeconds;
-      out.showingAllTime = true;
     } else {
+      const int windowDays =
+          (st.selectedPeriod == Period::Days7) ? 7 : ((st.selectedPeriod == Period::Days30) ? 30 : 365);
+      uint32_t wPages = 0;
+      uint32_t wSeconds = 0;
+      for (int d = 0; d < windowDays; ++d) {
+        const auto it = st.days.find(detail::dateDaysAgo(d));
+        if (it != st.days.end()) {
+          wPages += it->second.pages;
+          wSeconds += it->second.seconds;
+        }
+      }
       out.periodPages = wPages;
       out.periodSeconds = wSeconds;
-      out.showingAllTime = false;
     }
     out.streakDays = st.computeStreakLocked();
   }
