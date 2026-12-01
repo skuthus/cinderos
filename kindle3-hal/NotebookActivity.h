@@ -37,6 +37,7 @@ class NotebookActivity final : public Activity {
   struct QuoteRow {
     std::string bookPath;
     std::string bookTitle;
+    std::string bookAuthor;
     std::string chapter;
     std::string text;
   };
@@ -52,10 +53,14 @@ class NotebookActivity final : public Activity {
   int sel_[3] = {0, 0, 0};
   int top_[3] = {0, 0, 0};
 
-  // Detail sub-view state (full quote reader or note viewer/editor)
+  // Detail sub-view state (full quote reader, note viewer/editor, or QR share sheet)
   bool inDetail_ = false;
+  bool showingQr_ = false;
   int detailIndex_ = -1;
   bool deleteConfirm_ = false;
+  std::string qrPayload_;
+  std::string qrHeading_;
+  std::string qrPreview_;
 
   void reloadAll();
   void loadBookmarks();
@@ -70,4 +75,5 @@ class NotebookActivity final : public Activity {
 
   void renderList(const Rect& content, int pageWidth, int pageHeight);
   void renderDetail(const Rect& content, int pageWidth, int pageHeight);
+  void renderQrShare(const Rect& content, int pageWidth, int pageHeight);
 };

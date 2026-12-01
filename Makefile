@@ -174,7 +174,7 @@ SIM_SHARED_CPP := \
 	$(SIM)/src/HalSystem.cpp \
 	$(SIM)/src/HalTiltSensor.cpp \
 	$(SIM)/src/NetworkClient.cpp \
-	$(SIM)/src/qrcode.cpp \
+	$(HAL)/KindleQrCode.cpp \
 	$(SIM)/src/SimHttpRoutes.cpp \
 	$(SIM)/src/SimLog.cpp \
 	$(SIM)/src/SimScreenText.cpp \
