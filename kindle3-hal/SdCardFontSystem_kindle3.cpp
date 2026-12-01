@@ -18,6 +18,7 @@
 #include <iterator>
 
 #include "CrossPointSettings.h"
+#include "util/DictionaryRegistry.h"
 #include "Kindle3PageCache.h"
 #include "Kindle3TextTone.h"
 #include "KindleUiFontSize.h"
@@ -195,6 +196,7 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
     if (SETTINGS.fontPointSize == CrossPointSettings::DEFAULT_FONT_POINT_SIZE) {
       SETTINGS.fontPointSize = kindle3::uifont::kDefaultPointSize;
     }
+    SETTINGS.clockShowInHeader = 1;
 #ifdef KINDLE_DX_NATIVE
     SETTINGS.refreshFrequency = CrossPointSettings::REFRESH_5;
 #endif
@@ -240,6 +242,25 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
 
   // The optional UI faces must fit alongside the saved reader font.
   applyUiFont(renderer, bootUiFont);
+
+  // Auto-select preloaded WordNet-English dictionary (or first available) if none is selected yet.
+  if (SETTINGS.dictionaryName[0] == '\0') {
+    std::vector<DictionaryEntry> dicts;
+    DictionaryRegistry::discover(dicts);
+    if (!dicts.empty()) {
+      const char* chosen = dicts[0].name.c_str();
+      for (const auto& d : dicts) {
+        if (d.name == "WordNet-English") {
+          chosen = d.name.c_str();
+          break;
+        }
+      }
+      std::strncpy(SETTINGS.dictionaryName, chosen, sizeof(SETTINGS.dictionaryName) - 1);
+      SETTINGS.dictionaryName[sizeof(SETTINGS.dictionaryName) - 1] = '\0';
+      SETTINGS.saveToFile();
+      LOG_INF("SDFS", "Auto-selected dictionary: %s", SETTINGS.dictionaryName);
+    }
+  }
   LOG_DBG("SDFS", "SD font system ready (%d families discovered)", registry_.getFamilyCount());
 }
 

@@ -164,6 +164,10 @@ if [ -d "$EXTDIR/fonts/Bitter-TTF" ] && [ ! -d "$CROSSPOINT_STORAGE_ROOT/fonts/B
   mkdir -p "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF"
   cp -f "$EXTDIR/fonts/Bitter-TTF/"*.ttf "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF/" 2>/dev/null || true
 fi
+if [ -d "$EXTDIR/dictionaries/WordNet-English" ] && [ ! -f "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English/wordnet.idx" ]; then
+  mkdir -p "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English"
+  cp -f "$EXTDIR/dictionaries/WordNet-English/"* "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English/" 2>/dev/null || true
+fi
 
 CVM_STOPPED=0
 FRAMEWORK_STOPPED=0

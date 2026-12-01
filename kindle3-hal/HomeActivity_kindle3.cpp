@@ -937,11 +937,13 @@ void HomeActivity::render(RenderLock&&) {
     rightCursor -= (isDxg ? 9 : 7) + battTextW;
     renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, battBuf);
 
-    const std::string clockStr = formatHeaderClock();
-    if (!clockStr.empty()) {
-      const int clockW = renderer.getTextWidth(SMALL_FONT_ID, clockStr.c_str());
-      rightCursor -= (isDxg ? 18 : 12) + clockW;
-      renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, clockStr.c_str());
+    if (SETTINGS.clockShowInHeader) {
+      const std::string clockStr = formatHeaderClock();
+      if (!clockStr.empty()) {
+        const int clockW = renderer.getTextWidth(SMALL_FONT_ID, clockStr.c_str());
+        rightCursor -= (isDxg ? 18 : 12) + clockW;
+        renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, clockStr.c_str());
+      }
     }
 
     // Left: user-configurable Device Name + current date (with clean truncation guard).

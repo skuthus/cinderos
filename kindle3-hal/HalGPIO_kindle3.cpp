@@ -359,7 +359,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
     return;
   }
 
-  // Reader 1-key shortcuts outside text entry: H = Page Highlights / Highlight, N = Quick Note.
+  // Reader 1-key shortcuts outside text entry: H = Page Highlights / Highlight, N = Quick Note, D = Dictionary Lookup.
   if (down && !textActive && !altHeld && !shiftHeld && !symHeld) {
     if (code == 35) {  // H
       kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Highlights);
@@ -367,6 +367,10 @@ void handleKindleKey(uint16_t code, int32_t value) {
     }
     if (code == 49) {  // N
       kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Note);
+      return;
+    }
+    if (code == 32) {  // D
+      kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Lookup);
       return;
     }
   }

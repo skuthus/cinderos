@@ -81,7 +81,9 @@ SettingsSection sectionFor(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::libraryUseMetadata ||
       setting.valuePtr == &CrossPointSettings::libraryRecentOpenedOnly ||
       setting.valuePtr == &CrossPointSettings::removeReadBooksFromRecents ||
-      setting.valuePtr == &CrossPointSettings::moveFinishedToReadFolder) {
+      setting.valuePtr == &CrossPointSettings::moveFinishedToReadFolder ||
+      setting.valuePtr == &CrossPointSettings::showHiddenFiles ||
+      setting.valuePtr == &CrossPointSettings::showFileExtensions) {
     return SettingsSection::Library;
   }
   if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return SettingsSection::Display;
@@ -147,10 +149,23 @@ void SettingsActivity::rebuildSettings() {
   const auto addAction = [this](SettingsSection target, StrId name, SettingAction action) {
     if (target == section) settings.push_back(SettingInfo::Action(name, action));
   };
+  const auto addK3Action = [this](const char* key) {
+    SettingInfo s = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
+    s.key = key;
+    settings.push_back(std::move(s));
+  };
 
-  // Language leads so a user stuck in an unfamiliar language finds it first.
-  addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
-  addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+  // System (General): clean, compact single-page layout tailored for CinderOS on Kindle.
+  if (section == SettingsSection::General) {
+    addK3Action("k3DeviceName");
+    if (halClock.isAvailable()) {
+      addAction(SettingsSection::General, StrId::STR_CLOCK, SettingAction::ClockSettings);
+    }
+    addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
+    if (kindle3::keyboard_ui::isOnScreenKeyboardEnabled()) {
+      addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+    }
+  }
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Reader) {
@@ -252,13 +267,12 @@ void SettingsActivity::rebuildSettings() {
     }
   }
 
-  // Clock configuration only exists where the RTC probe found hardware.
-  if (halClock.isAvailable()) {
-    addAction(SettingsSection::General, StrId::STR_CLOCK, SettingAction::ClockSettings);
-  }
   addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
 
+  if (section == SettingsSection::Library) {
+    addK3Action("k3ShowAllFiles");
+  }
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
   if (section == SettingsSection::Network) {
@@ -274,28 +288,11 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
 
-  // OTA fetches this board's own release asset (see OtaUpdater); boards whose
-  // asset isn't published yet just report no update available. The Picco's
-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
-  // itself either way.
-  if (!BoardConfig::isPicco()) {
-    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
-    addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
-  }
+  // Device lifecycle & system controls (ESP32 OTA Check for Updates / SD Firmware Update omitted on Kindle).
   if (section == SettingsSection::General) {
-    auto addK3GeneralAction = [this](const char* key) {
-      SettingInfo s = SettingInfo::Action(StrId::STR_NONE_OPT, SettingAction::None);
-      s.key = key;
-      settings.push_back(std::move(s));
-    };
-    addK3GeneralAction("k3DeviceName");
-    addK3GeneralAction("k3ShowAllFiles");
-    addK3GeneralAction("k3ParallelBoot");
-    addK3GeneralAction("k3UsbDriveMode");
-    addK3GeneralAction("k3RestartCrossPoint");
-    addK3GeneralAction("k3ExitToKindle");
-    addK3GeneralAction("k3RebootKindle");
-    addK3GeneralAction("k3PowerDown");
+    addK3Action("k3UsbDriveMode");
+    addK3Action("k3ParallelBoot");
+    addK3Action("k3PowerSession");
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
@@ -344,16 +341,10 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Parallel Boot";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3UsbDriveMode") == 0) {
       item.label = "USB Drive Mode";
-    } else if (settings[i].key && std::strcmp(settings[i].key, "k3RestartCrossPoint") == 0) {
-      item.label = "Restart CrossPoint";
-    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ExitToKindle") == 0) {
-      item.label = "Exit to Kindle";
-    } else if (settings[i].key && std::strcmp(settings[i].key, "k3RebootKindle") == 0) {
-      item.label = "Reboot Kindle";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3PowerSession") == 0) {
+      item.label = "Power & Session";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3VolumePageTurn") == 0) {
       item.label = "Volume Keys Turn Pages";
-    } else if (settings[i].key && std::strcmp(settings[i].key, "k3PowerDown") == 0) {
-      item.label = "Power Down";
     } else {
       item.label = I18N.get(settings[i].nameId);
     }
@@ -442,7 +433,7 @@ void SettingsActivity::toggleSelectedSetting() {
       });
     } else {
       static constexpr const char* kOpts[] = {"Enable Parallel Boot", "Cancel"};
-      optionPopup.show("Start CrossPoint Early (S01)?", kOpts, 2, 0, [this](int idx) {
+      optionPopup.show("Start CinderOS Early (S01)?", kOpts, 2, 0, [this](int idx) {
         if (idx != 0) return;
         std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh enable-early >/dev/null 2>&1");
         requestUpdate();
@@ -452,7 +443,7 @@ void SettingsActivity::toggleSelectedSetting() {
     return;
   }
 
-  // Direct USB Drive Mode & power/lifecycle controls (Settings -> General)
+  // Direct USB Drive Mode & power/session controls (Settings -> System)
   if (setting.key && std::strcmp(setting.key, "k3DeviceName") == 0) {
     startActivityForResult(
         std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, "Device Name", kindle3::device_name::get(),
@@ -475,56 +466,37 @@ void SettingsActivity::toggleSelectedSetting() {
     requestUpdate();
     return;
   }
-  if (setting.key && std::strcmp(setting.key, "k3RestartCrossPoint") == 0) {
-    static constexpr const char* kOpts[] = {"Restart CrossPoint", "Cancel"};
-    optionPopup.show("Restart CrossPoint?", kOpts, 2, 0, [](int idx) {
-      if (idx != 0) return;
-      SETTINGS.saveToFile();
-      sync();
-      _exit(44);
-    });
-    requestUpdate();
-    return;
-  }
-  if (setting.key && std::strcmp(setting.key, "k3ExitToKindle") == 0) {
-    static constexpr const char* kOpts[] = {"Exit to Kindle", "Cancel"};
-    optionPopup.show("Exit CrossPoint to Kindle OS?", kOpts, 2, 0, [](int idx) {
-      if (idx != 0) return;
-      SETTINGS.saveToFile();
-      sync();
-      _exit(0);
-    });
-    requestUpdate();
-    return;
-  }
-  if (setting.key && std::strcmp(setting.key, "k3RebootKindle") == 0) {
-    static constexpr const char* kOpts[] = {"Reboot Kindle", "Cancel"};
-    optionPopup.show("Reboot Kindle?", kOpts, 2, 1, [](int idx) {
-      if (idx != 0) return;
-      kindle3::progress::flushPending();
-      SETTINGS.saveToFile();
-      sync();
-      _exit(45);
-    });
-    requestUpdate();
-    return;
-  }
-  if (setting.key && std::strcmp(setting.key, "k3PowerDown") == 0) {
-    static constexpr const char* kOpts[] = {"Power Down", "Cancel"};
-    optionPopup.show("Power down Kindle?", kOpts, 2, 1, [this](int idx) {
-      if (idx != 0) return;
-      kindle3::progress::flushPending();
-      SETTINGS.saveToFile();
-      {
-        RenderLock lock;
-        renderer.clearScreen();
-        renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, "Powering off...", true,
-                                  EpdFontFamily::BOLD);
-        renderer.displayBuffer(HalDisplay::FULL_REFRESH);
-        display.waitRefreshComplete();
+  if (setting.key && std::strcmp(setting.key, "k3PowerSession") == 0) {
+    static constexpr const char* kPowerOpts[] = {"Restart CinderOS", "Exit to Kindle OS", "Reboot Kindle",
+                                                 "Power Down"};
+    optionPopup.show("Power & Session", kPowerOpts, 4, 0, [this](int idx) {
+      if (idx == 0) {
+        SETTINGS.saveToFile();
+        sync();
+        _exit(44);
+      } else if (idx == 1) {
+        SETTINGS.saveToFile();
+        sync();
+        _exit(0);
+      } else if (idx == 2) {
+        kindle3::progress::flushPending();
+        SETTINGS.saveToFile();
+        sync();
+        _exit(45);
+      } else if (idx == 3) {
+        kindle3::progress::flushPending();
+        SETTINGS.saveToFile();
+        {
+          RenderLock lock;
+          renderer.clearScreen();
+          renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, "Powering off...", true,
+                                    EpdFontFamily::BOLD);
+          renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+          display.waitRefreshComplete();
+        }
+        sync();
+        _exit(46);
       }
-      sync();
-      _exit(46);
     });
     requestUpdate();
     return;

@@ -52,6 +52,8 @@ constexpr LicenseEntry kLicenses[] = {
      "Lightweight GIF image decoder for embedded book illustrations."},
     {"musl libc & Zig Toolchain", "MIT License",
      "Static ARM Linux C library and cross-compilation toolchain for classic Kindles."},
+    {"WordNet 3.1", "WordNet License",
+     "Princeton University lexical English dictionary powering offline word lookup."},
     {"Linux & MobileRead / KUAL", "GPLv2 / MIT",
      "Linux kernel and the MobileRead community tooling that keep classic Kindles open."},
 };
@@ -169,7 +171,7 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
-int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 10 : 8; }
+int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 11 : 8; }
 
 }  // namespace
 
