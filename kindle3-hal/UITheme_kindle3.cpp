@@ -31,8 +31,8 @@ namespace CinderMetrics {
 #ifdef KINDLE_DX_NATIVE
 // Kindle DX / DXG (824x1200 @ 150 PPI, 9.7" Pearl)
 constexpr ThemeMetrics values = {
-    .batteryWidth = 18,
-    .batteryHeight = 12,
+    .batteryWidth = 34,
+    .batteryHeight = 16,
     .topPadding = 14,
     .batteryBarHeight = 22,
     .headerHeight = 96,
@@ -107,8 +107,8 @@ constexpr ThemeMetrics values = {
 #else
 // Kindle Keyboard 3 (600x800 @ 167 PPI, 6.0" Pearl)
 constexpr ThemeMetrics values = {
-    .batteryWidth = 16,
-    .batteryHeight = 12,
+    .batteryWidth = 28,
+    .batteryHeight = 14,
     .topPadding = 10,
     .batteryBarHeight = 20,
     .headerHeight = 84,
@@ -204,6 +204,19 @@ class Kindle3ThemeWrapper : public ThemeT {
 // Cinder Editorial theme: sharp rules, generous Kindle-scaled margins, crisp subheaders.
 class CinderEditorialTheme final : public Kindle3ThemeWrapper<LyraTheme> {
  public:
+  void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const override {
+    const int maxFillWidth = rect.width - 5;
+    const int fillHeight = rect.height - 4;
+    if (maxFillWidth <= 0 || fillHeight <= 0) return;
+    const uint16_t pct = std::min<uint16_t>(percentage, 100);
+    int filledWidth = (static_cast<int>(pct) * maxFillWidth + 50) / 100;
+    if (pct > 0 && filledWidth < 1) filledWidth = 1;
+    if (filledWidth > maxFillWidth) filledWidth = maxFillWidth;
+    if (filledWidth > 0) {
+      renderer.fillRect(rect.x + 2, rect.y + 2, filledWidth, fillHeight, true);
+    }
+  }
+
   void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                      const char* rightLabel = nullptr) const override {
     const int pad = CinderMetrics::values.contentSidePadding;

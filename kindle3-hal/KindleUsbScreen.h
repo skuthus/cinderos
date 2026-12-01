@@ -178,7 +178,7 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   // ---- 3. Quiet Editorial Footer ----
   renderer.drawLine(leftX, footRuleY, rightX, footRuleY, true);
   const int footTextY = footRuleY + (isLarge ? 16 : 12);
-  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Cinder OS", true, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "CinderOS", true, EpdFontFamily::BOLD);
 #ifdef KINDLE_DX_NATIVE
   const char* model = "Kindle DX Graphite";
 #else

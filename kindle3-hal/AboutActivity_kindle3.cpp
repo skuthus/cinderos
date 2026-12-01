@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "CrossPointSettings.h"
 #include "Kindle3ReadingStats.h"
@@ -23,6 +24,39 @@
 #include "fontIds.h"
 
 namespace {
+
+constexpr const char* kCinderOsVersion = "v0.1.0";
+
+struct LicenseEntry {
+  const char* name;
+  const char* license;
+  const char* desc;
+};
+
+constexpr LicenseEntry kLicenses[] = {
+    {"CrossPoint Reader", "MIT License",
+     "Core EPUB/XTC reading engine, activity framework, and e-reader UI foundation."},
+    {"FreeInk SDK", "MIT License",
+     "E-ink typography pipeline, tone mapping, progressive image decoding, and UI primitives."},
+    {"FreeType", "FTL / GPLv2",
+     "TrueType and OpenType font rasterization, hinting, and anti-aliased glyph rendering."},
+    {"Bitter Typeface", "SIL OFL 1.1",
+     "Editorial slab-serif UI typeface designed by Sol Matas (Huerta Tipografica)."},
+    {"ArduinoJson", "MIT License",
+     "Compact JSON parser and serializer used for reading stats, bookmarks, notes, and state."},
+    {"Expat XML Parser", "MIT License",
+     "Streaming XML and XHTML parser powering EPUB spine, metadata, and chapter parsing."},
+    {"miniz & uzlib", "MIT / Zlib License",
+     "ZIP container reader and deflate decompression for EPUB archives and compressed assets."},
+    {"AnimatedGIF", "Apache 2.0",
+     "Lightweight GIF image decoder for embedded book illustrations."},
+    {"musl libc & Zig Toolchain", "MIT License",
+     "Static ARM Linux C library and cross-compilation toolchain for classic Kindles."},
+    {"Linux & MobileRead / KUAL", "GPLv2 / MIT",
+     "Linux kernel and the MobileRead community tooling that keep classic Kindles open."},
+};
+
+constexpr int kLicenseCount = static_cast<int>(sizeof(kLicenses) / sizeof(kLicenses[0]));
 
 std::string formatBytesHuman(uint64_t bytes) {
   char buf[32];
@@ -135,11 +169,10 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
-// Draw a crisp geometric Cinder emblem (open book + rising ember diamond) for the fetch block.
+// Draw a crisp geometric Cinder emblem (open book + rising ember diamond).
 void drawCinderEmblem(const GfxRenderer& renderer, int x, int y, int w, int h) {
   const int cx = x + w / 2;
 
-  // Outer ember flame diamond
   const int flameTop = y + h / 10;
   const int flameMidY = y + (h * 44) / 100;
   const int flameBotY = y + (h * 66) / 100;
@@ -149,7 +182,6 @@ void drawCinderEmblem(const GfxRenderer& renderer, int x, int y, int w, int h) {
   const int outerY[4] = {flameTop, flameMidY, flameBotY, flameMidY};
   renderer.fillPolygon(outerX, outerY, 4, true);
 
-  // Inner carved paper spark
   const int inTop = y + (h * 26) / 100;
   const int inMidY = y + (h * 46) / 100;
   const int inBotY = y + (h * 58) / 100;
@@ -158,7 +190,6 @@ void drawCinderEmblem(const GfxRenderer& renderer, int x, int y, int w, int h) {
   const int innerY[4] = {inTop, inMidY, inBotY, inMidY};
   renderer.fillPolygon(innerX, innerY, 4, false);
 
-  // Open editorial book base beneath the ember
   const int bookTop = y + (h * 72) / 100;
   const int bookBot = y + (h * 84) / 100;
   const int bookHalfW = (w * 38) / 100;
@@ -171,6 +202,8 @@ void drawCinderEmblem(const GfxRenderer& renderer, int x, int y, int w, int h) {
   renderer.drawLine(cx, bookTop + 4, cx, bookBot, 2, true);
 }
 
+int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 7 : 5; }
+
 }  // namespace
 
 AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -178,26 +211,27 @@ AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedIn
 
 void AboutActivity::onEnter() {
   Activity::onEnter();
+  showingLicenses_ = false;
+  licensePage_ = 0;
   collectSystemInfo();
   requestUpdate();
 }
 
 void AboutActivity::collectSystemInfo() {
   info_.deviceName = kindle3::device_name::get();
-  info_.hostSlug = kindle3::device_name::hostnameSlug();
 
 #if defined(KINDLE_VOYAGE_NATIVE)
   info_.modelName = "Amazon Kindle Voyage";
-  info_.displayLine = "1072x1448 @ 300 PPI (Carta)";
+  info_.displayLine = "1072x1448 · 300 PPI";
 #elif defined(KINDLE_DX_NATIVE)
   info_.modelName = "Amazon Kindle DX Graphite";
-  info_.displayLine = "824x1200 @ 150 PPI (4bpp Pearl)";
+  info_.displayLine = "824x1200 · 150 PPI";
 #else
   info_.modelName = "Amazon Kindle Keyboard 3";
-  info_.displayLine = "600x800 @ 167 PPI (4bpp Pearl)";
+  info_.displayLine = "600x800 · 167 PPI";
 #endif
 
-  info_.osLine = "Cinder OS (" CROSSPOINT_VERSION ")";
+  info_.osLine = std::string("CinderOS ") + kCinderOsVersion;
   info_.kernelLine = readKernelRelease();
   info_.cpuLine = readCpuSummary();
   info_.memoryLine = readMemorySummary();
@@ -217,18 +251,66 @@ void AboutActivity::collectSystemInfo() {
                       " pages · " + kindle3::reading_stats::formatDuration(st.totalSeconds);
 }
 
+int AboutActivity::licensePageCount(int pageHeight) const {
+  const int perPage = licensesPerPage(pageHeight);
+  return std::max(1, (kLicenseCount + perPage - 1) / perPage);
+}
+
 void AboutActivity::loop() {
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+  if (showingLicenses_) {
+    const int pages = licensePageCount(renderer.getScreenHeight());
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      showingLicenses_ = false;
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Right) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      if (licensePage_ + 1 < pages) {
+        licensePage_++;
+        requestUpdate();
+      }
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+      if (licensePage_ > 0) {
+        licensePage_--;
+        requestUpdate();
+      }
+      return;
+    }
+    return;
+  }
+
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     finish();
+    return;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    showingLicenses_ = true;
+    licensePage_ = 0;
+    requestUpdate();
   }
 }
 
 void AboutActivity::render(RenderLock&&) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
+
+  renderer.clearScreen();
+  if (showingLicenses_) {
+    renderLicenses(content, pageWidth, pageHeight);
+  } else {
+    renderAbout(content, pageWidth, pageHeight);
+  }
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void AboutActivity::renderAbout(const Rect& content, int pageWidth, int pageHeight) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
   const bool isLarge = (pageHeight >= 1000);
   const int padX = isLarge ? 36 : 24;
   const int leftX = content.x + padX;
@@ -239,31 +321,28 @@ void AboutActivity::render(RenderLock&&) {
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
 
-  renderer.clearScreen();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, "About Cinder", nullptr, true);
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, "About CinderOS", nullptr,
+                 true);
 
   // ---- 1. Top Editorial OS Section ----
-  int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 26 : 16);
+  int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 24 : 14);
 
-  renderer.drawText(UI_12_FONT_ID, leftX, y, "Cinder OS", true, EpdFontFamily::BOLD);
-  const char* edTag = "KINDLE  EDITION";
-  const int tagW = renderer.getTextAdvanceX(SMALL_FONT_ID, edTag, EpdFontFamily::REGULAR, 1);
-  renderer.drawText(SMALL_FONT_ID, rightX - tagW, y + std::max(0, (ui12LH - smallLH) / 2), edTag, true,
-                    EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, 1);
+  renderer.drawText(UI_12_FONT_ID, leftX, y, "CinderOS", true, EpdFontFamily::BOLD);
+  const int verW = renderer.getTextWidth(UI_10_FONT_ID, kCinderOsVersion, EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, rightX - verW, y + std::max(0, (ui12LH - ui10LH) / 2), kCinderOsVersion, true,
+                    EpdFontFamily::BOLD);
   y += ui12LH + (isLarge ? 12 : 8);
 
-  const char* blurb =
-      "A fast native Linux e-reader operating system for classic Kindles, built on the CrossPoint Reader engine with "
-      "Bitter slab-serif typography.";
+  const char* blurb = "A fast native Linux e-reader operating system, built for Kindle.";
   const auto blurbLines = renderer.wrappedText(UI_10_FONT_ID, blurb, innerW, 3, EpdFontFamily::REGULAR);
   for (const auto& line : blurbLines) {
     renderer.drawText(UI_10_FONT_ID, leftX, y, line.c_str());
     y += ui10LH + 2;
   }
 
-  y += isLarge ? 18 : 10;
+  y += isLarge ? 16 : 10;
   renderer.drawLine(leftX, y, rightX, y, true);
-  y += isLarge ? 14 : 10;
+  y += isLarge ? 14 : 9;
 
   struct InfoRow {
     const char* key;
@@ -275,112 +354,161 @@ void AboutActivity::render(RenderLock&&) {
       {"UI Typeface", &info_.uiFontLine},
       {"Reading Log", &info_.readingLine},
   };
-  const int rowStep = ui10LH + (isLarge ? 14 : 9);
+  const int rowStep = ui10LH + (isLarge ? 13 : 8);
   for (const auto& r : osRows) {
     renderer.drawText(UI_10_FONT_ID, leftX, y, r.key, true, EpdFontFamily::BOLD);
     const int kw = renderer.getTextWidth(UI_10_FONT_ID, r.key, EpdFontFamily::BOLD);
-    const int maxValW = std::max(60, innerW - kw - 18);
+    const int maxValW = std::max(60, innerW - kw - 20);
     const auto vStr = renderer.truncatedText(UI_10_FONT_ID, r.val->c_str(), maxValW, EpdFontFamily::REGULAR);
     const int vw = renderer.getTextWidth(UI_10_FONT_ID, vStr.c_str());
     renderer.drawText(UI_10_FONT_ID, rightX - vw, y, vStr.c_str());
     y += rowStep;
   }
 
-  // ---- 2. Bottom Fetch Panel (neofetch / fastfetch style) ----
-  const int fetchMarginBot = isLarge ? 26 : 16;
-  const int fetchTop = std::max(y + (isLarge ? 20 : 12),
-                                content.y + content.height - fetchMarginBot - (isLarge ? 470 : 334));
-  const int fetchH = (content.y + content.height - fetchMarginBot) - fetchTop;
+  // ---- 2. Bottom Interactive Row: Acknowledgements & Licenses ----
+  const int marginBot = isLarge ? 24 : 14;
+  const int licRowH = ui10LH + (isLarge ? 28 : 20);
+  const int licRowY = content.y + content.height - marginBot - licRowH;
 
-  if (fetchH >= 200) {
-    // Crisp editorial terminal box with inverted top bar
-    renderer.drawRect(leftX, fetchTop, innerW, fetchH, true);
-    const int barH = smallLH + (isLarge ? 16 : 10);
-    renderer.fillRect(leftX, fetchTop, innerW, barH, true);
-    const char* fetchTitle = "$ cinderfetch";
-    renderer.drawText(SMALL_FONT_ID, leftX + (isLarge ? 16 : 12), fetchTop + (barH - smallLH) / 2, fetchTitle, false,
-                      EpdFontFamily::BOLD);
-    const std::string hostBadge = "kindle@" + info_.hostSlug;
-    const int hbW = renderer.getTextWidth(SMALL_FONT_ID, hostBadge.c_str());
-    renderer.drawText(SMALL_FONT_ID, rightX - hbW - (isLarge ? 16 : 12), fetchTop + (barH - smallLH) / 2,
-                      hostBadge.c_str(), false, EpdFontFamily::REGULAR);
+  renderer.drawRect(leftX, licRowY, innerW, licRowH, true);
+  renderer.fillRect(leftX, licRowY, isLarge ? 6 : 5, licRowH, true);
+  const int licTextY = licRowY + std::max(0, (licRowH - ui10LH) / 2);
+  renderer.drawText(UI_10_FONT_ID, leftX + (isLarge ? 20 : 14), licTextY, "Acknowledgements & Licenses", true,
+                    EpdFontFamily::BOLD);
+  const char* openLbl = "Open  >";
+  const int openW = renderer.getTextWidth(SMALL_FONT_ID, openLbl, EpdFontFamily::REGULAR);
+  renderer.drawText(SMALL_FONT_ID, rightX - openW - (isLarge ? 18 : 12),
+                    licRowY + std::max(0, (licRowH - smallLH) / 2), openLbl);
 
-    const int bodyY = fetchTop + barH + (isLarge ? 18 : 12);
-    const int bodyH = fetchH - barH - (isLarge ? 28 : 18);
+  // ---- 3. Clean Editorial System Information Section ----
+  const int sysTop = y + (isLarge ? 14 : 8);
+  const int sysBot = licRowY - (isLarge ? 20 : 12);
+  const int sysH = sysBot - sysTop;
 
-    // Left column: Cinder geometric ember-and-book emblem
-    const int artW = isLarge ? 176 : 118;
-    const int artX = leftX + (isLarge ? 18 : 10);
-    const int artH = std::min(bodyH - smallLH - 10, isLarge ? 210 : 148);
-    const int artY = bodyY + std::max(0, (bodyH - artH - smallLH - 10) / 2);
-    drawCinderEmblem(renderer, artX, artY, artW, artH);
-    const char* cap = "CINDER";
-    const int capW = renderer.getTextAdvanceX(SMALL_FONT_ID, cap, EpdFontFamily::BOLD, 2);
-    renderer.drawText(SMALL_FONT_ID, artX + (artW - capW) / 2, artY + artH + 6, cap, true, EpdFontFamily::BOLD,
-                      BidiUtils::BidiBaseDir::AUTO, 2);
+  if (sysH >= 150) {
+    renderer.drawLine(leftX, sysTop, rightX, sysTop, true);
+    const int kickY = sysTop + (isLarge ? 14 : 9);
+    renderer.drawText(SMALL_FONT_ID, leftX, kickY, "SYSTEM  INFORMATION", true, EpdFontFamily::REGULAR,
+                      BidiUtils::BidiBaseDir::AUTO, 1);
 
-    // Vertical hairline divider between emblem and fetch specs
+    const int bodyY = kickY + smallLH + (isLarge ? 16 : 10);
+    const int bodyH = sysBot - bodyY;
+
+    // Right: clean generously-spaced spec table (compute its height first so emblem + divider align cleanly)
+    const int artW = isLarge ? 156 : 106;
+    const int artX = leftX + (isLarge ? 8 : 2);
     const int divX = artX + artW + (isLarge ? 18 : 10);
-    renderer.drawLine(divX, bodyY, divX, fetchTop + fetchH - (isLarge ? 18 : 12), true);
+    const int specX = divX + (isLarge ? 22 : 14);
+    const int specW = rightX - specX;
 
-    // Right column: live Linux fetch lines
-    const int specX = divX + (isLarge ? 20 : 12);
-    const int specW = rightX - specX - (isLarge ? 14 : 10);
-    int sy = bodyY;
-
-    const std::string headerLine = "kindle@" + info_.hostSlug;
-    renderer.drawText(SMALL_FONT_ID, specX, sy, headerLine.c_str(), true, EpdFontFamily::BOLD);
-    sy += smallLH + 4;
-    renderer.drawLine(specX, sy, specX + std::min(specW, isLarge ? 220 : 150), sy, true);
-    sy += isLarge ? 12 : 7;
-
-    struct FetchLine {
+    struct SpecLine {
       const char* k;
       const std::string* v;
     };
-    const FetchLine lines[] = {
-        {"OS", &info_.osLine},
-        {"Host", &info_.modelName},
-        {"Kernel", &info_.kernelLine},
-        {"CPU", &info_.cpuLine},
-        {"Display", &info_.displayLine},
-        {"Memory", &info_.memoryLine},
-        {"Storage", &info_.storageLine},
-        {"Uptime", &info_.uptimeLine},
-        {"Battery", &info_.batteryLine},
+    const SpecLine specs[] = {
+        {"OS", &info_.osLine},           {"Host", &info_.modelName},     {"Kernel", &info_.kernelLine},
+        {"CPU", &info_.cpuLine},         {"Display", &info_.displayLine}, {"Memory", &info_.memoryLine},
+        {"Storage", &info_.storageLine}, {"Uptime", &info_.uptimeLine},  {"Battery", &info_.batteryLine},
     };
 
-    const int swatchH = isLarge ? 18 : 14;
-    const int swatchReserve = swatchH + (isLarge ? 22 : 14);
-    const int maxSpecBot = fetchTop + fetchH - swatchReserve - (isLarge ? 10 : 6);
-    const int keyColW = isLarge ? 86 : 66;
-    const int lineStep = smallLH + (isLarge ? 9 : 4);
+    // Measure widest key label and add generous spacing so keys never crowd values.
+    int maxKeyW = 0;
+    for (const auto& sp : specs) {
+      maxKeyW = std::max(maxKeyW, renderer.getTextWidth(SMALL_FONT_ID, sp.k, EpdFontFamily::BOLD));
+    }
+    const int keyColW = maxKeyW + (isLarge ? 30 : 22);
+    const int valMaxW = std::max(40, specW - keyColW);
 
-    for (const auto& fl : lines) {
-      if (sy + smallLH > maxSpecBot) break;
-      renderer.drawText(SMALL_FONT_ID, specX, sy, fl.k, true, EpdFontFamily::BOLD);
-      const int valMaxW = std::max(40, specW - keyColW);
-      const auto vStr = renderer.truncatedText(SMALL_FONT_ID, fl.v->c_str(), valMaxW, EpdFontFamily::REGULAR);
+    const int count = static_cast<int>(sizeof(specs) / sizeof(specs[0]));
+    const int naturalStep = smallLH + (isLarge ? 12 : 7);
+    const int fittedStep = (count > 0 && bodyH > smallLH) ? std::min(naturalStep, bodyH / count) : naturalStep;
+    const int lineStep = std::max(smallLH + 2, fittedStep);
+
+    int sy = bodyY;
+    int drawnCount = 0;
+    for (const auto& sp : specs) {
+      if (sy + smallLH > sysBot) break;
+      renderer.drawText(SMALL_FONT_ID, specX, sy, sp.k, true, EpdFontFamily::BOLD);
+      const auto vStr = renderer.truncatedText(SMALL_FONT_ID, sp.v->c_str(), valMaxW, EpdFontFamily::REGULAR);
       renderer.drawText(SMALL_FONT_ID, specX + keyColW, sy, vStr.c_str());
       sy += lineStep;
+      ++drawnCount;
     }
 
-    // 4-shade Pearl E-Ink grayscale palette bar (E-Ink equivalent of neofetch color blocks)
-    const int swY = fetchTop + fetchH - swatchH - (isLarge ? 16 : 12);
-    const int swW = isLarge ? 38 : 28;
-    const int swGap = isLarge ? 8 : 6;
-    renderer.fillRect(specX, swY, swW, swatchH, true);  // Black
-    renderer.fillRectDither(specX + (swW + swGap) * 1, swY, swW, swatchH, Color::DarkGray);
-    renderer.drawRect(specX + (swW + swGap) * 1, swY, swW, swatchH, true);
-    renderer.fillRectDither(specX + (swW + swGap) * 2, swY, swW, swatchH, Color::LightGray);
-    renderer.drawRect(specX + (swW + swGap) * 2, swY, swW, swatchH, true);
-    renderer.fillRect(specX + (swW + swGap) * 3, swY, swW, swatchH, false);
-    renderer.drawRect(specX + (swW + swGap) * 3, swY, swW, swatchH, true);  // Paper White
+    const int specsBlockH = (drawnCount > 0) ? ((drawnCount - 1) * lineStep + smallLH) : bodyH;
+    const int artH = std::min(specsBlockH, isLarge ? 188 : 132);
+    const int artY = bodyY + std::max(0, (specsBlockH - artH) / 2);
+    drawCinderEmblem(renderer, artX, artY, artW, artH);
+    renderer.drawLine(divX, bodyY, divX, bodyY + specsBlockH, true);
+  }
+}
 
-    const char* palLbl = "4-LEVEL PEARL";
-    renderer.drawText(SMALL_FONT_ID, specX + (swW + swGap) * 4 + (isLarge ? 10 : 6),
-                      swY + std::max(0, (swatchH - smallLH) / 2), palLbl);
+void AboutActivity::renderLicenses(const Rect& content, int pageWidth, int pageHeight) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const bool isLarge = (pageHeight >= 1000);
+  const int padX = isLarge ? 36 : 24;
+  const int leftX = content.x + padX;
+  const int rightX = content.x + content.width - padX;
+  const int innerW = rightX - leftX;
+
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
+
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, "Acknowledgements & Licenses",
+                 nullptr, true);
+
+  const int perPage = licensesPerPage(pageHeight);
+  const int totalPages = licensePageCount(pageHeight);
+  licensePage_ = std::clamp(licensePage_, 0, totalPages - 1);
+
+  const int startIdx = licensePage_ * perPage;
+  const int endIdx = std::min(kLicenseCount, startIdx + perPage);
+
+  int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 20 : 12);
+  const int footH = smallLH + (isLarge ? 26 : 18);
+  const int footTop = content.y + content.height - footH - (isLarge ? 10 : 6);
+
+  if (licensePage_ == 0) {
+    const char* intro = "CinderOS builds on the following open-source projects and community work:";
+    const auto introLines = renderer.wrappedText(SMALL_FONT_ID, intro, innerW, 2, EpdFontFamily::ITALIC);
+    for (const auto& l : introLines) {
+      renderer.drawText(SMALL_FONT_ID, leftX, y, l.c_str(), true, EpdFontFamily::ITALIC);
+      y += smallLH + 2;
+    }
+    y += isLarge ? 12 : 8;
+    renderer.drawLine(leftX, y, rightX, y, true);
+    y += isLarge ? 14 : 10;
   }
 
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  for (int i = startIdx; i < endIdx; ++i) {
+    const auto& entry = kLicenses[i];
+    if (y + ui10LH + smallLH > footTop) break;
+
+    renderer.drawText(UI_10_FONT_ID, leftX, y, entry.name, true, EpdFontFamily::BOLD);
+    const int licW = renderer.getTextWidth(SMALL_FONT_ID, entry.license, EpdFontFamily::REGULAR);
+    renderer.drawText(SMALL_FONT_ID, rightX - licW, y + std::max(0, (ui10LH - smallLH) / 2), entry.license);
+    y += ui10LH + (isLarge ? 5 : 3);
+
+    const auto descLines = renderer.wrappedText(SMALL_FONT_ID, entry.desc, innerW, 2, EpdFontFamily::REGULAR);
+    for (const auto& dl : descLines) {
+      if (y + smallLH > footTop) break;
+      renderer.drawText(SMALL_FONT_ID, leftX, y, dl.c_str());
+      y += smallLH + 2;
+    }
+
+    y += isLarge ? 12 : 8;
+    if (i + 1 < endIdx && y < footTop - 8) {
+      renderer.drawLine(leftX, y, rightX, y, true);
+      y += isLarge ? 14 : 9;
+    }
+  }
+
+  // Footer with Back hint + page indicator
+  renderer.drawLine(leftX, footTop, rightX, footTop, true);
+  const int footTextY = footTop + (isLarge ? 12 : 8);
+  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Back: Return  ·  Up/Down: Page");
+  char pageBuf[32];
+  std::snprintf(pageBuf, sizeof(pageBuf), "Page %d of %d", licensePage_ + 1, totalPages);
+  const int pw = renderer.getTextWidth(SMALL_FONT_ID, pageBuf, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, rightX - pw, footTextY, pageBuf, true, EpdFontFamily::BOLD);
 }

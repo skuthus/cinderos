@@ -537,7 +537,7 @@ do_usb_drive_mode() {
     rm -f /var/tmp/cinder-usb-screen-painted 2>/dev/null || true
   elif has_cmd eips; then
     eips -c 2>/dev/null || true
-    eips 4 14 "Cinder OS - USB Drive Mode" 2>/dev/null || true
+    eips 4 14 "CinderOS - USB Drive Mode" 2>/dev/null || true
     eips 4 16 "Connect USB cable to transfer books." 2>/dev/null || true
     eips 4 18 "Safely eject when done to resume." 2>/dev/null || true
     eips 4 20 "(Resumes automatically in 60s if no USB)" 2>/dev/null || true

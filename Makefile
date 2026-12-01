@@ -207,7 +207,7 @@ SIM_HAL_CPP := \
 	$(SIM)/src/simulator_main.cpp
 
 K3_APP_CPP := $(filter-out $(CP)/src/activities/home/HomeActivity.cpp,$(CP_APP_CPP))
-SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/AboutActivity_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/ClockSettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp
+SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/AboutActivity_kindle3.cpp $(HAL)/NotebookActivity_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/ClockSettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp
 SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
 
 # ---- Target 1: Kindle Keyboard 3 (ARMv5TE arm926ej_s static Linux musl) ----
@@ -350,6 +350,11 @@ $(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activiti
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 # Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
 $(K3_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
@@ -403,6 +408,11 @@ $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activiti
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 # Kindle DX (1200px tall) fits ~31 TOC rows: enlarge TOC_WINDOW to 48 and set itemsWindowCount
 $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.o: $(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.cpp $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h

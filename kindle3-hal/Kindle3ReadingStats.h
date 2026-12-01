@@ -77,14 +77,14 @@ inline uint32_t countBookmarksAndHighlights() {
   uint32_t total = 0;
   const std::string root = sdRoot();
 
-  // 1. Count saved clippings/highlights (/.crosspoint/clippings/*.clp).
+  // 1. Count saved clippings/highlights (/.crosspoint/clippings/*.bin).
   // Format header: uint8_t version (1..4), uint16_t count (little-endian).
   const std::string clipDir = root + "/.crosspoint/clippings";
   if (DIR* d = opendir(clipDir.c_str())) {
     while (struct dirent* ent = readdir(d)) {
       if (ent->d_name[0] == '.') continue;
       const std::string name = ent->d_name;
-      if (name.size() < 4 || name.compare(name.size() - 4, 4, ".clp") != 0) continue;
+      if (name.size() < 4 || name.compare(name.size() - 4, 4, ".bin") != 0) continue;
       const std::string full = clipDir + "/" + name;
       if (FILE* f = std::fopen(full.c_str(), "rb")) {
         uint8_t hdr[3] = {};
@@ -115,6 +115,18 @@ inline uint32_t countBookmarksAndHighlights() {
       }
     }
     closedir(d);
+  }
+
+  // 3. Count saved CinderOS reading notes (/.crosspoint/notes.json).
+  {
+    std::ifstream in(root + "/.crosspoint/notes.json");
+    if (in) {
+      JsonDocument doc;
+      if (!deserializeJson(doc, in)) {
+        JsonArrayConst arr = doc["notes"].as<JsonArrayConst>();
+        if (!arr.isNull()) total += static_cast<uint32_t>(arr.size());
+      }
+    }
   }
 
   return total;

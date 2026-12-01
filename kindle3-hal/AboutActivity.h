@@ -3,10 +3,10 @@
 #include <string>
 
 #include "activities/Activity.h"
+#include "components/UITheme.h"
 
-// Editorial Cinder OS About screen with an embedded live hardware fetch panel
-// (OS, kernel, host, CPU clock, resolution, memory, storage, uptime, battery,
-// and 4-shade Pearl grayscale palette swatches).
+// Editorial About CinderOS screen with live hardware/system information and a
+// built-in Acknowledgements & Licenses viewer.
 class AboutActivity final : public Activity {
  public:
   explicit AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -16,9 +16,8 @@ class AboutActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  struct SystemFetchInfo {
+  struct SystemInfo {
     std::string deviceName;
-    std::string hostSlug;
     std::string modelName;
     std::string osLine;
     std::string kernelLine;
@@ -32,6 +31,12 @@ class AboutActivity final : public Activity {
     std::string readingLine;
   };
 
-  SystemFetchInfo info_{};
+  SystemInfo info_{};
+  bool showingLicenses_ = false;
+  int licensePage_ = 0;
+
   void collectSystemInfo();
+  void renderAbout(const Rect& content, int pageWidth, int pageHeight);
+  void renderLicenses(const Rect& content, int pageWidth, int pageHeight);
+  int licensePageCount(int pageHeight) const;
 };

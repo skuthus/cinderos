@@ -26,9 +26,11 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
+#include "Kindle3NotesStore.h"
 #include "Kindle3ReadingStats.h"
 #include "KindleDeviceName.h"
 #include "MappedInputManager.h"
+#include "NotebookActivity.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
@@ -40,6 +42,7 @@ namespace {
 
 struct CinderHomeCache {
   kindle3::reading_stats::Summary stats{};
+  kindle3::notes::BookAnnotationCounts heroCounts{};
   uint32_t libraryBookCount = 0;
   std::vector<int> recentProgress;  // aligned with HomeActivity::recentBooks
   bool valid = false;
@@ -118,6 +121,8 @@ void refreshCinderHomeCache(const std::vector<RecentBook>& recentBooks) {
   for (const auto& b : recentBooks) {
     gCinderHome.recentProgress.push_back(loadBookProgress(b.path));
   }
+  gCinderHome.heroCounts =
+      recentBooks.empty() ? kindle3::notes::BookAnnotationCounts{} : kindle3::notes::countForBook(recentBooks[0].path);
   gCinderHome.valid = true;
 }
 
@@ -197,22 +202,101 @@ void drawEditorialCoverSlot(const GfxRenderer& renderer, const RecentBook& book,
   renderer.drawRect(slot.x, slot.y, slot.width, slot.height, true);
 }
 
+// Crisp solid black charging bolt (drawn cleanly beside the battery, never cracking its body).
+void drawChargingBoltIcon(const GfxRenderer& renderer, int x, int y, int w, int h) {
+  const int midY = y + h / 2;
+  const int upperX[3] = {x + (w * 68) / 100, x + w, x + (w * 20) / 100};
+  const int upperY[3] = {y, y, midY + 1};
+  renderer.fillPolygon(upperX, upperY, 3, true);
+  // Crisp horizontal bridge
+  renderer.fillRect(x + (w * 15) / 100, midY - 1, (w * 72) / 100, 3, true);
+  const int lowerX[3] = {x + (w * 85) / 100, x + (w * 32) / 100, x};
+  const int lowerY[3] = {midY - 1, y + h, y + h};
+  renderer.fillPolygon(lowerX, lowerY, 3, true);
+}
+
+// Clean editorial battery icon (wide proportional fill + solid right terminal nub).
+void drawCinderBattery(const GfxRenderer& renderer, int x, int y, int w, int h, uint16_t pct) {
+  const int bodyW = w - 3;
+  // Crisp rectangular battery shell
+  renderer.drawRect(x, y, bodyW, h, true);
+  // Solid positive terminal nub on right
+  const int nubH = std::max(4, h - 6);
+  const int nubY = y + (h - nubH) / 2;
+  renderer.fillRect(x + bodyW, nubY, 3, nubH, true);
+  // Proportional fill inside with 2px breathing inset
+  const int maxFill = bodyW - 4;
+  const int fillH = h - 4;
+  if (maxFill > 0 && fillH > 0) {
+    const uint16_t clamped = std::min<uint16_t>(pct, 100);
+    int fillW = (static_cast<int>(clamped) * maxFill + 50) / 100;
+    if (clamped > 0 && fillW < 1) fillW = 1;
+    if (fillW > maxFill) fillW = maxFill;
+    if (fillW > 0) {
+      renderer.fillRect(x + 2, y + 2, fillW, fillH, true);
+    }
+  }
+}
+
+// Mini bookmark ribbon icon (notched bottom).
+void drawMiniBookmarkIcon(const GfxRenderer& renderer, int x, int y, int w, int h) {
+  const int midX = x + w / 2;
+  const int notchY = y + h - std::max(3, h / 3);
+  renderer.drawLine(x, y, x + w - 1, y, true);
+  renderer.drawLine(x, y, x, y + h - 1, true);
+  renderer.drawLine(x + w - 1, y, x + w - 1, y + h - 1, true);
+  renderer.drawLine(x, y + h - 1, midX, notchY, true);
+  renderer.drawLine(x + w - 1, y + h - 1, midX, notchY, true);
+  // Subtle top bar accent
+  renderer.drawLine(x + 1, y + 1, x + w - 2, y + 1, true);
+}
+
+// Mini highlight / quotation icon (two bold editorial quote marks).
+void drawMiniQuoteIcon(const GfxRenderer& renderer, int x, int y, int w, int h) {
+  const int colW = std::max(3, (w - 3) / 2);
+  const int boxH = std::max(4, h / 2);
+  const int topY = y + std::max(1, (h - (boxH + 3)) / 2);
+  for (int q = 0; q < 2; ++q) {
+    const int qx = x + q * (colW + 3);
+    renderer.fillRect(qx, topY, colW, boxH, true);
+    // Tail curve down-left
+    renderer.drawLine(qx + colW - 1, topY + boxH, qx + 1, topY + boxH + 3, true);
+    renderer.drawLine(qx + colW - 2, topY + boxH, qx, topY + boxH + 3, true);
+  }
+}
+
+// Mini note card icon (clean page outline with 3 ruled text lines).
+void drawMiniNoteIcon(const GfxRenderer& renderer, int x, int y, int w, int h) {
+  renderer.drawRect(x, y, w, h, true);
+  const int lineX1 = x + 2;
+  const int lineX2 = x + w - 3;
+  if (lineX2 > lineX1) {
+    const int y1 = y + std::max(3, h / 4);
+    const int y2 = y + h / 2;
+    const int y3 = y + std::min(h - 3, (h * 3) / 4);
+    renderer.drawLine(lineX1, y1, lineX2, y1, true);
+    renderer.drawLine(lineX1, y2, lineX2, y2, true);
+    renderer.drawLine(lineX1, y3, lineX1 + (lineX2 - lineX1) * 2 / 3, y3, true);
+  }
+}
+
 struct BottomNavEntry {
   const char* label;
   HomeMenuItem item;
   bool showCount;
+  bool isNotebook;
 };
 
 std::vector<BottomNavEntry> buildCinderBottomNav(HomeMenuItem slot) {
   std::vector<BottomNavEntry> nav;
-  nav.push_back({"LIBRARY", HomeMenuItem::LIBRARY, true});
-  nav.push_back({"FILES", HomeMenuItem::FILE_BROWSER, false});
+  nav.push_back({"LIBRARY", HomeMenuItem::LIBRARY, true, false});
+  nav.push_back({"NOTEBOOK", HomeMenuItem::NONE, false, true});
   if (slot == HomeMenuItem::PLUGINS) {
-    nav.push_back({"PLUGINS", HomeMenuItem::PLUGINS, false});
+    nav.push_back({"PLUGINS", HomeMenuItem::PLUGINS, false, false});
   } else if (slot == HomeMenuItem::OPDS_BROWSER) {
-    nav.push_back({"OPDS", HomeMenuItem::OPDS_BROWSER, false});
+    nav.push_back({"OPDS", HomeMenuItem::OPDS_BROWSER, false, false});
   }
-  nav.push_back({"SETTINGS", HomeMenuItem::SETTINGS_MENU, false});
+  nav.push_back({"SETTINGS", HomeMenuItem::SETTINGS_MENU, false, false});
   return nav;
 }
 
@@ -528,6 +612,19 @@ void HomeActivity::loop() {
       }
       const int navIdx = selectorIndex - bookCount;
       if (navIdx < 0 || navIdx >= static_cast<int>(nav.size())) return;
+      if (nav[navIdx].isNotebook) {
+        const std::string bPath = recentBooks.empty() ? std::string{} : recentBooks[0].path;
+        const std::string bTitle = recentBooks.empty() ? std::string{} : recentBooks[0].title;
+        auto nb = makeUniqueNoThrow<NotebookActivity>(renderer, mappedInput, NotebookActivity::Tab::Bookmarks, bPath,
+                                                      bTitle);
+        if (nb) {
+          startActivityForResult(std::move(nb), [this](const ActivityResult&) {
+            gCinderHome.valid = false;
+            requestUpdate();
+          });
+        }
+        return;
+      }
       switch (nav[navIdx].item) {
         case HomeMenuItem::LIBRARY:
           onLibraryOpen();
@@ -790,18 +887,27 @@ void HomeActivity::render(RenderLock&&) {
 
     // Right status first so we know exact remaining width for custom Device Name + Date.
     const uint16_t battPct = powerManager.getBatteryPercentage();
+    const bool charging = gpio.isUsbConnected();
     const int battW = metrics.batteryWidth;
     const int battH = metrics.batteryHeight;
-    const int battX = rightX - battW - 2;
+    const int battX = rightX - battW;
     const int battY = mastTop + std::max(0, (mastRuleY - mastTop - battH) / 2);
-    BaseTheme::drawBatteryOutline(renderer, battX, battY, battW, battH);
-    GUI.fillBatteryIcon(renderer, Rect{battX, battY, battW, battH}, battPct);
+    drawCinderBattery(renderer, battX, battY, battW, battH, battPct);
+
+    int rightCursor = battX;
+    if (charging) {
+      const int boltW = isDxg ? 10 : 8;
+      const int boltH = battH;
+      const int boltX = rightCursor - boltW - (isDxg ? 6 : 5);
+      drawChargingBoltIcon(renderer, boltX, battY, boltW, boltH);
+      rightCursor = boltX;
+    }
 
     char battBuf[12];
     std::snprintf(battBuf, sizeof(battBuf), "%u%%", static_cast<unsigned>(battPct));
     const int battTextW = renderer.getTextWidth(SMALL_FONT_ID, battBuf);
     const int statusTextY = mastTop + std::max(0, (mastRuleY - mastTop - smallLH) / 2);
-    int rightCursor = battX - 8 - battTextW;
+    rightCursor -= (isDxg ? 9 : 7) + battTextW;
     renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, battBuf);
 
     const std::string clockStr = formatHeaderClock();
@@ -897,10 +1003,10 @@ void HomeActivity::render(RenderLock&&) {
         if (fillW > 0) renderer.fillRect(metaX, barY, fillW, barH, true);
       }
 
-      // Resume CTA pill
+      // Resume CTA pill + per-book Bookmarks / Quotes / Notes counters on the right
       const char* cta = "RESUME  READING";
       const int ctaTextW = renderer.getTextAdvanceX(SMALL_FONT_ID, cta, EpdFontFamily::BOLD, 1);
-      const int pillW = std::min(metaW, ctaTextW + (isDxg ? 28 : 20));
+      const int pillW = std::min(metaW, ctaTextW + (isDxg ? 26 : 18));
       if (heroFocused) {
         renderer.fillRect(metaX, pillY, pillW, pillH, true);
         renderer.drawText(SMALL_FONT_ID, metaX + (pillW - ctaTextW) / 2, pillY + (pillH - smallLH) / 2, cta, false,
@@ -910,6 +1016,47 @@ void HomeActivity::render(RenderLock&&) {
         renderer.drawRect(metaX, pillY, pillW, pillH, true);
         renderer.drawText(SMALL_FONT_ID, metaX + (pillW - ctaTextW) / 2, pillY + (pillH - smallLH) / 2, cta, true,
                           EpdFontFamily::BOLD, BidiUtils::BidiBaseDir::AUTO, 1);
+      }
+
+      // Draw Bookmark / Quote / Note icons + counts cleanly beside RESUME READING when space allows.
+      const int iconH = isDxg ? 14 : 12;
+      const int bmW = isDxg ? 10 : 9;
+      const int qtW = isDxg ? 12 : 10;
+      const int ntW = isDxg ? 12 : 10;
+      const int iconValGap = isDxg ? 6 : 4;
+      const int chipGap = isDxg ? 18 : 12;
+
+      char bmBuf[12], qtBuf[12], ntBuf[12];
+      std::snprintf(bmBuf, sizeof(bmBuf), "%u", static_cast<unsigned>(gCinderHome.heroCounts.bookmarks));
+      std::snprintf(qtBuf, sizeof(qtBuf), "%u", static_cast<unsigned>(gCinderHome.heroCounts.quotes));
+      std::snprintf(ntBuf, sizeof(ntBuf), "%u", static_cast<unsigned>(gCinderHome.heroCounts.notes));
+
+      const int bmNumW = renderer.getTextWidth(SMALL_FONT_ID, bmBuf, EpdFontFamily::BOLD);
+      const int qtNumW = renderer.getTextWidth(SMALL_FONT_ID, qtBuf, EpdFontFamily::BOLD);
+      const int ntNumW = renderer.getTextWidth(SMALL_FONT_ID, ntBuf, EpdFontFamily::BOLD);
+
+      const int totalChipsW =
+          (bmW + iconValGap + bmNumW) + chipGap + (qtW + iconValGap + qtNumW) + chipGap + (ntW + iconValGap + ntNumW);
+      const int availRightW = metaW - pillW - (isDxg ? 16 : 10);
+
+      if (totalChipsW <= availRightW) {
+        int cx = metaX + metaW - totalChipsW;
+        const int iconY = pillY + std::max(0, (pillH - iconH) / 2);
+        const int numY = pillY + std::max(0, (pillH - smallLH) / 2);
+
+        drawMiniBookmarkIcon(renderer, cx, iconY, bmW, iconH);
+        cx += bmW + iconValGap;
+        renderer.drawText(SMALL_FONT_ID, cx, numY, bmBuf, true, EpdFontFamily::BOLD);
+        cx += bmNumW + chipGap;
+
+        drawMiniQuoteIcon(renderer, cx, iconY, qtW, iconH);
+        cx += qtW + iconValGap;
+        renderer.drawText(SMALL_FONT_ID, cx, numY, qtBuf, true, EpdFontFamily::BOLD);
+        cx += qtNumW + chipGap;
+
+        drawMiniNoteIcon(renderer, cx, iconY, ntW, iconH);
+        cx += ntW + iconValGap;
+        renderer.drawText(SMALL_FONT_ID, cx, numY, ntBuf, true, EpdFontFamily::BOLD);
       }
     } else {
       // Empty state: clean editorial prompt
@@ -1004,9 +1151,9 @@ void HomeActivity::render(RenderLock&&) {
       }
     }
 
-    // ---- 5. Also Reading Band (fills naturally down to the Bottom Bar) ----
+    // ---- 5. In Progress Band (fills naturally down to the Bottom Bar) ----
     if (bookCount > 1 && alsoLay.maxRows > 0) {
-      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "ALSO  READING", true, EpdFontFamily::REGULAR,
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
 
       const int listTop = alsoLay.listTop;
