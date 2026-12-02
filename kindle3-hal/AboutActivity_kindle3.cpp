@@ -185,7 +185,52 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
-int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 9 : 6; }
+struct LicensePageRange {
+  int start = 0;
+  int end = 0;
+};
+
+// Dynamically paginate Acknowledgements & Licenses by exact measured entry height
+// so every page fills cleanly down to the footer rule across K3, DXG, Voyage, and any UI font size.
+std::vector<LicensePageRange> computeLicensePages(const GfxRenderer& renderer, const Rect& content, int pageHeight) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const bool isLarge = (pageHeight >= 1000);
+  const int padX = isLarge ? 36 : 24;
+  const int innerW = std::max(80, content.width - padX * 2);
+
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
+  const int titleFontId = isLarge ? UI_10_FONT_ID : SMALL_FONT_ID;
+  const int titleLH = isLarge ? ui10LH : smallLH;
+
+  const int baseTop = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 8);
+  const int footH = smallLH + (isLarge ? 22 : 14);
+  const int footTop = content.y + content.height - footH - (isLarge ? 8 : 4);
+  const int introH = smallLH + (isLarge ? 8 : 5) + (isLarge ? 10 : 6);
+  const int divStep = (isLarge ? 8 : 5) + (isLarge ? 9 : 6);
+
+  std::vector<LicensePageRange> pages;
+  int idx = 0;
+  while (idx < kLicenseCount) {
+    const bool firstPage = pages.empty();
+    int y = baseTop + (firstPage ? introH : 0);
+    const int pageStart = idx;
+    while (idx < kLicenseCount) {
+      const auto descLines =
+          renderer.wrappedText(SMALL_FONT_ID, kLicenses[idx].desc, innerW, 2, EpdFontFamily::REGULAR);
+      const int itemH = titleLH + (isLarge ? 3 : 2) + static_cast<int>(descLines.size()) * (smallLH + 1);
+      const int needed = itemH + ((idx > pageStart) ? divStep : 0);
+      if (idx > pageStart && y + needed > footTop - (isLarge ? 6 : 4)) {
+        break;
+      }
+      y += needed;
+      ++idx;
+    }
+    pages.push_back({pageStart, idx});
+  }
+  if (pages.empty()) pages.push_back({0, 0});
+  return pages;
+}
 
 }  // namespace
 
@@ -235,8 +280,8 @@ void AboutActivity::collectSystemInfo() {
 }
 
 int AboutActivity::licensePageCount(int pageHeight) const {
-  const int perPage = licensesPerPage(pageHeight);
-  return std::max(1, (kLicenseCount + perPage - 1) / perPage);
+  const Rect content = UITheme::getInstance().getContentArea(renderer);
+  return static_cast<int>(computeLicensePages(renderer, content, pageHeight).size());
 }
 
 void AboutActivity::loop() {
@@ -406,12 +451,12 @@ void AboutActivity::renderLicenses(const Rect& content, int pageWidth, int pageH
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, "Acknowledgements & Licenses",
                  nullptr, true);
 
-  const int perPage = licensesPerPage(pageHeight);
-  const int totalPages = licensePageCount(pageHeight);
+  const auto pages = computeLicensePages(renderer, content, pageHeight);
+  const int totalPages = static_cast<int>(pages.size());
   licensePage_ = std::clamp(licensePage_, 0, totalPages - 1);
 
-  const int startIdx = licensePage_ * perPage;
-  const int endIdx = std::min(kLicenseCount, startIdx + perPage);
+  const int startIdx = pages[static_cast<size_t>(licensePage_)].start;
+  const int endIdx = pages[static_cast<size_t>(licensePage_)].end;
 
   int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 8);
   const int footH = smallLH + (isLarge ? 22 : 14);
