@@ -369,7 +369,7 @@ function renderFinishInstructions(item, device) {
   const callout = $('finish-callout');
   const addStep = (html) => {
     const li = document.createElement('li');
-    li.innerHTML = html;
+    li.innerHTML = `<span class="step-text">${html}</span>`;
     list.appendChild(li);
   };
 
