@@ -189,23 +189,29 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   };
   SETTINGS.sdFontResolverCtx = this;
 
-  // On a fresh Kindle 3 / DX install (no saved settings.json yet), default reader
-  // font size to 11 pt and preset Literata as the default book font; on Kindle DX
-  // also default refreshFrequency to Every 5 pages to keep aging 9.7" Pearl panels crisp.
+  // On a fresh Kindle 3 / DX install (no saved settings.json yet), apply CinderOS's
+  // curated editorial reading defaults (Literata 11pt, 20% line spacing, 100% word
+  // spacing, 0% char spacing, 2-space indent, justified, 20 margin, Max contrast).
   const bool isFreshInstall = !Storage.exists("/.crosspoint/settings.json");
+  bool saveFreshDefaults = false;
   if (isFreshInstall) {
-    if (SETTINGS.fontPointSize == CrossPointSettings::DEFAULT_FONT_POINT_SIZE) {
-      SETTINGS.fontPointSize = kindle3::uifont::kDefaultPointSize;
-    }
+    SETTINGS.fontPointSize = 11;
+    SETTINGS.lineSpacing = CrossPointSettings::LINE_SPACING_120;
+    SETTINGS.wordSpacing = 100;
+    SETTINGS.characterSpacing = CrossPointSettings::CHARACTER_SPACING_OFFSET;
+    SETTINGS.paragraphIndentSpaces = 2;
+    SETTINGS.paragraphAlignment = CrossPointSettings::JUSTIFIED;
+    SETTINGS.screenMargin = 20;
     SETTINGS.clockShowInHeader = 1;
 #ifdef KINDLE_DX_NATIVE
     SETTINGS.refreshFrequency = CrossPointSettings::REFRESH_5;
 #endif
+    saveFreshDefaults = true;
   }
 
   // Preset Literata as the default book reading font on fresh installs (or before onboarding completes)
   // whenever no custom SD reader font has been chosen yet.
-  bool saveDefaultReaderFont = false;
+  bool saveDefaultReaderFont = saveFreshDefaults;
   if (SETTINGS.sdFontFamilyName[0] == '\0' &&
       (isFreshInstall || !Storage.exists("/.crosspoint/onboarding_done"))) {
     const char* defaultBookFont = nullptr;

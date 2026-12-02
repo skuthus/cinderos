@@ -907,10 +907,16 @@ void HomeActivity::render(RenderLock&&) {
     const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
     const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
 
-    // ---- 1. Top Editorial Masthead ----
+    // ---- 1. Top Editorial Masthead (baseline-aligned across Device Name, Date, Clock & Battery) ----
     const int mastTop = isDxg ? 20 : 12;
     const int mastRuleY = isDxg ? 68 : 50;
-    const int mastTextY = mastTop + std::max(0, (mastRuleY - mastTop - ui10LH) / 2);
+    const int ui10Asc = renderer.getFontAscenderSize(UI_10_FONT_ID);
+    const int smallAsc = renderer.getFontAscenderSize(SMALL_FONT_ID);
+    // Anchor all top-bar text on a single shared baseline centered optically in [mastTop, mastRuleY].
+    const int mastCenterY = (mastTop + mastRuleY) / 2;
+    const int mastBaseY = mastCenterY + (ui10Asc / 2);
+    const int mastTextY = mastBaseY - ui10Asc;
+    const int statusTextY = mastBaseY - smallAsc;
 
     // Right status first so we know exact remaining width for custom Device Name + Date.
     const uint16_t battPct = powerManager.getBatteryPercentage();
@@ -918,7 +924,7 @@ void HomeActivity::render(RenderLock&&) {
     const int battW = metrics.batteryWidth;
     const int battH = metrics.batteryHeight;
     const int battX = rightX - battW;
-    const int battY = mastTop + std::max(0, (mastRuleY - mastTop - battH) / 2);
+    const int battY = mastBaseY - std::max(battH, (smallAsc + battH) / 2);
     drawCinderBattery(renderer, battX, battY, battW, battH, battPct);
 
     int rightCursor = battX;
@@ -933,7 +939,6 @@ void HomeActivity::render(RenderLock&&) {
     char battBuf[12];
     std::snprintf(battBuf, sizeof(battBuf), "%u%%", static_cast<unsigned>(battPct));
     const int battTextW = renderer.getTextWidth(SMALL_FONT_ID, battBuf);
-    const int statusTextY = mastTop + std::max(0, (mastRuleY - mastTop - smallLH) / 2);
     rightCursor -= (isDxg ? 9 : 7) + battTextW;
     renderer.drawText(SMALL_FONT_ID, rightCursor, statusTextY, battBuf);
 
@@ -946,7 +951,7 @@ void HomeActivity::render(RenderLock&&) {
       }
     }
 
-    // Left: user-configurable Device Name + current date (with clean truncation guard).
+    // Left: user-configurable Device Name + current date (baseline-aligned with right status).
     const std::string dateStr = formatHeaderDate();
     const int dateW = dateStr.empty() ? 0 : renderer.getTextWidth(SMALL_FONT_ID, dateStr.c_str());
     const int dateGap = dateStr.empty() ? 0 : (isDxg ? 16 : 12);
@@ -956,8 +961,8 @@ void HomeActivity::render(RenderLock&&) {
     renderer.drawText(UI_10_FONT_ID, leftX, mastTextY, devName.c_str(), true, EpdFontFamily::BOLD);
     const int nameW = renderer.getTextWidth(UI_10_FONT_ID, devName.c_str(), EpdFontFamily::BOLD);
     if (!dateStr.empty() && (leftX + nameW + dateGap + dateW) < (rightCursor - 8)) {
-      const int dateY = mastTextY + std::max(0, (ui10LH - smallLH) / 2);
-      renderer.drawText(SMALL_FONT_ID, leftX + nameW + dateGap, dateY, dateStr.c_str(), true, EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, leftX + nameW + dateGap, statusTextY, dateStr.c_str(), true,
+                        EpdFontFamily::REGULAR);
     }
 
     renderer.drawLine(leftX, mastRuleY, rightX, mastRuleY, true);
@@ -1256,11 +1261,11 @@ void HomeActivity::render(RenderLock&&) {
           renderer.drawLine(leftX, ry + rowH - 1, rightX, ry + rowH - 1, true);
         }
       }
-    } else if (bookCount == 1 && alsoLay.maxRows > 0) {
+    } else if (bookCount <= 1 && alsoLay.maxRows > 0) {
       renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
       renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.listTop + (isDxg ? 10 : 6),
-                        "Open another book from Library to track it here.", true, EpdFontFamily::ITALIC);
+                        "Recently opened books will show here", true, EpdFontFamily::ITALIC);
     }
 
     renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH

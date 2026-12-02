@@ -520,10 +520,10 @@ int main(int argc, char **argv) {
     }
     // Use 1 ms poll cadence while background page pre-rendering or chapter builds are
     // running (so N+1/N+2 cache fills immediately between turns), 12 ms shortly after
-    // input, and 250 ms when idle (waking in <0.1 ms on any button interrupt).
+    // input, and 1000 ms when idle (waking in <0.1 ms on any button interrupt via poll()).
     const bool bgPending = kindle3::input::isBackgroundWorkPending();
     const bool recentlyActive = (now - lastActiveMs) < 600;
-    const int pollMs = bgPending ? 1 : (recentlyActive ? 12 : 250);
+    const int pollMs = bgPending ? 1 : (recentlyActive ? 12 : 1000);
     kindle3::input::waitForEvents(pollMs);
   }
 

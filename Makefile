@@ -191,6 +191,7 @@ K3_HAL_CPP := \
 	$(HAL)/HalDisplay_kindle3.cpp \
 	$(HAL)/HalGPIO_kindle3.cpp \
 	$(HAL)/HalPowerManager_kindle3.cpp \
+	$(HAL)/HalStorage_kindle3.cpp \
 	$(HAL)/KeyboardEntryActivity_kindle3.cpp \
 	$(HAL)/OnboardingActivity_kindle3.cpp \
 	$(HAL)/kindle3_main.cpp
@@ -222,12 +223,13 @@ K3_BIN     := build/crosspoint-kindle3
 K3_DEBUG   := build/crosspoint-kindle3.debug
 K3_CC      := $(ZIG) cc -target arm-linux-musleabi -mcpu=arm926ej_s+vfp2 -mfloat-abi=softfp
 K3_CXX     := $(ZIG) c++ -target arm-linux-musleabi -mcpu=arm926ej_s+vfp2 -mfloat-abi=softfp
-K3_CFLAGS  := -O2 -DKINDLE3_NATIVE=1 $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
-K3_CXXFLAGS:= -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -include $(HAL)/KindleCompat.h $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
-K3_LDFLAGS := -static -lpthread
+K3_CFLAGS  := -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
+K3_CXXFLAGS:= -std=gnu++20 -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -include $(HAL)/KindleCompat.h $(COMMON_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(COMMON_INCLUDES) $(COMMON_WARN)
+K3_LDFLAGS := -static -Wl,--gc-sections -lpthread
 
+K3_SHARED_CPP := $(filter-out $(SIM)/src/HalStorage.cpp,$(SHARED_CPP))
 K3_OBJS := \
-	$(patsubst %.cpp,$(K3_BUILD)/%.o,$(SHARED_CPP) $(K3_HAL_CPP)) \
+	$(patsubst %.cpp,$(K3_BUILD)/%.o,$(K3_SHARED_CPP) $(K3_HAL_CPP)) \
 	$(patsubst %.c,$(K3_BUILD)/%.o,$(SHARED_C) $(K3_HAL_C))
 
 # ---- Target 1b: Kindle DX / DX Graphite (824x1200 @ 150 PPI, ARM1136 i.MX31, Linux 2.6.22, hwcap=0x1d7) ----
@@ -242,11 +244,11 @@ DX_DEFS     := \
 	-DFREEINK_FONT_ENABLE_CFF=1 \
 	-DCROSSPOINT_VERSION=\"2.0.0-kindledx\" \
 	$(COMMON_BASE_DEFS)
-DX_CFLAGS   := -O2 -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
-DX_CXXFLAGS := -std=gnu++20 -O2 -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 -include $(HAL)/KindleCompat.h $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
+DX_CFLAGS   := -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
+DX_CXXFLAGS := -std=gnu++20 -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 -include $(HAL)/KindleCompat.h $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
 
 DX_OBJS := \
-	$(patsubst %.cpp,$(DX_BUILD)/%.o,$(SHARED_CPP) $(K3_HAL_CPP)) \
+	$(patsubst %.cpp,$(DX_BUILD)/%.o,$(K3_SHARED_CPP) $(K3_HAL_CPP)) \
 	$(patsubst %.c,$(DX_BUILD)/%.o,$(SHARED_C) $(K3_HAL_C))
 
 # ---- Target 2: Desktop SDL2 600x800 Simulator ----
