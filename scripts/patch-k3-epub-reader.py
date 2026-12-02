@@ -401,6 +401,25 @@ def main() -> None:
         "reader H and N direct highlight/note shortcuts",
     )
 
+    # 1b2d. Classic Kindle reader ergonomics:
+    #       - D-pad Select (Confirm) triggers Dictionary Lookup by default.
+    #       - Physical Menu key (Button::Power) opens the Reader Menu (Chapters / Bookmarks / Text Settings / etc.).
+    s = replace_once(
+        s,
+        "  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);\n"
+        "  if (confirmReleased || touchMenu) {",
+        "  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);\n"
+        "  const bool menuKeyReleased = !endOfBookMenuOpen &&\n"
+        "                               mappedInput.wasReleased(MappedInputManager::Button::Power) &&\n"
+        "                               !mappedInput.wasReleased(MappedInputManager::Button::Down);\n"
+        "  if (confirmReleased && !endOfBookMenuOpen && !atEndOfBook && section) {\n"
+        "    openDictionaryWordSelect();\n"
+        "    return;\n"
+        "  }\n"
+        "  if (menuKeyReleased || touchMenu) {",
+        "swap Select (Dictionary) and Menu (Reader Menu)",
+    )
+
     # 1b3. Open multi-line Editorial Notepad right after highlighting if user chose "Highlight & Add Note"
     s = replace_once(
         s,

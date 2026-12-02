@@ -27,6 +27,7 @@ def main() -> None:
         '#include "LibraryListActivity.h"',
         '#include "LibraryListActivity.h"\n'
         '#include <HalGPIO.h>\n'
+        '#include "Kindle3BookUnread.h"\n'
         '#include "Kindle3HiddenBooks.h"\n'
         '#include "activities/ActivityManager.h"\n'
         'extern ActivityManager activityManager;\n'
@@ -153,20 +154,18 @@ def main() -> None:
         "                   });",
         "  const bool alreadyHidden = kindle3::hidden_books::isHidden(path);\n"
         "  const bool canCollapse = !groupsCollapsed && groupable() && query.empty();\n"
-        "  enum class OptAct { Open, ToggleHide, Collapse, RemoveRecent, Delete, Rebuild };\n"
+        "  enum class OptAct { Open, MarkUnread, ToggleHide, Collapse, Delete, Rebuild };\n"
         "  const char* optLabels[6];\n"
         "  OptAct optActs[6];\n"
         "  int optCount = 0;\n"
         "  optLabels[optCount] = tr(STR_OPEN); optActs[optCount++] = OptAct::Open;\n"
+        '  optLabels[optCount] = "Mark as Unread"; optActs[optCount++] = OptAct::MarkUnread;\n'
         '  optLabels[optCount] = alreadyHidden ? "Unhide Book" : "Hide Book"; optActs[optCount++] = OptAct::ToggleHide;\n'
         "  if (canCollapse) {\n"
         '    optLabels[optCount] = "Jump to Group"; optActs[optCount++] = OptAct::Collapse;\n'
         "  }\n"
-        "  if (isStoreRow) {\n"
-        "    optLabels[optCount] = tr(STR_REMOVE_FROM_RECENTS); optActs[optCount++] = OptAct::RemoveRecent;\n"
-        "  }\n"
         "  optLabels[optCount] = tr(STR_DELETE); optActs[optCount++] = OptAct::Delete;\n"
-        "  optLabels[optCount] = tr(STR_LIBRARY_REBUILD); optActs[optCount++] = OptAct::Rebuild;\n"
+        '  optLabels[optCount] = "Refresh Library"; optActs[optCount++] = OptAct::Rebuild;\n'
         "  std::vector<OptAct> actsVec(optActs, optActs + optCount);\n"
         "  app.clearTapFlash();\n"
         "  optionPopup.show(tr(STR_LIBRARY), title.c_str(), optLabels, optCount, 0,\n"
@@ -177,15 +176,25 @@ def main() -> None:
         "                       case OptAct::Open:\n"
         "                         openBookByPath(path);\n"
         "                         break;\n"
+        "                       case OptAct::MarkUnread:\n"
+        "                         kindle3::book_unread::markAsUnread(path);\n"
+        "                         resolvePinned();\n"
+        "                         applyFilter();\n"
+        "                         {\n"
+        "                           auto& nav = activeNav();\n"
+        "                           const int cnt = listCount();\n"
+        "                           if (cnt == 0) nav.selected = 0;\n"
+        "                           else if (nav.selected > cnt) nav.selected = cnt;\n"
+        "                           nav.followOnBuild = true;\n"
+        "                         }\n"
+        "                         requestUpdate();\n"
+        "                         break;\n"
         "                       case OptAct::ToggleHide:\n"
         "                         if (alreadyHidden) kindle3::hidden_books::unhide(path);\n"
         "                         else kindle3::hidden_books::hide(path);\n"
         "                         break;\n"
         "                       case OptAct::Collapse:\n"
         "                         collapseGroups(entry);\n"
-        "                         break;\n"
-        "                       case OptAct::RemoveRecent:\n"
-        "                         promptRemoveRecentBook(path, title);\n"
         "                         break;\n"
         "                       case OptAct::Delete:\n"
         "                         promptDeleteBookByPath(path, title);\n"
@@ -445,12 +454,53 @@ def main() -> None:
         "    }\n"
         "  }\n"
         "\n"
-        "  if (!tabsFocused() && !groupsCollapsed && listCount() > 0 &&\n"
-        "      mappedInput.wasReleased(MappedInputManager::Button::Power)) {\n"
-        "    showRecentBookOptions(selectedEntry());\n"
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Power)) {\n"
+        "    if (!tabsFocused() && !groupsCollapsed && listCount() > 0) {\n"
+        "      showRecentBookOptions(selectedEntry());\n"
+        "    } else {\n"
+        "      const bool rev = kindle3::hidden_books::isRevealActive();\n"
+        '      const char* libOpts[3];\n'
+        "      int n = 0;\n"
+        '      libOpts[n++] = "Refresh Library";\n'
+        '      if (!degraded) libOpts[n++] = "Search Books";\n'
+        '      libOpts[n++] = rev ? "Hide Hidden Books" : "Show Hidden Books";\n'
+        "      const bool hasSearch = !degraded;\n"
+        "      app.clearTapFlash();\n"
+        '      optionPopup.show("Library", libOpts, n, 0, [this, hasSearch](const int choice) {\n'
+        "        swallowHeldReleases();\n"
+        "        if (choice == 0) {\n"
+        "          promptRebuildIndex();\n"
+        "        } else if (hasSearch && choice == 1) {\n"
+        "          openSearch();\n"
+        "        } else {\n"
+        "          kindle3::hidden_books::toggleReveal();\n"
+        "        }\n"
+        "      });\n"
+        "      requestUpdate();\n"
+        "    }\n"
         "    return true;\n"
         "  }",
         "handleCustomInput hidden/tabs/menu",
+    )
+
+    # 11b. Make Menu -> Refresh Library clearly discoverable in Library's footer help line
+    src = replace_once(
+        src,
+        "  if (tabsFocused() && !degraded)\n"
+        "    help = tr(STR_LIBRARY_HOLD_SORT);\n"
+        "  else if (!tabsFocused() && isRecentSort(sortOrder) && listCount() > 0)\n"
+        "    help = tr(STR_LIBRARY_HOLD_OPTIONS);  // recent rows: hold opens the row menu\n"
+        "  else if (!tabsFocused() && deleteEligible() && listCount() > 0)\n"
+        "    help = tr(STR_HOLD_OPEN_TO_DELETE);\n"
+        "  else if (!tabsFocused() && groupable())\n"
+        "    help = tr(STR_LIBRARY_HOLD_GROUPS);",
+        "  if (tabsFocused() && !degraded)\n"
+        '    help = "Menu: Refresh · Hold: Sort";\n'
+        "  else if (!tabsFocused() && listCount() > 0)\n"
+        '    help = "Menu: Options / Refresh";\n'
+        "  else\n"
+        '    help = "Menu: Refresh Library";',
+        "drawHoldHelp menu refresh hint",
     )
 
     # 12. Confirm long-press on any book row opens the unified options menu (including Hide/Unhide)

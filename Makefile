@@ -368,7 +368,7 @@ $(K3_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3HiddenBooks.h
+$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -448,7 +448,7 @@ $(DX_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3HiddenBooks.h
+$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp

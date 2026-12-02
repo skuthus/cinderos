@@ -26,6 +26,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
+#include "Kindle3BookUnread.h"
 #include "Kindle3HiddenBooks.h"
 #include "Kindle3NotesStore.h"
 #include "Kindle3ReadingStats.h"
@@ -686,12 +687,17 @@ void HomeActivity::loop() {
       const std::string targetPath = recentBooks[focusedBookIdx].path;
       const std::string targetTitle = recentBooks[focusedBookIdx].title;
       const bool alreadyHidden = kindle3::hidden_books::isHidden(targetPath);
-      const char* opts[] = {"Open Book", alreadyHidden ? "Unhide Book" : "Hide Book", "Cancel"};
-      gHomeBookPopup.show("Book Options", targetTitle.c_str(), opts, 3, 1,
+      const char* opts[] = {"Open Book", "Mark as Unread", alreadyHidden ? "Unhide Book" : "Hide Book", "Cancel"};
+      gHomeBookPopup.show("Book Options", targetTitle.c_str(), opts, 4, 0,
                           [this, targetPath, alreadyHidden](int idx) {
                             if (idx == 0) {
                               onRecentBookSelected(targetPath);
                             } else if (idx == 1) {
+                              kindle3::book_unread::markAsUnread(targetPath);
+                              // Force Home reload on next loop tick so the book disappears immediately from In Progress.
+                              gHomeHiddenGen = 0;
+                              requestUpdate();
+                            } else if (idx == 2) {
                               if (alreadyHidden) {
                                 kindle3::hidden_books::unhide(targetPath);
                               } else {

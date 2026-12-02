@@ -216,10 +216,10 @@ CHAPTERS = [
 <h2>Navigation Basics</h2>
 <ul>
   <li><strong>Next / Previous Page Keys:</strong> Turn pages while reading, or scroll pages in long lists.</li>
-  <li><strong>5-Way D-Pad:</strong> Move between items, chapters, or words. Press the center <strong>Select</strong> button to open or confirm.</li>
+  <li><strong>5-Way D-Pad &amp; Select:</strong> Move between items, chapters, or words. While reading, press <strong>Select</strong> to trigger Dictionary Lookup right on the page.</li>
   <li><strong>Back Key:</strong> Return to the previous screen, dismiss popups, or step out of a book to your Home screen.</li>
   <li><strong>Aa Key:</strong> Open <strong>Text Settings</strong> directly from anywhere to adjust font, size, spacing, and contrast.</li>
-  <li><strong>Menu Key:</strong> Open reader options, chapter navigation, or book actions (including <strong>Hide Book</strong> on Home and Library).</li>
+  <li><strong>Menu Key:</strong> While reading, open the Reader Menu (chapters, bookmarks, text settings). On Home or Library, open book options (<strong>Mark as Unread</strong>, <strong>Hide Book</strong>, <strong>Refresh Library</strong>).</li>
   <li><strong>Home Key:</strong> Return directly to the CinderOS Home screen from anywhere.</li>
   <li><strong>Power Slider:</strong> Slide and release to enter instant hardware sleep (suspend-to-RAM). Slide again to wake immediately to your page.</li>
 </ul>
@@ -270,7 +270,7 @@ CHAPTERS = [
 
 <h2>Looking Up a Word</h2>
 <ol>
-  <li>While reading a page, press <strong>D</strong> on the keyboard (or open <strong>Menu → Dictionary</strong>).</li>
+  <li>While reading a page, press <strong>Select</strong> on the 5-way D-pad (or press <strong>D</strong> on the keyboard).</li>
   <li>Use the 5-way D-pad to move the word highlight to the word you want to define.</li>
   <li>Press <strong>Select</strong>.</li>
 </ol>
