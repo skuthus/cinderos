@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "product": "CinderOS",
+  "minFreeMB": 40,
+  "devices": [
+    {
+      "id": "k3w",
+      "family": "legacy-kindle",
+      "hardwareGroup": "kindle3",
+      "name": "Kindle Keyboard (3rd Gen) — Wi-Fi",
+      "shortName": "Kindle 3 Wi-Fi",
+      "serialPrefix": "B008",
+      "display": "600×800 · 167 PPI",
+      "firmwareNotes": "Supports FW 3.0 through 3.4.3",
+      "binaryPayload": "binaries/crosspoint-kindle3",
+      "binaryMd5Payload": "binaries/crosspoint-kindle3.md5",
+      "binaryDest": "extensions/crosspoint/bin/crosspoint-kindle3",
+      "cinderInstallOta": "ota/Update_cinderos_k3w_install.bin",
+      "cinderUninstallOta": "ota/Update_cinderos_k3w_uninstall.bin",
+      "cinderFullUninstallOta": "ota/Update_cinderos_k3w_full_uninstall.bin",
+      "cinderInstallBundle": "bundles/Update_cinderos_k3w_install.bin",
+      "jailbreak": {
+        "defaultInstallOta": "jailbreak/Update_jailbreak_k3w_install.bin",
+        "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3w_3.0-to-3.2_install.bin",
+        "uninstallOta": "jailbreak/Update_jailbreak_k3w_uninstall.bin",
+        "needsFirmwareBranch": true,
+        "expectU006": false
+      }
+    },
+    {
+      "id": "k3g",
+      "family": "legacy-kindle",
+      "hardwareGroup": "kindle3",
+      "name": "Kindle Keyboard (3rd Gen) — Wi-Fi + 3G (US)",
+      "shortName": "Kindle 3 3G (US)",
+      "serialPrefix": "B006",
+      "display": "600×800 · 167 PPI",
+      "firmwareNotes": "Supports FW 3.0 through 3.4.3",
+      "binaryPayload": "binaries/crosspoint-kindle3",
+      "binaryMd5Payload": "binaries/crosspoint-kindle3.md5",
+      "binaryDest": "extensions/crosspoint/bin/crosspoint-kindle3",
+      "cinderInstallOta": "ota/Update_cinderos_k3g_install.bin",
+      "cinderUninstallOta": "ota/Update_cinderos_k3g_uninstall.bin",
+      "cinderFullUninstallOta": "ota/Update_cinderos_k3g_full_uninstall.bin",
+      "cinderInstallBundle": "bundles/Update_cinderos_k3g_install.bin",
+      "jailbreak": {
+        "defaultInstallOta": "jailbreak/Update_jailbreak_k3g_install.bin",
+        "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3g_3.0-to-3.2_install.bin",
+        "uninstallOta": "jailbreak/Update_jailbreak_k3g_uninstall.bin",
+        "needsFirmwareBranch": true,
+        "expectU006": false
+      }
+    },
+    {
+      "id": "k3gb",
+      "family": "legacy-kindle",
+      "hardwareGroup": "kindle3",
+      "name": "Kindle Keyboard (3rd Gen) — Wi-Fi + 3G (UK / Europe)",
+      "shortName": "Kindle 3 3G (UK)",
+      "serialPrefix": "B00A",
+      "display": "600×800 · 167 PPI",
+      "firmwareNotes": "Supports FW 3.0 through 3.4.3",
+      "binaryPayload": "binaries/crosspoint-kindle3",
+      "binaryMd5Payload": "binaries/crosspoint-kindle3.md5",
+      "binaryDest": "extensions/crosspoint/bin/crosspoint-kindle3",
+      "cinderInstallOta": "ota/Update_cinderos_k3gb_install.bin",
+      "cinderUninstallOta": "ota/Update_cinderos_k3gb_uninstall.bin",
+      "cinderFullUninstallOta": "ota/Update_cinderos_k3gb_full_uninstall.bin",
+      "cinderInstallBundle": "bundles/Update_cinderos_k3gb_install.bin",
+      "jailbreak": {
+        "defaultInstallOta": "jailbreak/Update_jailbreak_k3gb_install.bin",
+        "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3gb_3.0-to-3.2_install.bin",
+        "uninstallOta": "jailbreak/Update_jailbreak_k3gb_uninstall.bin",
+        "needsFirmwareBranch": true,
+        "expectU006": false
+      }
+    },
+    {
+      "id": "dxg",
+      "family": "legacy-kindle",
+      "hardwareGroup": "kindledx",
+      "name": "Kindle DX Graphite (9.7\")",
+      "shortName": "Kindle DX Graphite",
+      "serialPrefix": "B009",
+      "display": "824×1200 · 150 PPI",
+      "firmwareNotes": "Supports FW 2.5.x",
+      "binaryPayload": "binaries/crosspoint-kindledx",
+      "binaryMd5Payload": "binaries/crosspoint-kindledx.md5",
+      "binaryDest": "extensions/crosspoint/bin/crosspoint-kindledx",
+      "cinderInstallOta": "ota/Update_cinderos_dxg_install.bin",
+      "cinderUninstallOta": "ota/Update_cinderos_dxg_uninstall.bin",
+      "cinderFullUninstallOta": "ota/Update_cinderos_dxg_full_uninstall.bin",
+      "cinderInstallBundle": "bundles/Update_cinderos_dxg_install.bin",
+      "jailbreak": {
+        "defaultInstallOta": "jailbreak/Update_jailbreak_dxg_install.bin",
+        "legacy30to32InstallOta": null,
+        "uninstallOta": "jailbreak/Update_jailbreak_dxg_uninstall.bin",
+        "needsFirmwareBranch": false,
+        "expectU006": true
+      }
+    }
+  ]
+}

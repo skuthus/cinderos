@@ -1,0 +1,203 @@
+#!/bin/sh
+# CinderOS OTA v1 Installer Script
+# Packaged into both:
+#   - thin Update_cinderos_*_install.bin (Direct USB mode: files already on /mnt/us)
+#   - self-contained Update_cinderos_*_install.bin (bundles cinderos-payload.tar.gz
+#     so users only drop ONE single .bin file onto the Kindle root!)
+#
+# IMPORTANT: Amazon's legacy OTA updater (`otaup`) SOURCES this script rather
+# than executing it in a subshell. Always finish with `return`, NEVER `exit`,
+# and keep all variables prefixed with `_cinder_` to avoid clobbering otaup.
+
+cinder_ota_log() {
+  _cinder_msg="$1"
+  echo "[CinderOS-OTA] ${_cinder_msg}"
+  if [ -d /mnt/us/extensions/crosspoint ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'boot') ${_cinder_msg}" \
+      >> /mnt/us/extensions/crosspoint/ota-install.log 2>/dev/null || true
+  fi
+  if [ -x /usr/sbin/eips ]; then
+    /usr/sbin/eips 2 38 "                                              " 2>/dev/null || true
+    /usr/sbin/eips 2 38 "CinderOS: ${_cinder_msg}" 2>/dev/null || true
+  fi
+}
+
+cinder_ota_fail() {
+  _cinder_err="$1"
+  cinder_ota_log "ERROR: ${_cinder_err}"
+  echo "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'boot') ERROR: ${_cinder_err}" \
+    >> /mnt/us/cinderos-ota-error.log 2>/dev/null || true
+  sync
+  # Keep rootfs rw so otaup can complete its error handling cleanly
+  [ -x /usr/sbin/mntroot ] && /usr/sbin/mntroot rw >/dev/null 2>&1 || true
+  return 1
+}
+
+cinder_ota_progress() {
+  if type update_progressbar >/dev/null 2>&1; then
+    update_progressbar "$1" 2>/dev/null || true
+  elif type otautils_update_progressbar >/dev/null 2>&1; then
+    otautils_update_progressbar 2>/dev/null || true
+  fi
+}
+
+cinder_ota_install() {
+  _cinder_ext="/mnt/us/extensions/crosspoint"
+  _cinder_bin=""
+  _cinder_family=""
+  _cinder_usid=""
+  _cinder_prefix=""
+  _cinder_tar=""
+
+  cinder_ota_progress 5
+  cinder_ota_log "Starting CinderOS installer..."
+  rm -f /mnt/us/cinderos-ota-error.log 2>/dev/null || true
+
+  # 0. Verify hardware board / serial prefix BEFORE unpacking anything
+  if [ -r /proc/usid ]; then
+    _cinder_usid="$(cat /proc/usid 2>/dev/null || true)"
+    _cinder_prefix="$(echo "${_cinder_usid}" | cut -c1-4)"
+  fi
+
+  case "${_cinder_prefix}" in
+    B008|B006|B00A)
+      _cinder_family="kindle3"
+      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindle3"
+      ;;
+    B009)
+      _cinder_family="kindledx"
+      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindledx"
+      ;;
+    "")
+      _cinder_family=""
+      ;;
+    *)
+      cinder_ota_fail "Unsupported device prefix '${_cinder_prefix}'"
+      return 1
+      ;;
+  esac
+
+  # 1. If bundled inside self-contained OTA package, extract payload directly onto /mnt/us
+  if [ -f ./cinderos-payload.tar.gz ]; then
+    _cinder_tar="./cinderos-payload.tar.gz"
+  elif [ -f cinderos-payload.tar.gz ]; then
+    _cinder_tar="cinderos-payload.tar.gz"
+  fi
+
+  if [ -n "${_cinder_tar}" ]; then
+    cinder_ota_progress 15
+    cinder_ota_log "Unpacking CinderOS files..."
+    mkdir -p /mnt/us/extensions/crosspoint/bin 2>/dev/null || true
+    rm -f \
+      "${_cinder_ext}/disable_autostart" \
+      "${_cinder_ext}/.remove_on_uninstall" \
+      2>/dev/null || true
+
+    # Remove wrong-arch binary if upgrading across backups
+    if [ "${_cinder_family}" = "kindle3" ]; then
+      rm -f "${_cinder_ext}/bin/crosspoint-kindledx" 2>/dev/null || true
+    elif [ "${_cinder_family}" = "kindledx" ]; then
+      rm -f "${_cinder_ext}/bin/crosspoint-kindle3" 2>/dev/null || true
+    fi
+
+    # Extract onto FAT32 /mnt/us (ignore harmless FAT32 chown/chmod warnings; integrity verified below)
+    tar -xzf "${_cinder_tar}" -C /mnt/us >/dev/null 2>&1 || true
+    rm -f "${_cinder_tar}" 2>/dev/null || true
+    sync
+  fi
+
+  cinder_ota_progress 35
+  cinder_ota_log "Verifying installed files..."
+
+  # 2. Verify /mnt/us CinderOS payload directory and device binary exist
+  if [ ! -d "${_cinder_ext}/bin" ]; then
+    cinder_ota_fail "Missing /mnt/us/extensions/crosspoint/bin"
+    return 1
+  fi
+
+  if [ -z "${_cinder_bin}" ]; then
+    if [ -f "${_cinder_ext}/bin/crosspoint-kindledx" ]; then
+      _cinder_family="kindledx"
+      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindledx"
+    elif [ -f "${_cinder_ext}/bin/crosspoint-kindle3" ]; then
+      _cinder_family="kindle3"
+      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindle3"
+    fi
+  fi
+
+  if [ -z "${_cinder_bin}" ] || [ ! -f "${_cinder_bin}" ]; then
+    cinder_ota_fail "Missing binary for ${_cinder_family:-unknown}"
+    return 1
+  fi
+
+  # 3. Verify required runtime scripts and stock framework exist
+  for _cinder_req in \
+    "${_cinder_ext}/bin/launch.sh" \
+    "${_cinder_ext}/bin/native-boot.sh" \
+    "${_cinder_ext}/bin/autostart-ctl.sh"
+  do
+    if [ ! -f "${_cinder_req}" ]; then
+      cinder_ota_fail "Missing $(basename "${_cinder_req}")"
+      return 1
+    fi
+  done
+
+  if [ ! -x /etc/init.d/framework ]; then
+    cinder_ota_fail "/etc/init.d/framework not found"
+    return 1
+  fi
+
+  # 4. Verify binary MD5 integrity before touching /etc/rc5.d/
+  if [ -f "${_cinder_ext}/bin/cinder-payload.md5" ] && [ -x /usr/bin/md5sum ]; then
+    cinder_ota_log "Checking binary MD5..."
+    _cinder_expected="$(awk 'NR==1 {print $1}' "${_cinder_ext}/bin/cinder-payload.md5" 2>/dev/null || true)"
+    _cinder_actual="$(/usr/bin/md5sum "${_cinder_bin}" 2>/dev/null | awk '{print $1}' || true)"
+    if [ -n "${_cinder_expected}" ] && [ -n "${_cinder_actual}" ] && [ "${_cinder_expected}" != "${_cinder_actual}" ]; then
+      cinder_ota_fail "Binary MD5 mismatch (expected ${_cinder_expected}, got ${_cinder_actual})"
+      return 1
+    fi
+  fi
+
+  cinder_ota_progress 55
+
+  # 5. Apply non-destructive opinionated defaults
+  mkdir -p /mnt/us/.crosspoint 2>/dev/null || true
+  if [ "${_cinder_family}" = "kindle3" ] && [ ! -f /mnt/us/.crosspoint/wifi_enabled.txt ]; then
+    echo "0" > /mnt/us/.crosspoint/wifi_enabled.txt 2>/dev/null || true
+  fi
+
+  # Copy bundled fonts / dictionary if staged inside extension dir and not yet at root
+  if [ -d "${_cinder_ext}/fonts/Bitter-TTF" ] && [ ! -d /mnt/us/fonts/Bitter-TTF ]; then
+    mkdir -p /mnt/us/fonts/Bitter-TTF 2>/dev/null || true
+    cp -f "${_cinder_ext}/fonts/Bitter-TTF/"*.ttf /mnt/us/fonts/Bitter-TTF/ 2>/dev/null || true
+  fi
+  if [ -d "${_cinder_ext}/dictionaries/WordNet-English" ] && [ ! -f /mnt/us/dictionaries/WordNet-English/wordnet.idx ]; then
+    mkdir -p /mnt/us/dictionaries/WordNet-English 2>/dev/null || true
+    cp -f "${_cinder_ext}/dictionaries/WordNet-English/"* /mnt/us/dictionaries/WordNet-English/ 2>/dev/null || true
+  fi
+
+  # Clear stale cached ext3 binary so first boot copies the freshly installed build
+  rm -f /var/local/crosspoint/crosspoint-kindle3 /var/local/crosspoint/crosspoint-kindledx 2>/dev/null || true
+
+  cinder_ota_progress 75
+  cinder_ota_log "Installing Parallel Boot hooks..."
+
+  # 6. Enable Native + Early Parallel Boot (never modifies /etc/init.d/framework)
+  if ! /bin/sh "${_cinder_ext}/bin/autostart-ctl.sh" enable-native; then
+    cinder_ota_fail "autostart-ctl.sh enable-native failed"
+    return 1
+  fi
+
+  # Restore rootfs rw state for otaup's own post-script cleanup (otaup remounts ro before reboot)
+  [ -x /usr/sbin/mntroot ] && /usr/sbin/mntroot rw >/dev/null 2>&1 || true
+
+  cinder_ota_progress 95
+  sync
+  cinder_ota_log "Installed! Rebooting into CinderOS..."
+  cinder_ota_progress 100
+  return 0
+}
+
+cinder_ota_install
+_cinder_install_rc=$?
+return "${_cinder_install_rc}"

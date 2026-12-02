@@ -324,7 +324,7 @@ VOYAGE_OBJS := \
 	$(patsubst %.cpp,$(VOYAGE_BUILD)/%.o,$(VOYAGE_SHARED_CPP) $(VOYAGE_HAL_CPP)) \
 	$(patsubst %.c,$(VOYAGE_BUILD)/%.o,$(SHARED_C))
 
-.PHONY: all kindle3 kindledx voyage dropbear-voyage sim package package-dx package-voyage clean
+.PHONY: all kindle3 kindledx voyage dropbear-voyage sim package package-dx package-voyage installer serve-installer clean
 
 all: kindle3
 
@@ -647,5 +647,12 @@ package-voyage: $(VOYAGE_BIN) $(VOYAGE_DROPBEAR)
 	@echo "Packaged Kindle Voyage KUAL extension: dist/crosspoint-voyage-kual.tar.gz"
 	@ls -lh dist/crosspoint-voyage-kual.tar.gz
 
+installer: $(K3_BIN) $(DX_BIN)
+	bash scripts/build-installer-payloads.sh
+
+serve-installer: installer
+	@echo "Serving CinderOS Web Installer at http://127.0.0.1:8080 (use Chrome/Edge)"
+	python3 -m http.server 8080 --bind 127.0.0.1 --directory installer
+
 clean:
-	rm -rf build dist
+	rm -rf build dist installer/payloads

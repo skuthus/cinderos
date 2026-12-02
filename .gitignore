@@ -1,6 +1,7 @@
 # Build artifacts and packaged releases
 build/
 dist/
+installer/payloads/
 
 # Downloaded Zig cross-compiler toolchain (fetched by scripts/setup.sh)
 toolchain/
