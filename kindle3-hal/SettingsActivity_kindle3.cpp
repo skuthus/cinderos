@@ -347,6 +347,7 @@ void SettingsActivity::rebuildSettings() {
     addK3Action("k3UsbDriveMode");
     addK3Action("k3ParallelBoot");
     addK3Action("k3PowerSession");
+    addK3Action("k3ResetUninstall");
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
@@ -401,6 +402,8 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "USB Drive Mode";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3PowerSession") == 0) {
       item.label = "Power & Session";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ResetUninstall") == 0) {
+      item.label = "Reset & Uninstall";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3VolumePageTurn") == 0) {
       item.label = "Volume Keys Turn Pages";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3Shortcuts") == 0) {
@@ -596,8 +599,8 @@ void SettingsActivity::toggleSelectedSetting() {
   }
   if (setting.key && std::strcmp(setting.key, "k3PowerSession") == 0) {
     static constexpr const char* kPowerOpts[] = {"Restart CinderOS", "Exit to Kindle OS", "Reboot Kindle",
-                                                 "Power Down",       "Run Welcome Setup", "Uninstall CinderOS"};
-    optionPopup.show("Power & Session", kPowerOpts, 6, 0, [this](int idx) {
+                                                 "Power Down"};
+    optionPopup.show("Power & Session", kPowerOpts, 4, 0, [this](int idx) {
       if (idx == 0) {
         SETTINGS.saveToFile();
         sync();
@@ -624,47 +627,59 @@ void SettingsActivity::toggleSelectedSetting() {
         }
         sync();
         _exit(46);
-      } else if (idx == 4) {
+      }
+    });
+    requestUpdate();
+    return;
+  }
+  if (setting.key && std::strcmp(setting.key, "k3ResetUninstall") == 0) {
+    static constexpr const char* kResetOpts[] = {"Run Welcome Setup", "Restore Stock (Keep Files)",
+                                                 "Full Uninstall (Keep Jailbreak)",
+                                                 "Full Uninstall + Remove Jailbreak"};
+    optionPopup.show("Reset & Uninstall", "Your books & notes are never deleted", kResetOpts, 4, 0, [this](int idx) {
+      if (idx == 0) {
         extern ActivityManager activityManager;
         kindle3::onboarding::ensureWelcomeGuideInstalled();
         if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInput)) {
           activityManager.replaceActivity(std::move(onboard));
         }
-      } else if (idx == 5) {
-        static constexpr const char* kUninstOpts[] = {"Restore Stock (Keep Files)", "Full Uninstall (Keep Jailbreak)",
-                                                      "Full Uninstall + Remove Jailbreak", "Cancel"};
-        optionPopup.show("Restore Stock Kindle OS?", "Your books & notes are never deleted", kUninstOpts, 4, 3,
-                         [this](int uIdx) {
-                           if (uIdx < 0 || uIdx > 2) return;
-                           kindle3::progress::flushPending();
-                           SETTINGS.saveToFile();
-                           {
-                             RenderLock lock;
-                             renderer.clearScreen();
-                             const int cy = renderer.getScreenHeight() / 2;
-                             renderer.drawCenteredText(
-                                 UI_12_FONT_ID, cy - 18,
-                                 uIdx == 2 ? "Restoring Factory Stock OS..." : "Restoring Stock Kindle OS...", true,
-                                 EpdFontFamily::BOLD);
-                             renderer.drawCenteredText(SMALL_FONT_ID, cy + 20, "Rebooting into Amazon Kindle OS");
-                             renderer.displayBuffer(HalDisplay::FULL_REFRESH);
-                             display.waitRefreshComplete();
-                           }
-                           if (uIdx == 2) {
-                             std::system(
-                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-factory >/dev/null 2>&1");
-                           } else if (uIdx == 1) {
-                             std::system(
-                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-full >/dev/null 2>&1");
-                           } else {
-                             std::system(
-                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall >/dev/null 2>&1");
-                           }
-                           sync();
-                           _exit(45);
-                         });
-        requestUpdate();
+        return;
       }
+      if (idx < 1 || idx > 3) return;
+      const char* confirmTitle = (idx == 3) ? "Remove CinderOS & Jailbreak?"
+                                            : ((idx == 2) ? "Full Uninstall CinderOS?" : "Restore Stock Kindle OS?");
+      const char* confirmSub = (idx == 3) ? "Restores 100% factory stock. Books & notes stay safe."
+                                          : ((idx == 2) ? "Removes CinderOS app & hooks. Books & notes stay safe."
+                                                        : "Disables Parallel Boot & reboots to Stock Kindle OS.");
+      const char* confirmBtn = (idx == 3) ? "Remove Both & Reboot"
+                                          : ((idx == 2) ? "Uninstall & Reboot" : "Restore Stock & Reboot");
+      const char* cOpts[] = {confirmBtn, "Cancel"};
+      optionPopup.show(confirmTitle, confirmSub, cOpts, 2, 1, [this, idx](int cIdx) {
+        if (cIdx != 0) return;
+        kindle3::progress::flushPending();
+        SETTINGS.saveToFile();
+        {
+          RenderLock lock;
+          renderer.clearScreen();
+          const int cy = renderer.getScreenHeight() / 2;
+          renderer.drawCenteredText(
+              UI_12_FONT_ID, cy - 18,
+              idx == 3 ? "Restoring Factory Stock OS..." : "Restoring Stock Kindle OS...", true, EpdFontFamily::BOLD);
+          renderer.drawCenteredText(SMALL_FONT_ID, cy + 20, "Rebooting into Amazon Kindle OS");
+          renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+          display.waitRefreshComplete();
+        }
+        if (idx == 3) {
+          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-factory >/dev/null 2>&1");
+        } else if (idx == 2) {
+          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-full >/dev/null 2>&1");
+        } else {
+          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall >/dev/null 2>&1");
+        }
+        sync();
+        _exit(45);
+      });
+      requestUpdate();
     });
     requestUpdate();
     return;
