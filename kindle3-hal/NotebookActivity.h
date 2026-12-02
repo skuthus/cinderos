@@ -6,6 +6,7 @@
 
 #include "Kindle3NotesStore.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 #include "components/UITheme.h"
 
 // CinderOS Editorial Notebook hub: tabbed Bookmarks, Highlights,
@@ -47,11 +48,19 @@ class NotebookActivity final : public Activity {
     std::string bookAuthor;
     std::string chapter;
     std::string text;
+    uint64_t timestamp = 0;
+    size_t loadOrder = 0;
     int spineIndex = -1;
     int page = 0;
     int totalPages = 0;
     bool hasVisibleTextOffset = false;
     uint32_t visibleTextOffset = 0;
+  };
+
+  enum class HighlightSort : uint8_t {
+    Recent = 0,
+    BookAZ = 1,
+    Oldest = 2,
   };
 
   struct NoteBookGroup {
@@ -77,6 +86,10 @@ class NotebookActivity final : public Activity {
 
   std::vector<BookmarkRow> bookmarks_;
   std::vector<QuoteRow> quotes_;
+  std::vector<size_t> visibleQuoteIndices_;
+  HighlightSort highlightSort_ = HighlightSort::Recent;
+  std::string highlightBookFilter_;  // empty = All Books (matches QuoteRow::bookTitle)
+  OptionPopup highlightPopup_;
   std::vector<kindle3::notes::NoteEntry> notes_;
   std::vector<NoteBookGroup> noteGroups_;
 
@@ -110,6 +123,9 @@ class NotebookActivity final : public Activity {
   void reloadAll();
   void loadBookmarks();
   void loadQuotes();
+  void rebuildVisibleQuotes();
+  void openHighlightFilterMenu();
+  void openHighlightBookFilterPicker();
   void loadNotes();
   void rebuildNoteGroups();
   const NoteBookGroup* findSelectedNoteGroup() const;

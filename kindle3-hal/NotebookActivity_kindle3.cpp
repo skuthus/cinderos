@@ -153,6 +153,8 @@ NotebookActivity::NotebookActivity(GfxRenderer& renderer, MappedInputManager& ma
 
 void NotebookActivity::onEnter() {
   Activity::onEnter();
+  highlightPopup_.dismiss();
+  highlightBookFilter_.clear();
   inBookPicker_ = false;
   bookPickerQuery_.clear();
   allBookChoices_.clear();
@@ -173,6 +175,7 @@ void NotebookActivity::onEnter() {
 }
 
 void NotebookActivity::onExit() {
+  highlightPopup_.dismiss();
   kindle3::keyboard::setTextInputActive(false);
   inBookPicker_ = false;
   Activity::onExit();
@@ -329,6 +332,8 @@ void NotebookActivity::loadQuotes() {
             qr.bookAuthor = trimCopy(author);
             qr.chapter = c.chapterTitle;
             qr.text = std::move(txt);
+            qr.timestamp = c.timestamp;
+            qr.loadOrder = quotes_.size();
             qr.spineIndex = static_cast<int>(c.spineIndex);
             qr.page = static_cast<int>(c.startPage);
             qr.totalPages = static_cast<int>(c.pageCount);
@@ -369,6 +374,7 @@ void NotebookActivity::loadQuotes() {
             QuoteRow qr;
             splitTitleAndAuthor(rawTitle, qr.bookTitle, qr.bookAuthor);
             qr.text = std::move(body);
+            qr.loadOrder = quotes_.size();
             quotes_.push_back(std::move(qr));
           }
         }
@@ -385,6 +391,147 @@ void NotebookActivity::loadQuotes() {
     }
     flushBlock();
   }
+
+  rebuildVisibleQuotes();
+}
+
+void NotebookActivity::rebuildVisibleQuotes() {
+  visibleQuoteIndices_.clear();
+  visibleQuoteIndices_.reserve(quotes_.size());
+  for (size_t i = 0; i < quotes_.size(); ++i) {
+    if (!highlightBookFilter_.empty() && quotes_[i].bookTitle != highlightBookFilter_) {
+      continue;
+    }
+    visibleQuoteIndices_.push_back(i);
+  }
+
+  // If the filtered book no longer has any highlights (e.g. last highlight deleted), reset filter.
+  if (!highlightBookFilter_.empty() && visibleQuoteIndices_.empty() && !quotes_.empty()) {
+    highlightBookFilter_.clear();
+    for (size_t i = 0; i < quotes_.size(); ++i) visibleQuoteIndices_.push_back(i);
+  }
+
+  auto ciLess = [](const std::string& a, const std::string& b) {
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+      unsigned char ca = static_cast<unsigned char>(a[i]);
+      unsigned char cb = static_cast<unsigned char>(b[i]);
+      if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + ('a' - 'A'));
+      if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + ('a' - 'A'));
+      if (ca != cb) return ca < cb;
+    }
+    return a.size() < b.size();
+  };
+
+  std::stable_sort(visibleQuoteIndices_.begin(), visibleQuoteIndices_.end(), [this, &ciLess](size_t ia, size_t ib) {
+    const auto& a = quotes_[ia];
+    const auto& b = quotes_[ib];
+    if (highlightSort_ == HighlightSort::BookAZ) {
+      if (a.bookTitle != b.bookTitle) return ciLess(a.bookTitle, b.bookTitle);
+      if (a.spineIndex != b.spineIndex) return a.spineIndex < b.spineIndex;
+      if (a.page != b.page) return a.page < b.page;
+      return a.loadOrder < b.loadOrder;
+    }
+    if (highlightSort_ == HighlightSort::Oldest) {
+      if (a.timestamp != b.timestamp) {
+        if (a.timestamp == 0) return false;
+        if (b.timestamp == 0) return true;
+        return a.timestamp < b.timestamp;
+      }
+      return a.loadOrder < b.loadOrder;
+    }
+    // HighlightSort::Recent (newest first)
+    if (a.timestamp != b.timestamp) return a.timestamp > b.timestamp;
+    return a.loadOrder > b.loadOrder;
+  });
+}
+
+void NotebookActivity::openHighlightBookFilterPicker() {
+  std::map<std::string, int> counts;
+  for (const auto& q : quotes_) {
+    if (!q.bookTitle.empty()) counts[q.bookTitle]++;
+  }
+
+  std::vector<std::string> titles;
+  titles.reserve(counts.size());
+  for (const auto& kv : counts) titles.push_back(kv.first);
+
+  std::vector<std::string> labels;
+  labels.reserve(titles.size() + 1);
+  labels.push_back("All Books (" + std::to_string(quotes_.size()) + ")");
+  int currentIdx = 0;
+  for (size_t i = 0; i < titles.size(); ++i) {
+    if (titles[i] == highlightBookFilter_) currentIdx = static_cast<int>(i + 1);
+    labels.push_back(titles[i] + " (" + std::to_string(counts[titles[i]]) + ")");
+  }
+
+  std::vector<const char*> ptrs;
+  ptrs.reserve(labels.size());
+  for (const auto& l : labels) ptrs.push_back(l.c_str());
+
+  highlightPopup_.show("Filter Highlights", "Choose a book", ptrs.data(), static_cast<int>(ptrs.size()), currentIdx,
+                       [this, titles](int picked) {
+                         if (picked <= 0) {
+                           highlightBookFilter_.clear();
+                         } else if (static_cast<size_t>(picked - 1) < titles.size()) {
+                           highlightBookFilter_ = titles[static_cast<size_t>(picked - 1)];
+                         }
+                         rebuildVisibleQuotes();
+                         sel_[static_cast<int>(Tab::Quotes)] = 0;
+                         top_[static_cast<int>(Tab::Quotes)] = 0;
+                         requestUpdate();
+                       });
+  requestUpdate();
+}
+
+void NotebookActivity::openHighlightFilterMenu() {
+  const bool filtered = !highlightBookFilter_.empty();
+  std::vector<std::string> labels;
+  enum class Act { FilterBook, ClearFilter, SortRecent, SortBook, SortOldest };
+  std::vector<Act> acts;
+
+  labels.push_back(filtered ? ("Filter by Book (" + highlightBookFilter_ + ")") : "Filter by Book (All)");
+  acts.push_back(Act::FilterBook);
+  if (filtered) {
+    labels.push_back("Show All Books");
+    acts.push_back(Act::ClearFilter);
+  }
+  labels.push_back(highlightSort_ == HighlightSort::Recent ? "Sort: Recent  [Active]" : "Sort: Recent");
+  acts.push_back(Act::SortRecent);
+  labels.push_back(highlightSort_ == HighlightSort::BookAZ ? "Sort: Book (A-Z)  [Active]" : "Sort: Book (A-Z)");
+  acts.push_back(Act::SortBook);
+  labels.push_back(highlightSort_ == HighlightSort::Oldest ? "Sort: Oldest  [Active]" : "Sort: Oldest");
+  acts.push_back(Act::SortOldest);
+
+  std::vector<const char*> ptrs;
+  ptrs.reserve(labels.size());
+  for (const auto& l : labels) ptrs.push_back(l.c_str());
+
+  highlightPopup_.show("Highlights", ptrs.data(), static_cast<int>(ptrs.size()), 0, [this, acts](int picked) {
+    if (picked < 0 || static_cast<size_t>(picked) >= acts.size()) return;
+    switch (acts[static_cast<size_t>(picked)]) {
+      case Act::FilterBook:
+        openHighlightBookFilterPicker();
+        return;
+      case Act::ClearFilter:
+        highlightBookFilter_.clear();
+        break;
+      case Act::SortRecent:
+        highlightSort_ = HighlightSort::Recent;
+        break;
+      case Act::SortBook:
+        highlightSort_ = HighlightSort::BookAZ;
+        break;
+      case Act::SortOldest:
+        highlightSort_ = HighlightSort::Oldest;
+        break;
+    }
+    rebuildVisibleQuotes();
+    sel_[static_cast<int>(Tab::Quotes)] = 0;
+    top_[static_cast<int>(Tab::Quotes)] = 0;
+    requestUpdate();
+  });
+  requestUpdate();
 }
 
 void NotebookActivity::loadNotes() {
@@ -474,7 +621,7 @@ int NotebookActivity::currentCount() const {
     case Tab::Bookmarks:
       return static_cast<int>(bookmarks_.size());
     case Tab::Quotes:
-      return static_cast<int>(quotes_.size());
+      return static_cast<int>(visibleQuoteIndices_.size());
     case Tab::Notes:
       return static_cast<int>(noteGroups_.size()) + 1;  // Row 0 is "+ New Book Note"
   }
@@ -488,7 +635,8 @@ int NotebookActivity::visibleRowCount(int pageHeight) const {
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int tabH = isDxg ? 52 : 42;
-  const int listTop = metrics.topPadding + metrics.headerHeight + tabH + (isDxg ? 14 : 10);
+  const int filterBarH = (activeTab_ == Tab::Quotes && !inNoteBook_) ? (smallLH + (isDxg ? 18 : 14)) : 0;
+  const int listTop = metrics.topPadding + metrics.headerHeight + tabH + filterBarH + (isDxg ? 14 : 10);
   const int footH = smallLH + (isDxg ? 24 : 16);
   const int listBot = content.y + content.height - footH - (isDxg ? 10 : 6);
   const int rowH = std::max(isDxg ? 86 : 66, ui10LH + smallLH + (isDxg ? 26 : 18));
@@ -810,6 +958,10 @@ void NotebookActivity::deleteQuote(const QuoteRow& quote) {
 }
 
 void NotebookActivity::loop() {
+  if (highlightPopup_.handleInput(mappedInput, [this] { requestUpdate(); })) {
+    return;
+  }
+
   if (inBookPicker_) {
     bool changed = false;
     bool submit = false;
@@ -1048,7 +1200,20 @@ void NotebookActivity::loop() {
     return;
   }
 
+  if (activeTab_ == Tab::Quotes && mappedInput.wasReleased(MappedInputManager::Button::Power)) {
+    openHighlightFilterMenu();
+    return;
+  }
+
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (activeTab_ == Tab::Quotes && !highlightBookFilter_.empty()) {
+      highlightBookFilter_.clear();
+      rebuildVisibleQuotes();
+      sel_[static_cast<int>(Tab::Quotes)] = 0;
+      top_[static_cast<int>(Tab::Quotes)] = 0;
+      requestUpdate();
+      return;
+    }
     finish();
     return;
   }
@@ -1099,11 +1264,13 @@ void NotebookActivity::loop() {
           return;
         }
       } else if (activeTab_ == Tab::Quotes) {
-        detailIndex_ = sel_[t];
-        detailBtn_ = 0;  // Focus first action ("Go to Page" if book exists, else "Add/Edit Note")
-        deleteConfirm_ = false;
-        inDetail_ = true;
-        requestUpdate();
+        if (sel_[t] >= 0 && static_cast<size_t>(sel_[t]) < visibleQuoteIndices_.size()) {
+          detailIndex_ = static_cast<int>(visibleQuoteIndices_[static_cast<size_t>(sel_[t])]);
+          detailBtn_ = 0;  // Focus first action ("Go to Page" if book exists, else "Add/Edit Note")
+          deleteConfirm_ = false;
+          inDetail_ = true;
+          requestUpdate();
+        }
         return;
       } else if (activeTab_ == Tab::Notes) {
         if (sel_[t] == 0) {
@@ -1125,6 +1292,10 @@ void NotebookActivity::loop() {
 }
 
 void NotebookActivity::render(RenderLock&&) {
+  if (highlightPopup_.processRender(renderer, mappedInput)) {
+    return;
+  }
+
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
@@ -1195,8 +1366,31 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
   const int ruleY = tabY + tabH + (isDxg ? 12 : 8);
   renderer.drawLine(leftX, ruleY, rightX, ruleY, true);
 
+  // ---- Optional Sort & Filter Status Strip for Highlights Tab ----
+  int listTop = ruleY + (isDxg ? 10 : 6);
+  if (activeTab_ == Tab::Quotes) {
+    const int barY = ruleY + (isDxg ? 8 : 6);
+    const char* sortLbl = (highlightSort_ == HighlightSort::BookAZ)
+                              ? "Sort: Book A-Z"
+                              : ((highlightSort_ == HighlightSort::Oldest) ? "Sort: Oldest" : "Sort: Recent");
+    const int sortW = renderer.getTextWidth(SMALL_FONT_ID, sortLbl, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, rightX - sortW, barY, sortLbl, true, EpdFontFamily::BOLD);
+
+    const std::string bookStr =
+        highlightBookFilter_.empty() ? "Book: All Books" : ("Book: " + highlightBookFilter_);
+    const int maxBookW = std::max(60, innerW - sortW - 16);
+    const auto bookTrunc = renderer.truncatedText(
+        SMALL_FONT_ID, bookStr.c_str(), maxBookW,
+        highlightBookFilter_.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, leftX, barY, bookTrunc.c_str(), true,
+                      highlightBookFilter_.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
+
+    const int subRuleY = barY + smallLH + (isDxg ? 8 : 6);
+    renderer.drawLine(leftX, subRuleY, rightX, subRuleY, true);
+    listTop = subRuleY + (isDxg ? 8 : 6);
+  }
+
   // ---- List Body ----
-  const int listTop = ruleY + (isDxg ? 10 : 6);
   const int footH = smallLH + (isDxg ? 24 : 16);
   const int footTop = content.y + content.height - footH - (isDxg ? 10 : 6);
   const int rowH = std::max(isDxg ? 86 : 66, ui10LH + smallLH + (isDxg ? 26 : 18));
@@ -1245,7 +1439,7 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
         renderer.drawText(UI_10_FONT_ID, tx, ty, bookLbl.c_str(), true, style);
         renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
       } else if (activeTab_ == Tab::Quotes) {
-        const auto& qr = quotes_[idx];
+        const auto& qr = quotes_[visibleQuoteIndices_[static_cast<size_t>(idx)]];
         const int maxW = std::max(60, rightX - (isDxg ? 16 : 12) - tx);
         const int blockH = ui10LH + smallLH + 4;
         const int ty = ry + std::max(4, (rowH - 4 - blockH) / 2);
@@ -1310,7 +1504,12 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
   // ---- Footer ----
   renderer.drawLine(leftX, footTop, rightX, footTop, true);
   const int footTextY = footTop + (isDxg ? 10 : 7);
-  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Left/Right: Tab  ·  Back: Home");
+  const char* footHint = "Left/Right: Tab  ·  Back: Home";
+  if (activeTab_ == Tab::Quotes) {
+    footHint = highlightBookFilter_.empty() ? "Menu: Sort & Filter  ·  Left/Right: Tab"
+                                            : "Menu: Sort & Filter  ·  Back: All Books";
+  }
+  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, footHint);
   if (cnt > 0) {
     char posBuf[32];
     std::snprintf(posBuf, sizeof(posBuf), "%d / %d", sel_[t] + 1, cnt);
