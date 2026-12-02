@@ -560,7 +560,7 @@ function renderDownloadFinishInstructions(item, device) {
     }
 
     addStep(`Make sure there are no old <code>.bin</code> or <code>update.bin.tmp.partial</code> files in the top-level Kindle drive folder.`);
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>).`);
+    addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>). <strong>Keep the exact filename with no spaces</strong> (if your browser renamed it to <code>… (1).bin</code>, remove the <code> (1)</code> or the Kindle will fail with <code>U007</code>).`);
     addStep('<strong>Safely Eject</strong> your Kindle from your computer, then unplug the USB cable.');
     addStep('On your Kindle, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
     addStep('Wait ~20–40 seconds for your Kindle to reboot, plug it back into USB, and click <strong>Continue to Step 2</strong> below.');
@@ -574,7 +574,7 @@ function renderDownloadFinishInstructions(item, device) {
       `<strong>Almost Done!</strong> Copy the single file <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, eject, and tap <em>Update Your Kindle</em> — it unpacks CinderOS, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong>.`;
 
     addStep(`Make sure there are no leftover <code>.bin</code> files in your Kindle drive root.`);
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>). No unzipping needed!`);
+    addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>). No unzipping needed! <strong>Keep the exact filename with no spaces</strong> (if your browser added <code> (1)</code>, rename it back or the Kindle will throw <code>U007</code>).`);
     addStep('<strong>Safely Eject</strong> your Kindle from your computer, then unplug the USB cable.');
     addStep('On your Kindle, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
     addStep('Wait ~30–45 seconds — your Kindle will unpack CinderOS, install Parallel Boot, and reboot automatically straight into <strong>CinderOS</strong>!');
@@ -585,7 +585,7 @@ function renderDownloadFinishInstructions(item, device) {
     callout.innerHTML =
       `<strong>Stock Restore Ready!</strong> ${item.removeExtensionFiles ? 'This package removes all CinderOS rootfs hooks AND <code>/extensions/crosspoint/</code>.' : 'This package removes all CinderOS rootfs boot hooks.'} Your books (<code>/documents/</code>) and notes (<code>/notes/</code>) are never touched.`;
 
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive.`);
+    addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive. <strong>Keep the exact filename with no spaces</strong> (remove any browser <code> (1)</code> suffix or the Kindle will throw <code>U007</code>).`);
     addStep('<strong>Safely Eject</strong> your Kindle and unplug USB.');
     addStep('If you are currently inside CinderOS, exit to Stock Kindle OS (<em>Settings → System → Power &amp; Session → Exit to Kindle OS</em>, or delete <code>extensions/crosspoint/native_boot</code> over USB and reboot).');
     addStep('In Stock Kindle OS, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
@@ -596,7 +596,7 @@ function renderDownloadFinishInstructions(item, device) {
     callout.innerHTML =
       `<strong>Jailbreak Uninstaller Ready!</strong> Removes the NiLuJe 0.13.N developer key from your Kindle root partition.`;
 
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive. <em>(Optional: create an empty file <code>linkjail/uninstall</code> inside the Kindle drive to also remove the <code>linkjail/</code> folder.)</em>`);
+    addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive. <strong>Keep the exact filename with no spaces</strong> (remove any browser <code> (1)</code> suffix or the Kindle will throw <code>U007</code>). <em>(Optional: create an empty file <code>linkjail/uninstall</code> inside the Kindle drive to also remove the <code>linkjail/</code> folder.)</em>`);
     addStep('<strong>Safely Eject</strong> your Kindle and unplug USB.');
     addStep('In Stock Kindle OS, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
     addStep('Wait for reboot — your Kindle is now completely back to factory stock.');
