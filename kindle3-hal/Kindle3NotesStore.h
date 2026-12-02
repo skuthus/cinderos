@@ -154,6 +154,42 @@ inline bool addNote(const std::string& bookPath, const std::string& bookTitle, c
   return saveAll(notes);
 }
 
+inline bool isClippingNote(const NoteEntry& n) { return !n.quoteText.empty(); }
+
+inline bool isBookNote(const NoteEntry& n) {
+  return n.quoteText.empty() && (!n.bookPath.empty() || !n.bookTitle.empty());
+}
+
+inline bool findBookNote(const std::string& bookPath, NoteEntry& out) {
+  if (bookPath.empty()) return false;
+  for (const auto& n : loadAll()) {
+    if (n.quoteText.empty() && n.bookPath == bookPath) {
+      out = n;
+      return true;
+    }
+  }
+  return false;
+}
+
+inline bool upsertBookNote(const std::string& bookPath, const std::string& bookTitle, const std::string& text) {
+  if (bookPath.empty() || text.empty()) return false;
+  auto notes = loadAll();
+  const std::time_t now = std::time(nullptr);
+  const uint64_t ts = (now > 1577836800) ? static_cast<uint64_t>(now) : 0ull;
+  for (size_t i = 0; i < notes.size(); ++i) {
+    if (notes[i].quoteText.empty() && notes[i].bookPath == bookPath) {
+      NoteEntry updated = std::move(notes[i]);
+      notes.erase(notes.begin() + static_cast<ptrdiff_t>(i));
+      updated.bookTitle = bookTitle.empty() ? updated.bookTitle : bookTitle;
+      updated.text = text;
+      if (ts != 0) updated.createdAt = ts;
+      notes.insert(notes.begin(), std::move(updated));
+      return saveAll(notes);
+    }
+  }
+  return addNote(bookPath, bookTitle, text, {});
+}
+
 inline bool findNoteForQuote(const std::string& quoteText, NoteEntry& out) {
   const std::string key = normalizeQuoteKey(quoteText);
   if (key.empty()) return false;

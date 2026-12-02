@@ -378,7 +378,7 @@ inline void syncAllToNotesFolder() {
       }
     }
     if (!b.notes.empty()) {
-      out << "NOTES\n----------------------------------------\n";
+      out << "BOOK NOTES\n----------------------------------------\n";
       for (const auto& n : b.notes) {
         detail::writeIndented(out, "- ", "  ", n.first);
         if (!n.second.empty()) out << "  [" << n.second << "]\n";

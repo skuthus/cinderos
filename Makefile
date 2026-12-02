@@ -353,6 +353,11 @@ $(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activiti
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+$(K3_BUILD)/$(CP)/src/activities/reader/EpubReaderMenuActivity.o: $(CP)/src/activities/reader/EpubReaderMenuActivity.cpp scripts/patch-k3-reader-menu.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesStore.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-reader-menu.py $< $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 $(K3_BUILD)/$(CP)/src/activities/reader/ClipSelectionActivity.o: $(CP)/src/activities/reader/ClipSelectionActivity.cpp scripts/patch-k3-clip-selection.py $(HAL)/Kindle3ClipNoteIntent.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-clip-selection.py $< $@.gen.cpp && \
@@ -431,6 +436,11 @@ $(DX_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/
 $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(HAL)/NoteEditorActivity.h $(HAL)/PageHighlightsActivity.h $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderMenuActivity.o: $(CP)/src/activities/reader/EpubReaderMenuActivity.cpp scripts/patch-k3-reader-menu.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesStore.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-reader-menu.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(DX_BUILD)/$(CP)/src/activities/reader/ClipSelectionActivity.o: $(CP)/src/activities/reader/ClipSelectionActivity.cpp scripts/patch-k3-clip-selection.py $(HAL)/Kindle3ClipNoteIntent.h

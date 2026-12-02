@@ -349,51 +349,22 @@ def main() -> None:
         '          return;\n'
         '        }\n'
         '      } else if (rKey == kindle3::clip_note_intent::ReaderKeyAction::Note) {\n'
-        '        if (pageItems.size() == 1) {\n'
-        '          const std::string qTxt = pageItems[0].text;\n'
-        '          kindle3::notes::NoteEntry existing;\n'
-        '          const bool hasEx = kindle3::notes::findNoteForQuote(qTxt, existing);\n'
-        '          const uint64_t exId = existing.id;\n'
-        '          auto ed = makeUniqueNoThrow<NoteEditorActivity>(\n'
-        '              renderer, mappedInput, hasEx ? "Edit Highlight Note" : "Highlight Note",\n'
-        '              hasEx ? existing.text : "", savedTitle, qTxt);\n'
-        '          if (ed) {\n'
-        '            startActivityForResult(std::move(ed), [this, hasEx, exId, savedPath, savedTitle, qTxt](\n'
-        '                                                      const ActivityResult& edRes) {\n'
-        '              if (!edRes.isCancelled) {\n'
-        '                const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n'
-        '                if (!nt.empty()) {\n'
-        '                  if (hasEx) kindle3::notes::updateNote(exId, nt);\n'
-        '                  else kindle3::notes::addNote(savedPath, savedTitle, nt, qTxt);\n'
-        '                  kindle3::notes_export::syncAllToNotesFolder();\n'
-        '                }\n'
+        '        kindle3::notes::NoteEntry existing;\n'
+        '        const bool hasBookNote = kindle3::notes::findBookNote(savedPath, existing);\n'
+        '        auto ed = makeUniqueNoThrow<NoteEditorActivity>(\n'
+        '            renderer, mappedInput, "Book Note", hasBookNote ? existing.text : "", savedTitle, "");\n'
+        '        if (ed) {\n'
+        '          startActivityForResult(std::move(ed), [this, savedPath, savedTitle](const ActivityResult& edRes) {\n'
+        '            if (!edRes.isCancelled) {\n'
+        '              const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n'
+        '              if (!nt.empty()) {\n'
+        '                kindle3::notes::upsertBookNote(savedPath, savedTitle, nt);\n'
+        '                kindle3::notes_export::syncAllToNotesFolder();\n'
         '              }\n'
-        '              requestUpdate();\n'
-        '            });\n'
-        '            return;\n'
-        '          }\n'
-        '        } else if (pageItems.size() > 1) {\n'
-        '          auto ph = makeUniqueNoThrow<PageHighlightsActivity>(renderer, mappedInput, savedPath, savedTitle,\n'
-        '                                                              std::move(pageItems), true);\n'
-        '          if (ph) {\n'
-        '            startActivityForResult(std::move(ph), [this](const ActivityResult&) { requestUpdate(); });\n'
-        '            return;\n'
-        '          }\n'
-        '        } else {\n'
-        '          auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "New Note", "", savedTitle, "");\n'
-        '          if (ed) {\n'
-        '            startActivityForResult(std::move(ed), [this, savedPath, savedTitle](const ActivityResult& edRes) {\n'
-        '              if (!edRes.isCancelled) {\n'
-        '                const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n'
-        '                if (!nt.empty()) {\n'
-        '                  kindle3::notes::addNote(savedPath, savedTitle, nt);\n'
-        '                  kindle3::notes_export::syncAllToNotesFolder();\n'
-        '                }\n'
-        '              }\n'
-        '              requestUpdate();\n'
-        '            });\n'
-        '            return;\n'
-        '          }\n'
+        '            }\n'
+        '            requestUpdate();\n'
+        '          });\n'
+        '          return;\n'
         '        }\n'
         '      }\n'
         '    }\n'
@@ -418,6 +389,38 @@ def main() -> None:
         "  }\n"
         "  if (menuKeyReleased || touchMenu) {",
         "swap Select (Dictionary) and Menu (Reader Menu)",
+    )
+
+    # 1b2e. Handle synthetic MenuAction = 100 ('Book Note') from Reader Menu
+    s = replace_once(
+        s,
+        "  switch (action) {\n"
+        "    case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {",
+        "  if (static_cast<int>(action) == 100 && epub) {\n"
+        "    const std::string savedPath = epub->getPath();\n"
+        "    const std::string savedTitle = epub->getTitle();\n"
+        "    kindle3::notes::NoteEntry existing;\n"
+        "    const bool hasBookNote = kindle3::notes::findBookNote(savedPath, existing);\n"
+        "    auto ed = makeUniqueNoThrow<NoteEditorActivity>(\n"
+        '        renderer, mappedInput, "Book Note", hasBookNote ? existing.text : "", savedTitle, "");\n'
+        "    if (ed) {\n"
+        "      startActivityForResult(std::move(ed), [this, savedPath, savedTitle](const ActivityResult& edRes) {\n"
+        "        if (!edRes.isCancelled) {\n"
+        "          const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n"
+        "          if (!nt.empty()) {\n"
+        "            kindle3::notes::upsertBookNote(savedPath, savedTitle, nt);\n"
+        "            kindle3::notes_export::syncAllToNotesFolder();\n"
+        "          }\n"
+        "        }\n"
+        "        requestUpdate();\n"
+        "      });\n"
+        "      return;\n"
+        "    }\n"
+        "  }\n"
+        "\n"
+        "  switch (action) {\n"
+        "    case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {",
+        "Reader Menu Book Note handler",
     )
 
     # 1b3. Open multi-line Editorial Notepad right after highlighting if user chose "Highlight & Add Note"

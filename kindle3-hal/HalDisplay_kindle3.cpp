@@ -912,8 +912,28 @@ bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb) {
   dxGuaranteedFullFlash();
 #else
   // Guaranteed full-screen black/white GC16 flash on Kindle 3 (fx_update_slow clears
-  // any screensaver ghosting/watermark left on the panel during sleep).
-  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_slow, true);
+  // any screensaver ghosting/watermark left on the panel during sleep). Retry briefly
+  // if einkfb is still waking its hardware power rail right after resume.
+  update_area_t area{};
+  area.x1 = 0;
+  area.y1 = 0;
+  area.x2 = kPhysWidth;
+  area.y2 = kPhysHeight;
+  area.which_fx = fx_update_slow;
+  area.buffer = nullptr;
+  bool flashed = false;
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY_AREA, &area) == 0) {
+      flashed = true;
+      break;
+    }
+    usleep(120000);
+    std::memcpy(fbDev.map, srcFb4, prevFb4.size());
+    msync(fbDev.map, prevFb4.size(), MS_SYNC);
+  }
+  if (!flashed) {
+    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
+  }
 #endif
   return true;
 }

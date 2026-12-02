@@ -42,6 +42,7 @@
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
+#include "components/UITheme.h"
 #include "util/ScreenshotUtil.h"
 
 extern void setup();
@@ -254,22 +255,31 @@ bool performInRamSleep() {
   if (!containsCaseInsensitive(pstate, "screensaver") && !containsCaseInsensitive(pstate, "suspend")) {
     if (access("/usr/bin/powerd_test", X_OK) == 0) {
       kindle3::radio::runCmdCapture("/usr/bin/powerd_test -p 2>/dev/null");
-      usleep(250000);
+      // Wait up to 1.5s for powerd to leave Active state before waiting for outOfScreenSaver.
+      for (int w = 0; w < 15; ++w) {
+        usleep(100000);
+        pstate = kindle3::radio::trimOutput(
+            kindle3::radio::runCmdCapture("/usr/bin/lipc-get-prop com.lab126.powerd state 2>/dev/null"));
+        if (!containsCaseInsensitive(pstate, "active")) break;
+      }
     }
   }
 
-  pstate =
-      kindle3::radio::trimOutput(kindle3::radio::runCmdCapture("/usr/bin/lipc-get-prop com.lab126.powerd state 2>/dev/null"));
-  if (!containsCaseInsensitive(pstate, "active")) {
-    // Blocks in kernel until physical Power slider wakes from hardware suspend-to-RAM.
+  // Block until powerd genuinely returns to Active (guards against premature lipc-wait-event
+  // exits on EINTR / D-Bus resume hiccups while still in Screen Saver / Ready for Suspend).
+  for (int attempt = 0; attempt < 12; ++attempt) {
+    pstate = kindle3::radio::trimOutput(
+        kindle3::radio::runCmdCapture("/usr/bin/lipc-get-prop com.lab126.powerd state 2>/dev/null"));
+    if (containsCaseInsensitive(pstate, "active")) break;
     kindle3::radio::runCmdCapture("/usr/bin/lipc-wait-event com.lab126.powerd outOfScreenSaver 2>/dev/null");
+    usleep(120000);
   }
 
-  // Hardware woke up! Unlock input devices, allow powerd's einkfb rail to settle,
-  // and restore the exact pre-sleep page with a clean full-screen refresh.
+  // Hardware woke up! Unlock input devices and let powerd's einkfb rail finish powering on,
+  // then restore the exact pre-sleep page with a guaranteed full-screen refresh.
   writeProcText("/proc/keypad", "unlock\n");
   writeProcText("/proc/fiveway", "unlock\n");
-  usleep(160000);
+  usleep(260000);
 
   {
     RenderLock lock;
@@ -282,6 +292,10 @@ bool performInRamSleep() {
     }
   }
 
+  // Second unlock after refresh in case powerd ran a late post-resume keypad lock/unlock cycle.
+  usleep(80000);
+  writeProcText("/proc/keypad", "unlock\n");
+  writeProcText("/proc/fiveway", "unlock\n");
   kindle3::input::drainEvents();
   externalSleepRequested = 0;
   return true;
@@ -464,6 +478,12 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
 
   setup();
+  // CinderOS always runs in its native Editorial theme (Lyra).
+  if (SETTINGS.uiTheme != CrossPointSettings::LYRA) {
+    SETTINGS.uiTheme = CrossPointSettings::LYRA;
+    SETTINGS.saveToFile();
+    UITheme::getInstance().reload();
+  }
   if (!kindle3::onboarding::isCompleted()) {
     kindle3::onboarding::ensureWelcomeGuideInstalled();
     if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInputManager)) {
@@ -473,12 +493,17 @@ int main(int argc, char **argv) {
   std::thread([] { kindle3::radio::applySavedRadioPreference(); }).detach();
 
   unsigned long lastActiveMs = millis();
+  unsigned long lastWakeMs = 0;
+  constexpr unsigned long kPostWakeSleepCooldownMs = 1200;
 
   while (!display.shouldQuit()) {
     gpio.beginFrame();
     loop();
     if (externalSleepRequested) {
       externalSleepRequested = 0;
+      if (lastWakeMs != 0 && (millis() - lastWakeMs) < kPostWakeSleepCooldownMs) {
+        continue;
+      }
       std::fprintf(stderr, "[K3-POWER] received SIGUSR1 from powerd, entering in-RAM suspend\n");
       std::fflush(stderr);
       if (!performInRamSleep()) {
@@ -486,16 +511,21 @@ int main(int argc, char **argv) {
         enterDeepSleep(false);
         break;
       }
-      lastActiveMs = millis();
+      lastWakeMs = millis();
+      lastActiveMs = lastWakeMs;
       continue;
     }
     if (gpio.consumeSimulatorSleepRequest()) {
+      if (lastWakeMs != 0 && (millis() - lastWakeMs) < kPostWakeSleepCooldownMs) {
+        continue;
+      }
       if (!performInRamSleep()) {
         kindle3::progress::flushPending();
         enterDeepSleep(false);
         break;
       }
-      lastActiveMs = millis();
+      lastWakeMs = millis();
+      lastActiveMs = lastWakeMs;
       continue;
     }
     display.presentIfNeeded();

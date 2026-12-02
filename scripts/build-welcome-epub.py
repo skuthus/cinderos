@@ -228,8 +228,8 @@ CHAPTERS = [
 <p>While reading any book, press a single letter on the keyboard for instant actions:</p>
 <ul>
   <li><strong>D — Dictionary Lookup:</strong> Highlight any word on the page and press <strong>Select</strong> to open a floating definition card without leaving your book.</li>
-  <li><strong>H — Highlight Passage:</strong> Select start and end words to save a highlight directly on the page.</li>
-  <li><strong>N — Highlight &amp; Add Note:</strong> Select a passage and immediately open the ruled editorial notepad to attach a thought.</li>
+  <li><strong>H — Highlight &amp; Clipping Note:</strong> Select a passage to highlight it and optionally attach a Clipping Note.</li>
+  <li><strong>N — Book Note:</strong> Open your running whole-book notepad immediately from any page to jot thoughts continually as you read (also in <strong>Menu → Book Note</strong>).</li>
   <li><strong>Shift + H — Show / Hide Hidden Books:</strong> Temporarily reveal or re-hide hidden books in Home and Library.</li>
   <li><strong>Alt + U — USB Drive Mode:</strong> Immediately connect to your computer over USB to copy books or export notes.</li>
   <li><strong>Alt + Q — Exit to Stock Kindle OS:</strong> Cleanly hand control back to Amazon's stock Kindle interface whenever you want.</li>

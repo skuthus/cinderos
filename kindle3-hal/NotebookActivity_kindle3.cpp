@@ -411,7 +411,9 @@ void NotebookActivity::clampSelection(int pageHeight) {
 }
 
 void NotebookActivity::openNewNoteKeyboard() {
-  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "New Note", "", activeBookTitle_, "");
+  const bool isBook = !activeBookPath_.empty();
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, isBook ? "Book Note" : "New Note", "",
+                                                  activeBookTitle_, "");
   if (!ed) return;
   startActivityForResult(std::move(ed), [this](const ActivityResult& res) {
     if (!res.isCancelled) {
@@ -429,7 +431,10 @@ void NotebookActivity::openNewNoteKeyboard() {
 
 void NotebookActivity::openEditNoteKeyboard(const kindle3::notes::NoteEntry& note) {
   const uint64_t noteId = note.id;
-  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "Edit Note", note.text, note.bookTitle,
+  const char* edTitle = kindle3::notes::isClippingNote(note)
+                            ? "Edit Clipping Note"
+                            : (kindle3::notes::isBookNote(note) ? "Book Note" : "Edit Note");
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, edTitle, note.text, note.bookTitle,
                                                   note.quoteText);
   if (!ed) return;
   startActivityForResult(std::move(ed), [this, noteId](const ActivityResult& res) {
@@ -861,9 +866,10 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
         renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
       } else {
         if (idx == 0) {
-          // "+ New Note" action row
+          // "+ New Book Note" / "+ New Note" action row
           const int ty = ry + std::max(4, (rowH - 4 - ui10LH) / 2);
-          renderer.drawText(UI_10_FONT_ID, tx, ty, "+  New Note", true, EpdFontFamily::BOLD);
+          renderer.drawText(UI_10_FONT_ID, tx, ty, activeBookTitle_.empty() ? "+  New Note" : "+  New Book Note", true,
+                            EpdFontFamily::BOLD);
           const std::string ctx = activeBookTitle_.empty() ? "General note" : activeBookTitle_;
           const int maxCtxW = innerW / 2;
           const auto ctxStr = renderer.truncatedText(SMALL_FONT_ID, ctx.c_str(), maxCtxW, EpdFontFamily::ITALIC);
@@ -887,7 +893,14 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
             if (ch == '\n' || ch == '\r') ch = ' ';
           }
           const auto lbl = renderer.truncatedText(UI_10_FONT_ID, oneLine.c_str(), maxW, style);
-          const std::string subRaw = note.bookTitle.empty() ? "General" : note.bookTitle;
+          std::string subRaw;
+          if (kindle3::notes::isClippingNote(note)) {
+            subRaw = "Clipping Note" + (note.bookTitle.empty() ? std::string() : (" · " + note.bookTitle));
+          } else if (kindle3::notes::isBookNote(note)) {
+            subRaw = "Book Note" + (note.bookTitle.empty() ? std::string() : (" · " + note.bookTitle));
+          } else {
+            subRaw = "General Note";
+          }
           const auto sub = renderer.truncatedText(SMALL_FONT_ID, subRaw.c_str(), maxW, EpdFontFamily::ITALIC);
           renderer.drawText(UI_10_FONT_ID, tx, ty, lbl.c_str(), true, style);
           renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
@@ -924,7 +937,15 @@ void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int page
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
 
-  const char* hdrTitle = (activeTab_ == Tab::Quotes) ? "Quote" : "Reading Note";
+  const char* hdrTitle = "Reading Note";
+  if (activeTab_ == Tab::Quotes) {
+    hdrTitle = "Quote";
+  } else if (activeTab_ == Tab::Notes && detailIndex_ >= 0 && detailIndex_ < static_cast<int>(notes_.size())) {
+    const auto& n = notes_[detailIndex_];
+    hdrTitle = kindle3::notes::isClippingNote(n)
+                   ? "Clipping Note"
+                   : (kindle3::notes::isBookNote(n) ? "Book Note" : "General Note");
+  }
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, hdrTitle, nullptr, true);
 
   int y = metrics.topPadding + metrics.headerHeight + (isDxg ? 24 : 16);

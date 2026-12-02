@@ -340,7 +340,7 @@ start_sleep_watcher() {
         fi
         logmsg "powerd goingToScreenSaver detected; signaling CrossPoint pid=$_target_pid"
         if has_cmd lipc-set-prop; then
-          lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
+          lipc-set-prop -i com.lab126.powerd deferSuspend 8 >/dev/null 2>&1 || true
         fi
         kill -USR1 "$_target_pid" 2>/dev/null || true
         # CrossPoint stays alive in RAM across suspend-to-RAM; wait for wake before
@@ -350,7 +350,7 @@ start_sleep_watcher() {
         echo "$_lwepid" > "$LWE_PIDFILE"
         wait "$_lwepid" 2>/dev/null || true
         rm -f "$LWE_PIDFILE"
-        sleep 1
+        sleep 2
       done
     ) &
     WATCHER_PID=$!

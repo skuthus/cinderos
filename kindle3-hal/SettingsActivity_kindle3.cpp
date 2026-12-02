@@ -67,6 +67,7 @@ SettingsSection sectionFor(const SettingInfo& setting);
 
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+  if (setting.valuePtr == &CrossPointSettings::uiTheme) return false;
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
@@ -227,38 +228,36 @@ void SettingsActivity::rebuildSettings() {
     }
   }
 
+  if (section == SettingsSection::Display) {
+    addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+    SettingInfo uiSize = SettingInfo::DynamicEnum(
+        StrId::STR_FONT_SIZE, {}, []() -> uint8_t { return static_cast<uint8_t>(kindle3::uifont::getSizeIndex()); },
+        [this](uint8_t idx) {
+          if (idx >= kindle3::uifont::kSelectableCount) return;
+          const uint8_t newPt = kindle3::uifont::kSelectableSizes[idx];
+          if (newPt == kindle3::uifont::getSize()) return;
+          RenderLock lock;
+          kindle3::uifont::setSize(newPt);
+          sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+          resetUi();
+        },
+        "uiFontSize", StrId::STR_CAT_DISPLAY);
+    uiSize.enumStringValues = kindle3::uifont::sizeOptionLabels();
+    settings.push_back(std::move(uiSize));
+
+    settings.push_back(SettingInfo::DynamicEnum(
+        StrId::STR_KEYBOARD_LAYOUTS, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
+        []() -> uint8_t { return kindle3::keyboard_ui::isOnScreenKeyboardEnabled() ? 1 : 0; },
+        [](uint8_t val) { kindle3::keyboard_ui::setOnScreenKeyboardEnabled(val != 0); },
+        "onScreenKeyboard", StrId::STR_CAT_DISPLAY));
+  }
+
   for (auto& setting : all) {
     if (!include(setting)) continue;
     if (section == SettingsSection::Controls && setting.valuePtr == &CrossPointSettings::longPressButtonBehavior) {
       setting.nameId = StrId::STR_PAGE_TURN_LONG_PRESS;
     }
-    const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
-    if (isUiTheme) {
-      addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
-      if (section == SettingsSection::Display) {
-        SettingInfo uiSize = SettingInfo::DynamicEnum(
-            StrId::STR_FONT_SIZE, {}, []() -> uint8_t { return static_cast<uint8_t>(kindle3::uifont::getSizeIndex()); },
-            [this](uint8_t idx) {
-              if (idx >= kindle3::uifont::kSelectableCount) return;
-              const uint8_t newPt = kindle3::uifont::kSelectableSizes[idx];
-              if (newPt == kindle3::uifont::getSize()) return;
-              RenderLock lock;
-              kindle3::uifont::setSize(newPt);
-              sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
-              resetUi();
-            },
-            "uiFontSize", StrId::STR_CAT_DISPLAY);
-        uiSize.enumStringValues = kindle3::uifont::sizeOptionLabels();
-        settings.push_back(std::move(uiSize));
-
-        settings.push_back(SettingInfo::DynamicEnum(
-            StrId::STR_KEYBOARD_LAYOUTS, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
-            []() -> uint8_t { return kindle3::keyboard_ui::isOnScreenKeyboardEnabled() ? 1 : 0; },
-            [](uint8_t val) { kindle3::keyboard_ui::setOnScreenKeyboardEnabled(val != 0); },
-            "onScreenKeyboard", StrId::STR_CAT_DISPLAY));
-      }
-    }
   }
 
   if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
