@@ -762,6 +762,37 @@ fx_type refreshModeToFx(HalDisplay::RefreshMode mode) {
   }
 }
 
+#ifdef KINDLE_DX_NATIVE
+// Guarantee a full-screen flashing GC16 refresh on Kindle DX (Linux 2.6.22 einkfb).
+// 2.6.22 einkfb skips FBIO_EINK_UPDATE_DISPLAY(fx_update_full) whenever skip_buffers_equal
+// sees fb == vfb. Earlier code flipped lastIdx and immediately reverted it, which left
+// vfb[lastIdx] == (orig ^ 1) so the next press matched vfb and was silently skipped.
+// Here we: (1) disable skip_buffers_equal around the ioctl, (2) permanently toggle the
+// invisible bottom-right 1-bit pixel without reverting (keeping prevFb4 synced), and
+// (3) msync before issuing synchronous FBIO_EINK_UPDATE_DISPLAY(fx_update_full).
+void writeDxSkipBuffersEqual(const char *val) {
+  if (FILE *f = std::fopen("/sys/devices/platform/eink_fb.0/skip_buffers_equal", "w")) {
+    std::fputs(val, f);
+    std::fclose(f);
+  }
+}
+
+void dxGuaranteedFullFlash() {
+  if (fbDev.fd < 0 || !fbDev.map || fbDev.lineLength <= 0 || fbDev.yres <= 0) return;
+  const size_t fbBytes = static_cast<size_t>(fbDev.lineLength) * static_cast<size_t>(fbDev.yres);
+  const size_t lastIdx = fbBytes - 1;
+  const uint8_t nextByte = static_cast<uint8_t>(fbDev.map[lastIdx] ^ 0x01u);
+  fbDev.map[lastIdx] = nextByte;
+  if (prevFb4Valid && lastIdx < prevFb4.size()) {
+    prevFb4[lastIdx] = nextByte;
+  }
+  msync(fbDev.map, fbBytes, MS_SYNC);
+  writeDxSkipBuffersEqual("0\n");
+  ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
+  writeDxSkipBuffersEqual("1\n");
+}
+#endif
+
 }  // namespace
 
 namespace kindle3::display {
@@ -769,17 +800,8 @@ void forceFullRefresh() {
   std::lock_guard<std::mutex> lock(displayMutex);
   refreshWorker.waitIdle();
 #ifdef KINDLE_DX_NATIVE
-  // Kindle DX (Linux 2.6.22 einkfb) ignores fx_update_slow and skips fx_update_full when
-  // skip_buffers_equal sees identical framebuffer contents. Flipping 1 invisible LSB in the
-  // bottom-right corner guarantees a crisp full-screen flashing GC16 waveform every time.
-  std::fprintf(stderr, "[DX-DISP] manual full screen refresh (forced fx_update_full)\n");
-  if (fbDev.fd >= 0 && fbDev.map && fbDev.lineLength > 0 && fbDev.yres > 0) {
-    const size_t lastIdx = static_cast<size_t>(fbDev.lineLength) * static_cast<size_t>(fbDev.yres) - 1;
-    const uint8_t orig = fbDev.map[lastIdx];
-    fbDev.map[lastIdx] = static_cast<uint8_t>(orig ^ 0x01u);
-    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
-    fbDev.map[lastIdx] = orig;
-  }
+  std::fprintf(stderr, "[DX-DISP] manual full screen refresh (guaranteed fx_update_full)\n");
+  dxGuaranteedFullFlash();
 #else
   std::fprintf(stderr, "[K3-DISP] manual full screen refresh (fx_update_slow)\n");
   submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_slow, true);
@@ -887,13 +909,7 @@ bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb) {
   msync(fbDev.map, prevFb4.size(), MS_SYNC);
 #ifdef KINDLE_DX_NATIVE
   // Guaranteed full-screen GC16 flash on Kindle DX (bypasses skip_buffers_equal).
-  if (fbDev.lineLength > 0 && fbDev.yres > 0) {
-    const size_t lastIdx = static_cast<size_t>(fbDev.lineLength) * static_cast<size_t>(fbDev.yres) - 1;
-    const uint8_t orig = fbDev.map[lastIdx];
-    fbDev.map[lastIdx] = static_cast<uint8_t>(orig ^ 0x01u);
-    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
-    fbDev.map[lastIdx] = orig;
-  }
+  dxGuaranteedFullFlash();
 #else
   // Guaranteed full-screen black/white GC16 flash on Kindle 3 (fx_update_slow clears
   // any screensaver ghosting/watermark left on the panel during sleep).
