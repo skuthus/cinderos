@@ -293,6 +293,23 @@ for dev in k3w k3g k3gb; do
   echo "Built 1-step Stock->CinderOS OTA: ${aio_bin} ($(du -h "$aio_bin" | awk '{print $1}'))"
 done
 
+# 5d. Also build 1-step All-in-One OTA for Kindle DX Graphite running the community FW 3.2.1+ port
+cp -f "${STAGE}/payload-dx.tar.gz" "${aio_stage}/cinderos-payload.tar.gz.sig"
+chmod 644 "${aio_stage}/cinderos-payload.tar.gz.sig"
+dx_aio_tgz="${STAGE}/dxg-321-allinone.tar.gz"
+tar --format=ustar --owner=0 --group=0 -czf "$dx_aio_tgz" -C "$aio_stage" \
+  updatedat updatedat.sig 'update\dat' 3.2.1-jb.sig linkjail.tgz.sig linkjail-init.sig cinderos-payload.tar.gz.sig
+dx_aio_bin="${OUT}/bundles/Update_cinderos_dxg_321_allinone.bin"
+"$KT" create ota -d dxg -b FC02 -s 0 -t max "$dx_aio_tgz" "$dx_aio_bin"
+"$KT" convert -i "$dx_aio_bin" >/dev/null
+verify_dir="${STAGE}/verify-dxg-321"
+rm -rf "$verify_dir"
+mkdir -p "$verify_dir"
+"$KT" extract "$dx_aio_bin" "$verify_dir" >/dev/null
+cmp -s "${jb_extract}/updatedat" "${verify_dir}/updatedat"
+cmp -s "${jb_extract}/updatedat.sig" "${verify_dir}/updatedat.sig"
+echo "Built 1-step DXG FW 3.2.1+ OTA: ${dx_aio_bin} ($(du -h "$dx_aio_bin" | awk '{print $1}'))"
+
 # 6. Emit manifest.json with SHA-256, MD5, and exact byte sizes
 python3 - "$OUT" "$CINDER_VERSION" "$GIT_REV" << 'PYEOF'
 import datetime

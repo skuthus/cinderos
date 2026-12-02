@@ -129,6 +129,21 @@
         </div>
       </div>
 
+      <!-- DXG firmware branch (only shown for Stock DXG) -->
+      <div id="dxg-fw-section" class="hidden">
+        <div class="section-label">3. Kindle DX Graphite Firmware Version</div>
+        <div class="inline-options">
+          <label class="radio-pill">
+            <input type="radio" name="dxg-fw" value="2.5.x" id="dxg-fw-25" checked />
+            <span>FW 2.5.x (Stock Amazon DXG · 2 steps)</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="dxg-fw" value="3.2.1+" id="dxg-fw-321" />
+            <span>FW 3.2.1+ (Community 3.x DXG port · 1-Step!)</span>
+          </label>
+        </div>
+      </div>
+
       <!-- Mode Switcher: Install vs Restore Stock -->
       <div class="mode-tabs" role="tablist">
         <button id="tab-install" class="mode-tab active" role="tab" aria-selected="true">Install / Update CinderOS</button>
@@ -239,6 +254,6 @@
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

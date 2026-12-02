@@ -11,6 +11,7 @@ const state = {
   selectedDeviceId: null,
   jailbreakStatus: 'stock', // 'stock' | 'jailbroken'
   k3FwBranch: '3.2.1+',     // '3.2.1+' | '3.0-3.2'
+  dxgFwBranch: '2.5.x',     // '2.5.x' | '3.2.1+'
   mode: 'install',          // 'install' | 'uninstall'
   returningFromStage1: false,
   lastStage1DeviceId: null,
@@ -59,7 +60,9 @@ function getSelectedDevice() {
 }
 
 function supportsOneStepStock(dev) {
-  return Boolean(dev && dev.cinderAllInOneBundle && state.k3FwBranch === '3.2.1+');
+  if (!dev || !dev.cinderAllInOneBundle) return false;
+  if (dev.jailbreak.needsDxgFirmwareBranch) return state.dxgFwBranch === '3.2.1+';
+  return state.k3FwBranch === '3.2.1+';
 }
 
 async function loadMetadata() {
@@ -135,7 +138,9 @@ function renderDeviceGrid() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'device-option' + (state.selectedDeviceId === dev.id ? ' selected' : '');
-    const stepTag = dev.cinderAllInOneBundle ? '1-step stock install' : '2-step stock install';
+    const stepTag = dev.jailbreak.needsDxgFirmwareBranch
+      ? '2-step (2.5.x) · 1-step (3.2.1+)'
+      : '1-step stock install';
     btn.innerHTML = `
       <div class="device-prefix">${escapeHtml(dev.serialPrefix)}</div>
       <div class="device-name">${escapeHtml(dev.shortName)}</div>
@@ -216,9 +221,8 @@ function updateActionPanel() {
   $('jb-already').checked = state.jailbreakStatus === 'jailbroken';
 
   const stockLabel = $('jb-stock-label');
-  if (dev && dev.cinderAllInOneBundle) {
-    stockLabel.textContent =
-      state.k3FwBranch === '3.2.1+' ? 'Stock / Not Jailbroken (1 step!)' : 'Stock / Not Jailbroken (2 steps)';
+  if (dev && supportsOneStepStock(dev)) {
+    stockLabel.textContent = 'Stock / Not Jailbroken (1 step!)';
   } else if (dev) {
     stockLabel.textContent = 'Stock / Not Jailbroken (2 quick steps)';
   } else {
@@ -230,7 +234,7 @@ function updateActionPanel() {
     jbHint.textContent = 'Step 1 (Jailbreak) finished — set to Already Jailbroken for Step 2 (CinderOS install).';
   } else if (dev && supportsOneStepStock(dev) && state.jailbreakStatus === 'stock') {
     jbHint.textContent =
-      'Kindle Keyboard 3 (FW 3.2.1–3.4.3) installs the jailbreak + CinderOS + Parallel Boot in a single .bin file and a single reboot.';
+      'FW 3.2.1+ installs the jailbreak + CinderOS + Parallel Boot in a single .bin file and a single reboot.';
   } else {
     jbHint.textContent =
       'Choose "Stock" if you have never jailbroken this Kindle (or just removed the jailbreak).';
@@ -240,6 +244,11 @@ function updateActionPanel() {
   $('k3-fw-section').classList.toggle('hidden', !showK3Fw);
   $('fw-321').checked = state.k3FwBranch === '3.2.1+';
   $('fw-30').checked = state.k3FwBranch === '3.0-3.2';
+
+  const showDxgFw = Boolean(dev && dev.jailbreak.needsDxgFirmwareBranch && state.jailbreakStatus === 'stock');
+  $('dxg-fw-section').classList.toggle('hidden', !showDxgFw);
+  $('dxg-fw-25').checked = state.dxgFwBranch === '2.5.x';
+  $('dxg-fw-321').checked = state.dxgFwBranch === '3.2.1+';
 
   const isInstall = state.mode === 'install';
   $('tab-install').classList.toggle('active', isInstall);
@@ -484,6 +493,14 @@ function wireEvents() {
   });
   $('fw-30').addEventListener('change', () => {
     state.k3FwBranch = '3.0-3.2';
+    updateActionPanel();
+  });
+  $('dxg-fw-25').addEventListener('change', () => {
+    state.dxgFwBranch = '2.5.x';
+    updateActionPanel();
+  });
+  $('dxg-fw-321').addEventListener('change', () => {
+    state.dxgFwBranch = '3.2.1+';
     updateActionPanel();
   });
 

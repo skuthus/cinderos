@@ -86,7 +86,7 @@
       "shortName": "Kindle DX Graphite",
       "serialPrefix": "B009",
       "display": "824×1200 · 150 PPI",
-      "firmwareNotes": "Supports FW 2.5.x",
+      "firmwareNotes": "Supports Stock FW 2.5.x & Community FW 3.2.1+",
       "binaryPayload": "binaries/crosspoint-kindledx",
       "binaryMd5Payload": "binaries/crosspoint-kindledx.md5",
       "binaryDest": "extensions/crosspoint/bin/crosspoint-kindledx",
@@ -94,12 +94,13 @@
       "cinderUninstallOta": "ota/Update_cinderos_dxg_uninstall.bin",
       "cinderFullUninstallOta": "ota/Update_cinderos_dxg_full_uninstall.bin",
       "cinderInstallBundle": "bundles/Update_cinderos_dxg_install.bin",
-      "cinderAllInOneBundle": null,
+      "cinderAllInOneBundle": "bundles/Update_cinderos_dxg_321_allinone.bin",
       "jailbreak": {
         "defaultInstallOta": "jailbreak/Update_jailbreak_dxg_install.bin",
         "legacy30to32InstallOta": null,
         "uninstallOta": "jailbreak/Update_jailbreak_dxg_uninstall.bin",
         "needsFirmwareBranch": false,
+        "needsDxgFirmwareBranch": true,
         "expectU006": true
       }
     }
