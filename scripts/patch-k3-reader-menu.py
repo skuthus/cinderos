@@ -32,12 +32,20 @@ def main() -> None:
         "includes",
     )
 
-    # 2. Label for Book Note in buildMenuRowItems()
+    # 2. Custom labels for Book Note & Highlights terminology in buildMenuRowItems()
     src = replace_once(
         src,
         "    item.label = I18N.get(menuItems[i].labelId);",
-        '    item.label = (menuItems[i].action == kK3BookNoteAction) ? "Book Note" : I18N.get(menuItems[i].labelId);',
-        "buildMenuRowItems Book Note label",
+        '    if (menuItems[i].action == kK3BookNoteAction) {\n'
+        '      item.label = "Book Note";\n'
+        '    } else if (menuItems[i].action == MenuAction::SAVE_CLIPPING) {\n'
+        '      item.label = "Highlight Passage";\n'
+        '    } else if (menuItems[i].action == MenuAction::VIEW_CLIPPINGS) {\n'
+        '      item.label = "Highlights";\n'
+        '    } else {\n'
+        '      item.label = I18N.get(menuItems[i].labelId);\n'
+        '    }',
+        "buildMenuRowItems labels",
     )
 
     # 3. Insert Book Note right after Save / View Clippings in buildMenuItems()

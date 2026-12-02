@@ -228,7 +228,7 @@ CHAPTERS = [
 <p>While reading any book, press a single letter on the keyboard for instant actions:</p>
 <ul>
   <li><strong>D — Dictionary Lookup:</strong> Highlight any word on the page and press <strong>Select</strong> to open a floating definition card without leaving your book.</li>
-  <li><strong>H — Highlight &amp; Clipping Note:</strong> Select a passage to highlight it and optionally attach a Clipping Note.</li>
+  <li><strong>H — Highlight &amp; Highlight Note:</strong> Select a passage to highlight it and optionally attach a Highlight Note.</li>
   <li><strong>N — Book Note:</strong> Open your running whole-book notepad immediately from any page to jot thoughts continually as you read (also in <strong>Menu → Book Note</strong>).</li>
   <li><strong>Shift + H — Show / Hide Hidden Books:</strong> Temporarily reveal or re-hide hidden books in Home and Library.</li>
   <li><strong>Alt + U — USB Drive Mode:</strong> Immediately connect to your computer over USB to copy books or export notes.</li>
@@ -249,7 +249,7 @@ CHAPTERS = [
 <p>Highlights stay softly shaded right on the page as you read. If you move the selection cursor over an existing highlight and press <strong>Select</strong>, you can jump straight to adding/editing its note or removing the highlight.</p>
 
 <h2>The Notebook</h2>
-<p>Open <strong>Notebook</strong> from the Home screen to browse every quote and note across your library. You can edit notes inline or delete clippings at any time.</p>
+<p>Open <strong>Notebook</strong> from the Home screen to browse every bookmark, highlight, and note across your library. You can edit notes inline or delete highlights at any time.</p>
 <p>All highlights and notes are automatically mirrored to two human-readable files on your Kindle drive:</p>
 <ul>
   <li><code>/My Clippings.txt</code> — compatible with Calibre, Readwise, and standard Kindle clipping tools.</li>

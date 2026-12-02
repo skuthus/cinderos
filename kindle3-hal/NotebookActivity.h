@@ -6,11 +6,10 @@
 
 #include "Kindle3NotesStore.h"
 #include "activities/Activity.h"
-#include "components/OptionPopup.h"
 #include "components/UITheme.h"
 
-// CinderOS Editorial Notebook hub: tabbed Bookmarks, Quotes (highlights/clippings),
-// and Book-Organized Notes (Book Notes & Clipping Notes via physical QWERTY keyboard).
+// CinderOS Editorial Notebook hub: tabbed Bookmarks, Highlights,
+// and Book-Organized Notes (Book Notes & Highlight Notes via physical QWERTY keyboard).
 class NotebookActivity final : public Activity {
  public:
   enum class Tab : uint8_t {
@@ -63,7 +62,13 @@ class NotebookActivity final : public Activity {
     uint64_t latestAt = 0;
     int bookNoteCount = 0;
     int clippingNoteCount = 0;
-    std::vector<size_t> noteIndices;  // indices into notes_ (book notes first, then clipping notes)
+    std::vector<size_t> noteIndices;  // indices into notes_ (book notes first, then highlight notes)
+  };
+
+  struct BookChoice {
+    std::string path;
+    std::string title;
+    bool isGeneral = false;
   };
 
   Tab activeTab_ = Tab::Bookmarks;
@@ -84,14 +89,19 @@ class NotebookActivity final : public Activity {
   int noteBookSel_ = 0;
   int noteBookTop_ = 0;
 
-  // Book picker popup for "+ New Book Note"
-  OptionPopup bookPickerPopup_;
+  // Full-screen searchable book picker for "+ New Book Note"
+  bool inBookPicker_ = false;
+  std::string bookPickerQuery_;
+  std::vector<BookChoice> allBookChoices_;
+  std::vector<size_t> filteredBookChoices_;
+  int bookPickerSel_ = 0;
+  int bookPickerTop_ = 0;
 
-  // Detail sub-view state (full quote reader, note viewer/editor, or QR share sheet)
+  // Detail sub-view state (full highlight reader, note viewer/editor, or QR share sheet)
   bool inDetail_ = false;
   bool showingQr_ = false;
   int detailIndex_ = -1;
-  int detailBtn_ = 0;  // Quote detail action: 0 = Go to Page, 1 = Add/Edit Note, 2 = Share QR, 3 = Delete
+  int detailBtn_ = 0;  // Highlight detail action: 0 = Go to Page, 1 = Add/Edit Note, 2 = Share QR, 3 = Delete
   bool deleteConfirm_ = false;
   std::string qrPayload_;
   std::string qrHeading_;
@@ -106,8 +116,12 @@ class NotebookActivity final : public Activity {
 
   int currentCount() const;
   int visibleRowCount(int pageHeight) const;
+  int bookPickerVisibleRowCount(int pageHeight) const;
   void clampSelection(int pageHeight);
   void clampNoteBookSelection(int pageHeight);
+  void clampBookPickerSelection(int pageHeight);
+  void filterBookChoices();
+  void closeBookPicker();
   void openBookNotePicker();
   void openBookNoteEditor(const std::string& bookPath, const std::string& bookTitle);
   void openNewGeneralNoteEditor();
@@ -117,6 +131,7 @@ class NotebookActivity final : public Activity {
 
   void renderList(const Rect& content, int pageWidth, int pageHeight);
   void renderNoteBookList(const Rect& content, int pageWidth, int pageHeight);
+  void renderBookPicker(const Rect& content, int pageWidth, int pageHeight);
   void renderDetail(const Rect& content, int pageWidth, int pageHeight);
   void renderQrShare(const Rect& content, int pageWidth, int pageHeight);
 };

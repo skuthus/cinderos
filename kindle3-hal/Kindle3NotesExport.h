@@ -364,7 +364,7 @@ inline void syncAllToNotesFolder() {
     out << "========================================\n\n";
 
     if (!b.quotes.empty()) {
-      out << "HIGHLIGHTS & QUOTES\n----------------------------------------\n";
+      out << "HIGHLIGHTS\n----------------------------------------\n";
       for (const auto& q : b.quotes) {
         out << "- \"" << q.first << "\"\n";
         if (!q.second.empty()) out << "  (" << q.second << ")\n";

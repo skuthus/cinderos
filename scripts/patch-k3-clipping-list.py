@@ -35,6 +35,20 @@ def main() -> None:
 
     s = replace_once(
         s,
+        "const char* EpubReaderClippingListActivity::headerTitle() const { return tr(STR_CLIPPINGS); }",
+        'const char* EpubReaderClippingListActivity::headerTitle() const { return "Highlights"; }',
+        "headerTitle Highlights",
+    )
+
+    s = replace_once(
+        s,
+        "    item.label = clipping && clipping->chapterTitle[0] != '\\0' ? clipping->chapterTitle : tr(STR_CLIPPINGS);",
+        '    item.label = clipping && clipping->chapterTitle[0] != \'\\0\' ? clipping->chapterTitle : "Highlight";',
+        "row fallback label Highlight",
+    )
+
+    s = replace_once(
+        s,
         "void EpubReaderClippingListActivity::openSelected() {\n"
         "  if (confirmPopup.isActive() || nav.selected < 0 || nav.selected >= listCount()) return;\n"
         "  const Clipping* clipping = CLIPPINGS.clippingAt(static_cast<size_t>(nav.selected));\n"
@@ -68,7 +82,7 @@ def main() -> None:
         "  const bool hasNote = !clipText.empty() && kindle3::notes::findNoteForQuote(clipText, existingNote);\n"
         "  const bool anchored = clipping->startOffset != UINT32_MAX && clipping->endOffset != UINT32_MAX;\n"
         "  const char* options[3] = {tr(STR_OPEN), hasNote ? \"Edit Note\" : \"Add Note\", tr(STR_GO_TO_PASSAGE)};\n"
-        "  confirmPopup.show(tr(STR_CLIPPINGS), options, anchored ? 3 : 2, 0,\n"
+        "  confirmPopup.show(\"Highlights\", options, anchored ? 3 : 2, 0,\n"
         "                    [this, clipText = std::move(clipText), hasNote, existingId = existingNote.id,\n"
         "                     existingText = std::move(existingNote.text)](const int index) {\n"
         "                      if (index == 0) {\n"
@@ -117,7 +131,7 @@ def main() -> None:
         s,
         "  const std::string title = clipping->chapterTitle[0] != '\\0' ? clipping->chapterTitle : tr(STR_CLIPPINGS);\n"
         "  auto detail = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, title, std::move(text));",
-        "  const std::string title = clipping->chapterTitle[0] != '\\0' ? clipping->chapterTitle : tr(STR_CLIPPINGS);\n"
+        "  const std::string title = clipping->chapterTitle[0] != '\\0' ? clipping->chapterTitle : \"Highlight\";\n"
         "  kindle3::notes::NoteEntry attached;\n"
         "  if (kindle3::notes::findNoteForQuote(text, attached) && !attached.text.empty()) {\n"
         "    text += \"\\n\\nNote:\\n\" + attached.text;\n"
