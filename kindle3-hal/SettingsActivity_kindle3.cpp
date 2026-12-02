@@ -631,24 +631,29 @@ void SettingsActivity::toggleSelectedSetting() {
           activityManager.replaceActivity(std::move(onboard));
         }
       } else if (idx == 5) {
-        static constexpr const char* kUninstOpts[] = {"Restore Stock (Keep Files)", "Full Uninstall (Remove App)",
-                                                      "Cancel"};
-        optionPopup.show("Restore Stock Kindle OS?", "Your books & notes are never deleted", kUninstOpts, 3, 2,
+        static constexpr const char* kUninstOpts[] = {"Restore Stock (Keep Files)", "Full Uninstall (Keep Jailbreak)",
+                                                      "Full Uninstall + Remove Jailbreak", "Cancel"};
+        optionPopup.show("Restore Stock Kindle OS?", "Your books & notes are never deleted", kUninstOpts, 4, 3,
                          [this](int uIdx) {
-                           if (uIdx != 0 && uIdx != 1) return;
+                           if (uIdx < 0 || uIdx > 2) return;
                            kindle3::progress::flushPending();
                            SETTINGS.saveToFile();
                            {
                              RenderLock lock;
                              renderer.clearScreen();
                              const int cy = renderer.getScreenHeight() / 2;
-                             renderer.drawCenteredText(UI_12_FONT_ID, cy - 18, "Restoring Stock Kindle OS...", true,
-                                                       EpdFontFamily::BOLD);
+                             renderer.drawCenteredText(
+                                 UI_12_FONT_ID, cy - 18,
+                                 uIdx == 2 ? "Restoring Factory Stock OS..." : "Restoring Stock Kindle OS...", true,
+                                 EpdFontFamily::BOLD);
                              renderer.drawCenteredText(SMALL_FONT_ID, cy + 20, "Rebooting into Amazon Kindle OS");
                              renderer.displayBuffer(HalDisplay::FULL_REFRESH);
                              display.waitRefreshComplete();
                            }
-                           if (uIdx == 1) {
+                           if (uIdx == 2) {
+                             std::system(
+                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-factory >/dev/null 2>&1");
+                           } else if (uIdx == 1) {
                              std::system(
                                  "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-full >/dev/null 2>&1");
                            } else {

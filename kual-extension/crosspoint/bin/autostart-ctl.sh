@@ -217,7 +217,7 @@ case "$1" in
     show_msg "Stock rc5.d restored"
     ;;
 
-  disable|uninstall|uninstall-full)
+  disable|uninstall|uninstall-full|uninstall-factory)
     rm -f "$EXTDIR/native_boot" "$EXTDIR/autostart"
 
     if has_cmd mntroot; then
@@ -237,13 +237,26 @@ case "$1" in
 
       rm -f "$EARLY_RC" "$EARLY_SCRIPT" "$WRAPPER_SCRIPT" "$ORIG_RECORD" "$LEGACY_RC" "$LEGACY_INIT"
       rm -rf /var/local/crosspoint 2>/dev/null || true
+
+      if [ "$1" = "uninstall-factory" ]; then
+        # Cleanly remove NiLuJe 0.13.N jailbreak (identical to official K3/DXG uninstallers)
+        rm -f /etc/uks/pubhackkey01.pem 2>/dev/null || true
+        if grep -q "^fsp /etc/uks/pubprodkey01.pem" /proc/mounts 2>/dev/null; then
+          umount -l /etc/uks/pubprodkey01.pem 2>/dev/null || true
+        fi
+        rm -f /etc/rc5.d/S64linkjail /etc/rc3.d/K09linkjail /etc/init.d/linkjail 2>/dev/null || true
+      fi
+
       sync
       mntroot ro >/dev/null 2>&1 || true
     fi
 
-    if [ "$1" = "uninstall-full" ] && [ -d "$EXTDIR" ]; then
+    if [ "$1" = "uninstall-full" ] || [ "$1" = "uninstall-factory" ]; then
       cd / 2>/dev/null || true
-      rm -rf "$EXTDIR" 2>/dev/null || true
+      [ -d "$EXTDIR" ] && rm -rf "$EXTDIR" 2>/dev/null || true
+    fi
+    if [ "$1" = "uninstall-factory" ]; then
+      [ -d /mnt/us/linkjail ] && rm -rf /mnt/us/linkjail 2>/dev/null || true
     fi
 
     sync
@@ -251,7 +264,7 @@ case "$1" in
     ;;
 
   *)
-    show_msg "Usage: autostart-ctl.sh {enable-native|enable-early|disable-early|disable|uninstall|uninstall-full}"
+    show_msg "Usage: autostart-ctl.sh {enable-native|enable-early|disable-early|disable|uninstall|uninstall-full|uninstall-factory}"
     exit 1
     ;;
 esac
