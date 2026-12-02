@@ -190,9 +190,10 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   SETTINGS.sdFontResolverCtx = this;
 
   // On a fresh Kindle 3 / DX install (no saved settings.json yet), default reader
-  // font size to 11 pt; on Kindle DX also default refreshFrequency to Every 5 pages
-  // to keep aging 9.7" Pearl panels crisp and ghost-free.
-  if (!Storage.exists("/.crosspoint/settings.json")) {
+  // font size to 11 pt and preset Literata as the default book font; on Kindle DX
+  // also default refreshFrequency to Every 5 pages to keep aging 9.7" Pearl panels crisp.
+  const bool isFreshInstall = !Storage.exists("/.crosspoint/settings.json");
+  if (isFreshInstall) {
     if (SETTINGS.fontPointSize == CrossPointSettings::DEFAULT_FONT_POINT_SIZE) {
       SETTINGS.fontPointSize = kindle3::uifont::kDefaultPointSize;
     }
@@ -200,6 +201,25 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
 #ifdef KINDLE_DX_NATIVE
     SETTINGS.refreshFrequency = CrossPointSettings::REFRESH_5;
 #endif
+  }
+
+  // Preset Literata as the default book reading font on fresh installs (or before onboarding completes)
+  // whenever no custom SD reader font has been chosen yet.
+  bool saveDefaultReaderFont = false;
+  if (SETTINGS.sdFontFamilyName[0] == '\0' &&
+      (isFreshInstall || !Storage.exists("/.crosspoint/onboarding_done"))) {
+    const char* defaultBookFont = nullptr;
+    if (registry_.findFamily("Literata-TTF")) {
+      defaultBookFont = "Literata-TTF";
+    } else if (registry_.findFamily("Literata")) {
+      defaultBookFont = "Literata";
+    }
+    if (defaultBookFont) {
+      std::strncpy(SETTINGS.sdFontFamilyName, defaultBookFont, sizeof(SETTINGS.sdFontFamilyName) - 1);
+      SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
+      saveDefaultReaderFont = true;
+      LOG_INF("SDFS", "Preset default book font: %s", SETTINGS.sdFontFamilyName);
+    }
   }
 
   // If user has a saved SD font selection, load it
@@ -220,10 +240,15 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
       } else {
         LOG_ERR("SDFS", "Failed to load SD font family: %s (clearing)", SETTINGS.sdFontFamilyName);
         SETTINGS.clearSdFontFamily();
+        saveDefaultReaderFont = false;
       }
     } else {
       handleMissingFamily();
+      saveDefaultReaderFont = false;
     }
+  }
+  if (saveDefaultReaderFont) {
+    SETTINGS.saveToFile();
   }
 
   // Load persisted Kindle 3 UI font size before applying UI faces.
