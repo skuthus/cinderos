@@ -28,14 +28,19 @@ def main() -> None:
         '#include "LibraryListActivity.h"\n'
         '#include <HalGPIO.h>\n'
         '#include "Kindle3BookUnread.h"\n'
+        '#include "Kindle3FinishedBooks.h"\n'
         '#include "Kindle3HiddenBooks.h"\n'
+        '#include "KindleKeyboardInput.h"\n'
         '#include "activities/ActivityManager.h"\n'
         'extern ActivityManager activityManager;\n'
         'extern HalGPIO gpio;\n'
         'namespace {\n'
         'uint32_t gK3LibHiddenGen = 0;\n'
+        'uint32_t gK3LibFinishedGen = 0;\n'
         'std::vector<RecentBook> gK3VisiblePinned;\n'
         'bool gK3HiddenFilterOn = false;\n'
+        'bool gK3LibLiveSearch = false;\n'
+        'std::string gK3LiveHeaderBuf;\n'
         '}  // namespace',
         "includes",
     )
@@ -64,14 +69,117 @@ def main() -> None:
         "tabLabelFor",
     )
 
-    # 3. onEnter: capture hidden generation and apply initial filter after resolvePinned()
+    # 3. onEnter / onExit / openBookByPath: hidden & finished generation + clean live-search lifecycle
     src = replace_once(
         src,
         "  resolvePinned();\n",
+        "  gK3LibLiveSearch = false;\n"
+        "  kindle3::keyboard::setTextInputActive(false);\n"
+        "  kindle3::keyboard::clearTypeahead();\n"
         "  gK3LibHiddenGen = kindle3::hidden_books::generation();\n"
+        "  gK3LibFinishedGen = kindle3::finished_books::generation();\n"
         "  resolvePinned();\n"
         "  applyFilter();\n",
         "onEnter hidden filter init",
+    )
+
+    src = replace_once(
+        src,
+        "void LibraryListActivity::onExit() {\n"
+        "  index.close();\n"
+        "  Activity::onExit();\n"
+        "}",
+        "void LibraryListActivity::onExit() {\n"
+        "  gK3LibLiveSearch = false;\n"
+        "  kindle3::keyboard::setTextInputActive(false);\n"
+        "  kindle3::keyboard::clearTypeahead();\n"
+        "  index.close();\n"
+        "  Activity::onExit();\n"
+        "}",
+        "onExit live search cleanup",
+    )
+
+    src = replace_once(
+        src,
+        "void LibraryListActivity::openBookByPath(const std::string& path) {\n"
+        "  app.clearTapFlash();\n"
+        "  index.close();\n"
+        "  onSelectBook(path);\n"
+        "}",
+        "void LibraryListActivity::openBookByPath(const std::string& path) {\n"
+        "  gK3LibLiveSearch = false;\n"
+        "  kindle3::keyboard::setTextInputActive(false);\n"
+        "  kindle3::keyboard::clearTypeahead();\n"
+        "  app.clearTapFlash();\n"
+        "  index.close();\n"
+        "  onSelectBook(path);\n"
+        "}",
+        "openBookByPath live search cleanup",
+    )
+
+    # 3b. openSearch: activate instant inline QWERTY search directly inside Library
+    src = replace_once(
+        src,
+        "void LibraryListActivity::openSearch() {\n"
+        "  app.clearTapFlash();\n"
+        "  // No key filtering here on purpose. Greying out the letters that lead nowhere\n"
+        "  // was built, tested on device and removed: a letter you can see but cannot\n"
+        "  // reach reads as a broken keyboard, and the eye keeps returning to it.\n"
+        "  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH), query, 48,\n"
+        "                                                           InputType::Text);\n"
+        "  if (!keyboard) {\n"
+        '    LOG_ERR("LIB", "OOM: search keyboard");\n'
+        "    return;\n"
+        "  }\n"
+        "  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {\n"
+        "    swallowHeldReleases();\n"
+        "    if (result.isCancelled) return;\n"
+        "    query = std::get<KeyboardResult>(result.data).text;\n"
+        "    applyFilter();\n"
+        "    auto& nav = activeNav();\n"
+        "    if (!query.empty() && filteredCount == 0 && !degraded) {\n"
+        "      // Up from the tab bar reopens Search even with no results.\n"
+        "      nav.selected = 0;\n"
+        "    } else {\n"
+        "      // A non-empty result belongs to the list: land on\n"
+        "      // its first surviving row, not on the strip.\n"
+        "      nav.selected = 1;\n"
+        "    }\n"
+        "    nav.top = 0;\n"
+        "    requestUpdate();\n"
+        "  });\n"
+        "}",
+        "void LibraryListActivity::openSearch() {\n"
+        "  app.clearTapFlash();\n"
+        "  groupsCollapsed = false;\n"
+        "  gK3LibLiveSearch = true;\n"
+        "  kindle3::keyboard::setTextInputActive(true);\n"
+        "  requestUpdate();\n"
+        "}",
+        "openSearch inline live search",
+    )
+
+    # 3c. handleBackAction: exit live search & clear query cleanly
+    src = replace_once(
+        src,
+        "  if (!query.empty()) {\n"
+        "    query.clear();\n"
+        "    applyFilter();\n"
+        "    nav.selected = 0;\n"
+        "    nav.top = 0;\n"
+        "    requestUpdate();\n"
+        "  }",
+        "  if (gK3LibLiveSearch || !query.empty()) {\n"
+        "    gK3LibLiveSearch = false;\n"
+        "    kindle3::keyboard::setTextInputActive(false);\n"
+        "    kindle3::keyboard::clearTypeahead();\n"
+        "    query.clear();\n"
+        "    applyFilter();\n"
+        "    nav.selected = 0;\n"
+        "    nav.top = 0;\n"
+        "    requestUpdate();\n"
+        "  }",
+        "handleBackAction clear live search",
     )
 
     # 4. storeBook & resolvePinned: filter hidden books from pinned recent overlay
@@ -152,13 +260,17 @@ def main() -> None:
         "                         break;\n"
         "                     }\n"
         "                   });",
+        "  gK3LibLiveSearch = false;\n"
+        "  kindle3::keyboard::setTextInputActive(false);\n"
         "  const bool alreadyHidden = kindle3::hidden_books::isHidden(path);\n"
+        "  const bool alreadyFinished = kindle3::finished_books::isFinished(path);\n"
         "  const bool canCollapse = !groupsCollapsed && groupable() && query.empty();\n"
-        "  enum class OptAct { Open, MarkUnread, ToggleHide, Collapse, Delete, Rebuild };\n"
-        "  const char* optLabels[6];\n"
-        "  OptAct optActs[6];\n"
+        "  enum class OptAct { Open, ToggleFinished, MarkUnread, ToggleHide, Collapse, Delete, Rebuild };\n"
+        "  const char* optLabels[7];\n"
+        "  OptAct optActs[7];\n"
         "  int optCount = 0;\n"
         "  optLabels[optCount] = tr(STR_OPEN); optActs[optCount++] = OptAct::Open;\n"
+        '  optLabels[optCount] = alreadyFinished ? "Unmark Finished" : "Mark as Finished"; optActs[optCount++] = OptAct::ToggleFinished;\n'
         '  optLabels[optCount] = "Mark as Unread"; optActs[optCount++] = OptAct::MarkUnread;\n'
         '  optLabels[optCount] = alreadyHidden ? "Unhide Book" : "Hide Book"; optActs[optCount++] = OptAct::ToggleHide;\n'
         "  if (canCollapse) {\n"
@@ -169,12 +281,26 @@ def main() -> None:
         "  std::vector<OptAct> actsVec(optActs, optActs + optCount);\n"
         "  app.clearTapFlash();\n"
         "  optionPopup.show(tr(STR_LIBRARY), title.c_str(), optLabels, optCount, 0,\n"
-        "                   [this, path, title, entry, alreadyHidden, actsVec](const int choice) {\n"
+        "                   [this, path, title, entry, alreadyHidden, alreadyFinished, actsVec](const int choice) {\n"
         "                     swallowHeldReleases();\n"
         "                     if (choice < 0 || choice >= static_cast<int>(actsVec.size())) return;\n"
         "                     switch (actsVec[static_cast<size_t>(choice)]) {\n"
         "                       case OptAct::Open:\n"
         "                         openBookByPath(path);\n"
+        "                         break;\n"
+        "                       case OptAct::ToggleFinished:\n"
+        "                         if (alreadyFinished) kindle3::finished_books::unmarkFinished(path);\n"
+        "                         else kindle3::finished_books::markFinished(path);\n"
+        "                         resolvePinned();\n"
+        "                         applyFilter();\n"
+        "                         {\n"
+        "                           auto& nav = activeNav();\n"
+        "                           const int cnt = listCount();\n"
+        "                           if (cnt == 0) nav.selected = 0;\n"
+        "                           else if (nav.selected > cnt) nav.selected = cnt;\n"
+        "                           nav.followOnBuild = true;\n"
+        "                         }\n"
+        "                         requestUpdate();\n"
         "                         break;\n"
         "                       case OptAct::MarkUnread:\n"
         "                         kindle3::book_unread::markAsUnread(path);\n"
@@ -387,7 +513,7 @@ def main() -> None:
         "applyFilter hidden books",
     )
 
-    # 10. rowTextFor: tag hidden books with " (Hidden)" while Shift+H reveal is active
+    # 10. rowTextFor: tag finished books with " · Finished" and hidden books with " (Hidden)"
     src = replace_once(
         src,
         "    title = book->title;\n"
@@ -395,6 +521,9 @@ def main() -> None:
         "    if (fileName) *fileName = book->path;\n"
         "    return true;",
         "    title = book->title;\n"
+        "    if (kindle3::finished_books::isFinished(book->path)) {\n"
+        '      title += " · Finished";\n'
+        "    }\n"
         "    if (kindle3::hidden_books::isRevealActive() && kindle3::hidden_books::isHidden(book->path)) {\n"
         '      title += " (Hidden)";\n'
         "    }\n"
@@ -409,17 +538,22 @@ def main() -> None:
         "    if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);\n"
         "    if (fileName) index.readName(record, *fileName);",
         "    if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);\n"
-        "    if (kindle3::hidden_books::isRevealActive()) {\n"
+        "    {\n"
         "      std::string recPath;\n"
-        "      if (index.readPath(record, recPath) && kindle3::hidden_books::isHidden(recPath)) {\n"
-        '        title += " (Hidden)";\n'
+        "      if (index.readPath(record, recPath)) {\n"
+        "        if (kindle3::finished_books::isFinished(recPath)) {\n"
+        '          title += " · Finished";\n'
+        "        }\n"
+        "        if (kindle3::hidden_books::isRevealActive() && kindle3::hidden_books::isHidden(recPath)) {\n"
+        '          title += " (Hidden)";\n'
+        "        }\n"
         "      }\n"
         "    }\n"
         "    if (fileName) index.readName(record, *fileName);",
         "rowTextFor index hidden tag",
     )
 
-    # 11. handleCustomInput: instant Shift+H refresh + Left/Right tab switch + Menu opens book options
+    # 11. handleCustomInput: instant Shift+H/Finished refresh + live QWERTY search + Left/Right tab switch + Menu
     src = replace_once(
         src,
         "bool LibraryListActivity::handleCustomInput() {\n"
@@ -428,9 +562,11 @@ def main() -> None:
         "  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;\n"
         "\n"
         "  const uint32_t curHiddenGen = kindle3::hidden_books::generation();\n"
-        "  if (gK3LibHiddenGen != curHiddenGen) {\n"
+        "  const uint32_t curFinishedGen = kindle3::finished_books::generation();\n"
+        "  if (gK3LibHiddenGen != curHiddenGen || gK3LibFinishedGen != curFinishedGen) {\n"
         "    RenderLock lock(*this);\n"
         "    gK3LibHiddenGen = curHiddenGen;\n"
+        "    gK3LibFinishedGen = curFinishedGen;\n"
         "    resolvePinned();\n"
         "    applyFilter();\n"
         "    auto& nav = activeNav();\n"
@@ -441,6 +577,94 @@ def main() -> None:
         "    lock.unlock();\n"
         "    requestUpdate();\n"
         "    return true;\n"
+        "  }\n"
+        "\n"
+        "  if (!degraded) {\n"
+        "    if (gK3LibLiveSearch) {\n"
+        "      bool searchChanged = false;\n"
+        "      bool searchEnter = false;\n"
+        "      kindle3::keyboard::KeyEvent ev;\n"
+        "      while (kindle3::keyboard::popKey(ev)) {\n"
+        "        if (ev.type == kindle3::keyboard::KeyEventType::Char && ev.ch >= 32 && ev.ch <= 126) {\n"
+        "          if (query.size() < 48) {\n"
+        "            query.push_back(ev.ch);\n"
+        "            searchChanged = true;\n"
+        "          }\n"
+        "        } else if (ev.type == kindle3::keyboard::KeyEventType::Backspace) {\n"
+        "          if (!query.empty()) {\n"
+        "            query.pop_back();\n"
+        "            searchChanged = true;\n"
+        "          }\n"
+        "          if (query.empty()) {\n"
+        "            gK3LibLiveSearch = false;\n"
+        "            kindle3::keyboard::setTextInputActive(false);\n"
+        "            searchChanged = true;\n"
+        "          }\n"
+        "        } else if (ev.type == kindle3::keyboard::KeyEventType::ClearAll) {\n"
+        "          query.clear();\n"
+        "          gK3LibLiveSearch = false;\n"
+        "          kindle3::keyboard::setTextInputActive(false);\n"
+        "          searchChanged = true;\n"
+        "        } else if (ev.type == kindle3::keyboard::KeyEventType::Enter) {\n"
+        "          searchEnter = true;\n"
+        "        }\n"
+        "      }\n"
+        "      if (searchChanged) {\n"
+        "        RenderLock lock(*this);\n"
+        "        groupsCollapsed = false;\n"
+        "        applyFilter();\n"
+        "        auto& nav = activeNav();\n"
+        "        nav.selected = (!query.empty() && listCount() > 0) ? 1 : 0;\n"
+        "        nav.top = 0;\n"
+        "        nav.followOnBuild = true;\n"
+        "        lock.unlock();\n"
+        "        requestUpdate();\n"
+        "        return true;\n"
+        "      }\n"
+        "      if (searchEnter) {\n"
+        "        gK3LibLiveSearch = false;\n"
+        "        kindle3::keyboard::setTextInputActive(false);\n"
+        "        if (!tabsFocused() && listCount() > 0) {\n"
+        "          openSelectedBook();\n"
+        "        } else if (listCount() > 0) {\n"
+        "          auto& nav = activeNav();\n"
+        "          nav.selected = 1;\n"
+        "          nav.followOnBuild = true;\n"
+        "          requestUpdate();\n"
+        "        } else {\n"
+        "          requestUpdate();\n"
+        "        }\n"
+        "        return true;\n"
+        "      }\n"
+        "    } else {\n"
+        "      char ch = 0;\n"
+        "      bool startedSearch = false;\n"
+        "      while (kindle3::keyboard::popTypeahead(ch)) {\n"
+        "        const bool isTrigger = (ch == '.' || ch == '/');\n"
+        "        const bool isAlnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');\n"
+        "        if (!isTrigger && !isAlnum) continue;\n"
+        "        if (!startedSearch) {\n"
+        "          startedSearch = true;\n"
+        "          groupsCollapsed = false;\n"
+        "          gK3LibLiveSearch = true;\n"
+        "          kindle3::keyboard::setTextInputActive(true);\n"
+        "        }\n"
+        "        if (!isTrigger && query.size() < 48) {\n"
+        "          query.push_back(ch);\n"
+        "        }\n"
+        "      }\n"
+        "      if (startedSearch) {\n"
+        "        RenderLock lock(*this);\n"
+        "        applyFilter();\n"
+        "        auto& nav = activeNav();\n"
+        "        nav.selected = (!query.empty() && listCount() > 0) ? 1 : 0;\n"
+        "        nav.top = 0;\n"
+        "        nav.followOnBuild = true;\n"
+        "        lock.unlock();\n"
+        "        requestUpdate();\n"
+        "        return true;\n"
+        "      }\n"
+        "    }\n"
         "  }\n"
         "\n"
         "  if (tabsFocused() && !degraded) {\n"
@@ -455,6 +679,8 @@ def main() -> None:
         "  }\n"
         "\n"
         "  if (mappedInput.wasReleased(MappedInputManager::Button::Power)) {\n"
+        "    gK3LibLiveSearch = false;\n"
+        "    kindle3::keyboard::setTextInputActive(false);\n"
         "    if (!tabsFocused() && !groupsCollapsed && listCount() > 0) {\n"
         "      showRecentBookOptions(selectedEntry());\n"
         "    } else {\n"
@@ -483,7 +709,7 @@ def main() -> None:
         "handleCustomInput hidden/tabs/menu",
     )
 
-    # 11b. Make Menu -> Refresh Library clearly discoverable in Library's footer help line
+    # 11b. Make Type-to-Search & Menu -> Refresh clearly discoverable in Library's footer help line
     src = replace_once(
         src,
         "  if (tabsFocused() && !degraded)\n"
@@ -494,10 +720,14 @@ def main() -> None:
         "    help = tr(STR_HOLD_OPEN_TO_DELETE);\n"
         "  else if (!tabsFocused() && groupable())\n"
         "    help = tr(STR_LIBRARY_HOLD_GROUPS);",
-        "  if (tabsFocused() && !degraded)\n"
-        '    help = "Menu: Refresh · Hold: Sort";\n'
+        "  if (gK3LibLiveSearch)\n"
+        '    help = "Type to search · Del: Undo · Back: Clear";\n'
+        "  else if (!query.empty())\n"
+        '    help = "Type to refine · Back: Clear Search";\n'
+        "  else if (tabsFocused() && !degraded)\n"
+        '    help = "Type or . to search · Menu: Refresh";\n'
         "  else if (!tabsFocused() && listCount() > 0)\n"
-        '    help = "Menu: Options / Refresh";\n'
+        '    help = "Type to search · Menu: Options";\n'
         "  else\n"
         '    help = "Menu: Refresh Library";',
         "drawHoldHelp menu refresh hint",
@@ -517,7 +747,7 @@ def main() -> None:
         "handleButtons long press options",
     )
 
-    # 13. Header title shows "Library · Hidden" when Shift+H reveal is active
+    # 13. Header title shows live search query or "Library · Hidden" when Shift+H reveal is active
     src = replace_once(
         src,
         "const char* LibraryListActivity::headerTitle() const {\n"
@@ -525,6 +755,10 @@ def main() -> None:
         "  return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);\n"
         "}",
         "const char* LibraryListActivity::headerTitle() const {\n"
+        "  if (gK3LibLiveSearch) {\n"
+        '    gK3LiveHeaderBuf = "Search: " + query + "_";\n'
+        "    return gK3LiveHeaderBuf.c_str();\n"
+        "  }\n"
         "  if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();\n"
         '  if (!degraded && kindle3::hidden_books::isRevealActive()) return "Library · Hidden";\n'
         "  return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);\n"

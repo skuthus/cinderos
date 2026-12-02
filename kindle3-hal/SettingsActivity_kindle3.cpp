@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -30,6 +31,7 @@
 #include "KindleUiFontSize.h"
 #include "KindleUsbScreen.h"
 #include "OnboardingActivity.h"
+#include "ShortcutsActivity.h"
 #include "activities/ActivityManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "FontDownloadActivity.h"
@@ -68,6 +70,15 @@ SettingsSection sectionFor(const SettingInfo& setting);
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
   if (setting.valuePtr == &CrossPointSettings::uiTheme) return false;
+  if (setting.valuePtr == &CrossPointSettings::sleepScreen) return false;
+  if (setting.valuePtr == &CrossPointSettings::sleepScreenCoverMode ||
+      setting.valuePtr == &CrossPointSettings::sleepScreenCoverFilter) {
+    const uint8_t m = SETTINGS.sleepScreen;
+    const bool usesImage = (m == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
+                            m == CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM ||
+                            m == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM);
+    if (!usesImage) return false;
+  }
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
@@ -223,6 +234,7 @@ void SettingsActivity::rebuildSettings() {
           []() -> uint8_t { return kindle3::volume_keys::isPageTurnEnabled() ? 1 : 0; },
           [](uint8_t val) { kindle3::volume_keys::setPageTurnEnabled(val != 0); },
           "k3VolumePageTurn", StrId::STR_CAT_CONTROLS));
+      addK3Action("k3Shortcuts");
     } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
@@ -250,6 +262,44 @@ void SettingsActivity::rebuildSettings() {
         []() -> uint8_t { return kindle3::keyboard_ui::isOnScreenKeyboardEnabled() ? 1 : 0; },
         [](uint8_t val) { kindle3::keyboard_ui::setOnScreenKeyboardEnabled(val != 0); },
         "onScreenKeyboard", StrId::STR_CAT_DISPLAY));
+
+    SettingInfo sleepPicker = SettingInfo::DynamicEnum(
+        StrId::STR_SLEEP_SCREEN, {},
+        []() -> uint8_t {
+          switch (SETTINGS.sleepScreen) {
+            case CrossPointSettings::SLEEP_SCREEN_MODE::COVER:
+            case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM:
+            case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT:
+              return 1;
+            case CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM:
+            case CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM:
+              return 2;
+            case CrossPointSettings::SLEEP_SCREEN_MODE::BLANK:
+              return 3;
+            default:
+              return 0;
+          }
+        },
+        [](uint8_t idx) {
+          switch (idx) {
+            case 1:
+              SETTINGS.sleepScreen = CrossPointSettings::SLEEP_SCREEN_MODE::COVER;
+              break;
+            case 2:
+              SETTINGS.sleepScreen = CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM;
+              Storage.mkdir("/sleep");
+              break;
+            case 3:
+              SETTINGS.sleepScreen = CrossPointSettings::SLEEP_SCREEN_MODE::BLANK;
+              break;
+            default:
+              SETTINGS.sleepScreen = CrossPointSettings::SLEEP_SCREEN_MODE::DARK;
+              break;
+          }
+        },
+        "k3SleepScreen", StrId::STR_CAT_DISPLAY);
+    sleepPicker.enumStringValues = {"Vortex", "Book Cover", "Custom (/sleep/)", "Blank"};
+    settings.push_back(std::move(sleepPicker));
   }
 
   for (auto& setting : all) {
@@ -353,6 +403,10 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Power & Session";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3VolumePageTurn") == 0) {
       item.label = "Volume Keys Turn Pages";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3Shortcuts") == 0) {
+      item.label = "Keyboard Shortcuts";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3SleepScreen") == 0) {
+      item.label = "Sleep Screen";
     } else {
       item.label = I18N.get(settings[i].nameId);
     }
@@ -411,6 +465,14 @@ void SettingsActivity::toggleSelectedSetting() {
   }
 
   const auto& setting = settings[selectedSetting];
+
+  // Open CinderOS Keyboard Shortcuts reference card (Settings -> Controls)
+  if (setting.key && std::strcmp(setting.key, "k3Shortcuts") == 0) {
+    if (auto sc = makeUniqueNoThrow<ShortcutsActivity>(renderer, mappedInput)) {
+      startActivityForResult(std::move(sc), [this](const ActivityResult&) { requestUpdate(); });
+    }
+    return;
+  }
 
   // Hardware Wi-Fi radio On/Off toggle (Settings -> Network)
   if (setting.key && std::strcmp(setting.key, "k3WifiToggle") == 0) {
@@ -574,7 +636,8 @@ void SettingsActivity::toggleSelectedSetting() {
     return;
   }
 
-  const bool sleepScreenChanged = setting.valuePtr == &CrossPointSettings::sleepScreen;
+  const bool sleepScreenChanged = setting.valuePtr == &CrossPointSettings::sleepScreen ||
+                                  (setting.key && std::strcmp(setting.key, "k3SleepScreen") == 0);
   const bool quickResumeTimeoutChanged = setting.valuePtr == &CrossPointSettings::quickResumeSleepScreen;
 
   if (setting.nameId == StrId::STR_TIME_TO_SLEEP) {
@@ -628,8 +691,12 @@ void SettingsActivity::toggleSelectedSetting() {
       };
       if (!setting.enumStringValues.empty()) {
         if (setting.key &&
-            (std::strcmp(setting.key, "k3FontWeight") == 0 || std::strcmp(setting.key, "k3TextContrast") == 0)) {
-          const char* title = (std::strcmp(setting.key, "k3FontWeight") == 0) ? "Font Weight" : "Text Contrast";
+            (std::strcmp(setting.key, "k3FontWeight") == 0 || std::strcmp(setting.key, "k3TextContrast") == 0 ||
+             std::strcmp(setting.key, "k3SleepScreen") == 0)) {
+          const char* title = (std::strcmp(setting.key, "k3FontWeight") == 0)
+                                  ? "Font Weight"
+                                  : ((std::strcmp(setting.key, "k3TextContrast") == 0) ? "Text Contrast"
+                                                                                       : "Sleep Screen");
           std::vector<const char*> ptrs;
           ptrs.reserve(setting.enumStringValues.size());
           for (const auto& s : setting.enumStringValues) ptrs.push_back(s.c_str());

@@ -40,6 +40,7 @@ def main() -> None:
         '#include "Kindle3TextTone.h"\n'
         '#include "NoteEditorActivity.h"\n'
         '#include "PageHighlightsActivity.h"\n'
+        '#include "ShortcutsActivity.h"\n'
         '#include <HalPowerManager.h>\n'
         '#include <ctime>\n'
         '#include <fcntl.h>\n'
@@ -331,6 +332,12 @@ def main() -> None:
         '        openDictionaryWordSelect();\n'
         '        return;\n'
         '      }\n'
+        '      if (rKey == kindle3::clip_note_intent::ReaderKeyAction::Bookmark) {\n'
+        '        addBookmark();\n'
+        '        kindle3::page_cache::invalidate();\n'
+        '        kindle3::notes_export::syncAllToNotesFolder();\n'
+        '        return;\n'
+        '      }\n'
         '      if (rKey == kindle3::clip_note_intent::ReaderKeyAction::Highlights) {\n'
         '        if (pageItems.empty()) {\n'
         '          startClipSelection();\n'
@@ -391,11 +398,17 @@ def main() -> None:
         "swap Select (Dictionary) and Menu (Reader Menu)",
     )
 
-    # 1b2e. Handle synthetic MenuAction = 100 ('Book Note') from Reader Menu
+    # 1b2e. Handle synthetic MenuAction = 100 ('Book Note') & 101 ('Keyboard Shortcuts') from Reader Menu
     s = replace_once(
         s,
         "  switch (action) {\n"
         "    case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {",
+        "  if (static_cast<int>(action) == 101) {\n"
+        "    if (auto sc = makeUniqueNoThrow<ShortcutsActivity>(renderer, mappedInput)) {\n"
+        "      startActivityForResult(std::move(sc), [this](const ActivityResult&) { requestUpdate(); });\n"
+        "      return;\n"
+        "    }\n"
+        "  }\n"
         "  if (static_cast<int>(action) == 100 && epub) {\n"
         "    const std::string savedPath = epub->getPath();\n"
         "    const std::string savedTitle = epub->getTitle();\n"
@@ -420,7 +433,22 @@ def main() -> None:
         "\n"
         "  switch (action) {\n"
         "    case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {",
-        "Reader Menu Book Note handler",
+        "Reader Menu Book Note & Shortcuts handler",
+    )
+
+    s = replace_once(
+        s,
+        "    case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {\n"
+        "      addBookmark();\n"
+        "      break;\n"
+        "    }",
+        "    case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {\n"
+        "      addBookmark();\n"
+        "      kindle3::page_cache::invalidate();\n"
+        "      kindle3::notes_export::syncAllToNotesFolder();\n"
+        "      break;\n"
+        "    }",
+        "Reader Menu TOGGLE_BOOKMARK cache & notes sync",
     )
 
     # 1b3. Open multi-line Editorial Notepad right after highlighting if user chose "Highlight & Add Note"

@@ -28,6 +28,8 @@ def main() -> None:
         'namespace {\n'
         'constexpr EpubReaderMenuActivity::MenuAction kK3BookNoteAction =\n'
         '    static_cast<EpubReaderMenuActivity::MenuAction>(100);\n'
+        'constexpr EpubReaderMenuActivity::MenuAction kK3ShortcutsAction =\n'
+        '    static_cast<EpubReaderMenuActivity::MenuAction>(101);\n'
         '}  // namespace',
         "includes",
     )
@@ -38,6 +40,8 @@ def main() -> None:
         "    item.label = I18N.get(menuItems[i].labelId);",
         '    if (menuItems[i].action == kK3BookNoteAction) {\n'
         '      item.label = "Book Note";\n'
+        '    } else if (menuItems[i].action == kK3ShortcutsAction) {\n'
+        '      item.label = "Keyboard Shortcuts";\n'
         '    } else if (menuItems[i].action == MenuAction::SAVE_CLIPPING) {\n'
         '      item.label = "Highlight Passage";\n'
         '    } else if (menuItems[i].action == MenuAction::VIEW_CLIPPINGS) {\n'
@@ -48,7 +52,7 @@ def main() -> None:
         "buildMenuRowItems labels",
     )
 
-    # 3. Insert Book Note right after Save / View Clippings in buildMenuItems()
+    # 3. Insert Book Note right after Save / View Clippings & Keyboard Shortcuts at bottom
     src = replace_once(
         src,
         "  if (hasClippings) {\n"
@@ -59,6 +63,14 @@ def main() -> None:
         "  }\n"
         "  items.push_back({kK3BookNoteAction, StrId::STR_NONE_OPT});",
         "buildMenuItems Book Note item",
+    )
+
+    src = replace_once(
+        src,
+        "  items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});\n}",
+        "  items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});\n"
+        "  items.push_back({kK3ShortcutsAction, StrId::STR_NONE_OPT});\n}",
+        "buildMenuItems Keyboard Shortcuts item",
     )
 
     # 4. Pressing Menu key again closes the Reader Menu cleanly

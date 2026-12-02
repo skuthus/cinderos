@@ -83,6 +83,7 @@ std::atomic<bool> screenshotRequested{false};
 std::atomic<bool> onboardingRequested{false};
 std::atomic<bool> textSettingsRequested{false};
 std::atomic<bool> toggleRevealHiddenRequested{false};
+std::atomic<bool> shortcutsRequested{false};
 bool powerSliderDown = false;
 unsigned long powerSliderPressedAt = 0;
 bool sleepRequested = false;
@@ -368,19 +369,41 @@ void handleKindleKey(uint16_t code, int32_t value) {
     return;
   }
 
-  // Reader 1-key shortcuts outside text entry: H = Page Highlights / Highlight, N = Quick Note, D = Dictionary Lookup.
+  // Keyboard Shortcuts cheat-sheet card: Shift+. / Sym+. / Alt+. (K3 & DXG) or ? (Shift+/) outside text entry.
+  if (down && !textActive &&
+      (((shiftHeld || symHeld || altHeld) && code == 52) || (shiftHeld && code == 53))) {
+    if (symHeld) symUsedAsChord = true;
+    shortcutsRequested.store(true, std::memory_order_relaxed);
+    return;
+  }
+
+  // Reader 1-key shortcuts + Library type-to-search typeahead outside text entry.
+  // H = Highlights, N = Book Note, D = Dictionary Lookup, B = Toggle Bookmark.
   if (down && !textActive && !altHeld && !shiftHeld && !symHeld) {
     if (code == 35) {  // H
       kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Highlights);
+      kindle3::keyboard::pushTypeahead('h');
       return;
     }
     if (code == 49) {  // N
       kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Note);
+      kindle3::keyboard::pushTypeahead('n');
       return;
     }
     if (code == 32) {  // D
       kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Lookup);
+      kindle3::keyboard::pushTypeahead('d');
       return;
+    }
+    if (code == 48) {  // B
+      kindle3::clip_note_intent::postReaderKeyAction(kindle3::clip_note_intent::ReaderKeyAction::Bookmark);
+      kindle3::keyboard::pushTypeahead('b');
+      return;
+    }
+    if (code != 57) {  // Exclude Space so Space still acts as page/nav if mapped; allow letters, digits, '.', '/'
+      if (char ch = mapKindleQwertyChar(code, false, false); ch != '\0') {
+        kindle3::keyboard::pushTypeahead(ch);
+      }
     }
   }
 
@@ -598,6 +621,7 @@ bool consumeTextSettingsRequest() { return textSettingsRequested.exchange(false,
 bool consumeToggleRevealHiddenRequest() {
   return toggleRevealHiddenRequested.exchange(false, std::memory_order_relaxed);
 }
+bool consumeShortcutsRequest() { return shortcutsRequested.exchange(false, std::memory_order_relaxed); }
 
 void waitForEvents(int timeoutMs) {
   if (evdevFds.empty()) {
@@ -638,6 +662,7 @@ void drainEvents() {
   onboardingRequested.store(false, std::memory_order_relaxed);
   textSettingsRequested.store(false, std::memory_order_relaxed);
   toggleRevealHiddenRequested.store(false, std::memory_order_relaxed);
+  shortcutsRequested.store(false, std::memory_order_relaxed);
   powerSliderDown = false;
   sleepRequested = false;
 }

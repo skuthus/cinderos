@@ -219,7 +219,7 @@ CHAPTERS = [
   <li><strong>5-Way D-Pad &amp; Select:</strong> Move between items, chapters, or words. While reading, press <strong>Select</strong> to trigger Dictionary Lookup right on the page.</li>
   <li><strong>Back Key:</strong> Return to the previous screen, dismiss popups, or step out of a book to your Home screen.</li>
   <li><strong>Aa Key:</strong> Open <strong>Text Settings</strong> directly from anywhere to adjust font, size, spacing, and contrast.</li>
-  <li><strong>Menu Key:</strong> While reading, open the Reader Menu (chapters, bookmarks, text settings). On Home or Library, open book options (<strong>Mark as Unread</strong>, <strong>Hide Book</strong>, <strong>Refresh Library</strong>).</li>
+  <li><strong>Menu Key:</strong> While reading, open the Reader Menu (chapters, bookmarks, notes, shortcuts). On Home or Library, open book options (<strong>Mark as Finished</strong>, <strong>Mark as Unread</strong>, <strong>Hide Book</strong>, <strong>Refresh Library</strong>).</li>
   <li><strong>Home Key:</strong> Return directly to the CinderOS Home screen from anywhere.</li>
   <li><strong>Power Slider:</strong> Slide and release to enter instant hardware sleep (suspend-to-RAM). Slide again to wake immediately to your page.</li>
 </ul>
@@ -230,9 +230,14 @@ CHAPTERS = [
   <li><strong>D — Dictionary Lookup:</strong> Highlight any word on the page and press <strong>Select</strong> to open a floating definition card without leaving your book.</li>
   <li><strong>H — Highlight &amp; Highlight Note:</strong> Select a passage to highlight it and optionally attach a Highlight Note.</li>
   <li><strong>N — Book Note:</strong> Open your running whole-book notepad immediately from any page to jot thoughts continually as you read (also in <strong>Menu → Book Note</strong>).</li>
+  <li><strong>B — Toggle Bookmark:</strong> Instantly bookmark (or remove a bookmark from) the current page without opening a menu.</li>
+  <li><strong>Type or . (in Library) — Live Book Search:</strong> Start typing any title or author right on the Library screen to filter immediately.</li>
+  <li><strong>Shift + . — Keyboard Shortcuts Card:</strong> Open a quick one-page reference card of all shortcuts from anywhere (also in <strong>Reader Menu</strong> and <strong>Settings → Controls</strong>).</li>
   <li><strong>Shift + H — Show / Hide Hidden Books:</strong> Temporarily reveal or re-hide hidden books in Home and Library.</li>
-  <li><strong>Alt + U — USB Drive Mode:</strong> Immediately connect to your computer over USB to copy books or export notes.</li>
-  <li><strong>Alt + Q — Exit to Stock Kindle OS:</strong> Cleanly hand control back to Amazon's stock Kindle interface whenever you want.</li>
+  <li><strong>R — Full Screen Refresh:</strong> Trigger a crisp full-panel e-ink refresh at any time.</li>
+  <li><strong>Shift + Space — Grayscale Screenshot:</strong> Save a 16-level grayscale screenshot to <code>/screenshots/</code>.</li>
+  <li><strong>Shift / Alt + U — USB Drive Mode:</strong> Immediately connect to your computer over USB to copy books or export notes.</li>
+  <li><strong>Shift + Back / Alt + Q — Exit to Stock Kindle OS:</strong> Cleanly hand control back to Amazon's stock Kindle interface whenever you want.</li>
 </ul>
 """,
     ),
@@ -249,7 +254,7 @@ CHAPTERS = [
 <p>Highlights stay softly shaded right on the page as you read. If you move the selection cursor over an existing highlight and press <strong>Select</strong>, you can jump straight to adding/editing its note or removing the highlight.</p>
 
 <h2>The Notebook</h2>
-<p>Open <strong>Notebook</strong> from the Home screen to browse every bookmark, highlight, and note across your library. You can edit notes inline or delete highlights at any time.</p>
+<p>Open <strong>Notebook</strong> from the Home screen to browse every bookmark, highlight, and note across your library. Press <strong>Menu</strong> in <strong>Bookmarks</strong> or <strong>Highlights</strong> to sort or filter by book, and organize notes cleanly by book (or create a new Book Note for any book via live search).</p>
 <p>All highlights and notes are automatically mirrored to two human-readable files on your Kindle drive:</p>
 <ul>
   <li><code>/My Clippings.txt</code> — compatible with Calibre, Readwise, and standard Kindle clipping tools.</li>
@@ -302,8 +307,9 @@ CHAPTERS = [
 <h2>Library vs. Files View</h2>
 <p>From the Home screen, open <strong>Library</strong> to browse your books by title, author, or recent reading, or switch to the <strong>Files</strong> tab to navigate folders directly. CinderOS hides system folders automatically so your library stays clutter-free.</p>
 
-<h2>Adding Custom Fonts</h2>
+<h2>Adding Custom Fonts &amp; Sleep Screens</h2>
 <p>Want another typeface? Drop any <code>.ttf</code> or <code>.otf</code> font family folder into <code>/fonts/</code> on your Kindle drive, and it will appear automatically in <strong>Text Settings</strong>.</p>
+<p>To customize your lock screen, open <strong>Settings → Display → Sleep Screen</strong> and choose between <strong>Vortex</strong> (default), <strong>Book Cover</strong>, <strong>Custom (/sleep/)</strong> (drop <code>.bmp</code> images into <code>/sleep/</code>), or <strong>Blank</strong>.</p>
 """,
     ),
     (

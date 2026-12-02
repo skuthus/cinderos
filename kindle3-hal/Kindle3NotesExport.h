@@ -27,9 +27,9 @@
 #include "RecentBooksStore.h"
 #include "util/BookmarkFile.h"
 
-// Automatically exports all CinderOS highlights/quotes, reading notes, and bookmarks
-// into clean, human-readable plain-text files inside /notes/ on the Kindle USB drive
-// (one file per book + General Notes.txt) so users can plug in over USB and grab them directly.
+// Automatically exports all CinderOS highlights, reading notes, and bookmarks
+// into clean Markdown (.md) files inside /notes/ on the Kindle USB drive
+// (one file per book + General Notes.md) ready for Obsidian, Notion, Logseq, or any text editor.
 namespace kindle3::notes_export {
 
 namespace detail {
@@ -359,51 +359,52 @@ inline void syncAllToNotesFolder() {
     if (b.quotes.empty() && b.notes.empty() && b.bookmarks.empty()) continue;
 
     std::ostringstream out;
-    out << b.title << "\n";
-    if (!b.author.empty()) out << "by " << b.author << "\n";
-    out << "========================================\n\n";
+    out << "# " << b.title << "\n";
+    if (!b.author.empty()) out << "*by " << b.author << "*\n";
+    out << "\n";
 
     if (!b.quotes.empty()) {
-      out << "HIGHLIGHTS\n----------------------------------------\n";
+      out << "## Highlights\n\n";
       for (const auto& q : b.quotes) {
-        out << "- \"" << q.first << "\"\n";
-        if (!q.second.empty()) out << "  (" << q.second << ")\n";
+        detail::writeIndented(out, "> ", "> ", q.first);
+        if (!q.second.empty()) out << ">\n> — *" << q.second << "*\n";
         const auto qnIt = quoteNotes.find(detail::normalizeQuoteKey(q.first));
         if (qnIt != quoteNotes.end()) {
+          out << "\n";
           for (const auto& nt : qnIt->second) {
-            detail::writeIndented(out, "  Note: ", "        ", nt);
+            detail::writeIndented(out, "**Note:** ", "  ", nt);
           }
         }
         out << "\n";
       }
     }
     if (!b.notes.empty()) {
-      out << "BOOK NOTES\n----------------------------------------\n";
+      out << "## Book Notes\n\n";
       for (const auto& n : b.notes) {
         detail::writeIndented(out, "- ", "  ", n.first);
-        if (!n.second.empty()) out << "  [" << n.second << "]\n";
+        if (!n.second.empty()) out << "  *" << n.second << "*\n";
         out << "\n";
       }
     }
     if (!b.bookmarks.empty()) {
-      out << "BOOKMARKS\n----------------------------------------\n";
+      out << "## Bookmarks\n\n";
       for (const auto& bm : b.bookmarks) {
         out << "- " << bm << "\n";
       }
       out << "\n";
     }
-    detail::writeIfChanged(notesDir + "/" + stem + ".txt", out.str());
+    detail::writeIfChanged(notesDir + "/" + stem + ".md", out.str());
   }
 
   if (!generalNotes.empty()) {
     std::ostringstream out;
-    out << "General Notes\n========================================\n\n";
+    out << "# General Notes\n\n";
     for (const auto& n : generalNotes) {
       detail::writeIndented(out, "- ", "  ", n.first);
-      if (!n.second.empty()) out << "  [" << n.second << "]\n";
+      if (!n.second.empty()) out << "  *" << n.second << "*\n";
       out << "\n";
     }
-    detail::writeIfChanged(notesDir + "/General Notes.txt", out.str());
+    detail::writeIfChanged(notesDir + "/General Notes.md", out.str());
   }
 }
 

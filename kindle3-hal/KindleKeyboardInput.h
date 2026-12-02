@@ -28,12 +28,42 @@ inline constexpr size_t kQueueCap = 64;
 inline KeyEvent queueBuf[kQueueCap];
 inline size_t queueHead = 0;
 inline size_t queueTail = 0;
+inline constexpr size_t kTypeaheadCap = 32;
+inline char typeaheadBuf[kTypeaheadCap];
+inline size_t typeaheadHead = 0;
+inline size_t typeaheadTail = 0;
 }  // namespace detail
+
+inline void clearTypeahead() {
+  std::lock_guard<std::mutex> lock(detail::queueMutex);
+  detail::typeaheadHead = 0;
+  detail::typeaheadTail = 0;
+}
+
+inline void pushTypeahead(char ch) {
+  std::lock_guard<std::mutex> lock(detail::queueMutex);
+  const size_t nextTail = (detail::typeaheadTail + 1) % detail::kTypeaheadCap;
+  if (nextTail == detail::typeaheadHead) {
+    detail::typeaheadHead = (detail::typeaheadHead + 1) % detail::kTypeaheadCap;
+  }
+  detail::typeaheadBuf[detail::typeaheadTail] = ch;
+  detail::typeaheadTail = nextTail;
+}
+
+inline bool popTypeahead(char &out) {
+  std::lock_guard<std::mutex> lock(detail::queueMutex);
+  if (detail::typeaheadHead == detail::typeaheadTail) return false;
+  out = detail::typeaheadBuf[detail::typeaheadHead];
+  detail::typeaheadHead = (detail::typeaheadHead + 1) % detail::kTypeaheadCap;
+  return true;
+}
 
 inline void clear() {
   std::lock_guard<std::mutex> lock(detail::queueMutex);
   detail::queueHead = 0;
   detail::queueTail = 0;
+  detail::typeaheadHead = 0;
+  detail::typeaheadTail = 0;
 }
 
 inline void setTextInputActive(bool active) {

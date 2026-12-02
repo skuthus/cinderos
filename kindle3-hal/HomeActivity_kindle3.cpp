@@ -27,6 +27,7 @@
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
 #include "Kindle3BookUnread.h"
+#include "Kindle3FinishedBooks.h"
 #include "Kindle3HiddenBooks.h"
 #include "Kindle3NotesStore.h"
 #include "Kindle3ReadingStats.h"
@@ -54,6 +55,7 @@ struct CinderHomeCache {
 CinderHomeCache gCinderHome;
 OptionPopup gHomeBookPopup;
 uint32_t gHomeHiddenGen = 0;
+uint32_t gHomeFinishedGen = 0;
 
 bool useCinderEditorialHome(const std::unique_ptr<CoverGridHomeUi>& coverGridUi) {
   return !coverGridUi && SETTINGS.uiTheme == CrossPointSettings::LYRA;
@@ -358,6 +360,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     if (!kindle3::hidden_books::isVisible(book.path)) {
       continue;
     }
+    if (kindle3::finished_books::isFinished(book.path)) {
+      continue;
+    }
     recentBooks.push_back(book);
   }
 }
@@ -392,7 +397,8 @@ void HomeActivity::fillCoverGridFromLibrary() {
       continue;
     if (std::any_of(recentBooks.begin(), recentBooks.end(),
                     [&](const RecentBook& existing) { return existing.path == book.path; }) ||
-        RecentBooksStore::isMissing(book) || !kindle3::hidden_books::isVisible(book.path))
+        RecentBooksStore::isMissing(book) || !kindle3::hidden_books::isVisible(book.path) ||
+        kindle3::finished_books::isFinished(book.path))
       continue;
     if (!index.readTitle(record, book.title) && !index.readName(record, book.title)) continue;
     index.readAuthor(record, book.author);
@@ -530,6 +536,7 @@ void HomeActivity::onEnter() {
   Activity::onEnter();
   gHomeBookPopup.dismiss();
   gHomeHiddenGen = kindle3::hidden_books::generation();
+  gHomeFinishedGen = kindle3::finished_books::generation();
 
   hasOpdsServers = OPDS_STORE.hasServers();
   hasPlugins = SETTINGS.pluginsEnabled != 0;
@@ -628,10 +635,12 @@ void HomeActivity::loop() {
     return;
   }
 
-  // Instantly refresh Home when books are hidden/unhidden or Shift+H reveal is toggled.
+  // Instantly refresh Home when books are hidden/unhidden, finished, or Shift+H reveal is toggled.
   const uint32_t curHiddenGen = kindle3::hidden_books::generation();
-  if (gHomeHiddenGen != curHiddenGen) {
+  const uint32_t curFinishedGen = kindle3::finished_books::generation();
+  if (gHomeHiddenGen != curHiddenGen || gHomeFinishedGen != curFinishedGen) {
     gHomeHiddenGen = curHiddenGen;
+    gHomeFinishedGen = curFinishedGen;
     const auto& m = UITheme::getInstance().getMetrics();
     const bool editorial = useCinderEditorialHome(coverGridUi);
     const int maxRecents = coverGridUi ? CoverGridHomeUi::MAX_BOOKS
@@ -687,17 +696,22 @@ void HomeActivity::loop() {
       const std::string targetPath = recentBooks[focusedBookIdx].path;
       const std::string targetTitle = recentBooks[focusedBookIdx].title;
       const bool alreadyHidden = kindle3::hidden_books::isHidden(targetPath);
-      const char* opts[] = {"Open Book", "Mark as Unread", alreadyHidden ? "Unhide Book" : "Hide Book", "Cancel"};
-      gHomeBookPopup.show("Book Options", targetTitle.c_str(), opts, 4, 0,
+      const char* opts[] = {"Open Book", "Mark as Finished", "Mark as Unread",
+                            alreadyHidden ? "Unhide Book" : "Hide Book", "Cancel"};
+      gHomeBookPopup.show("Book Options", targetTitle.c_str(), opts, 5, 0,
                           [this, targetPath, alreadyHidden](int idx) {
                             if (idx == 0) {
                               onRecentBookSelected(targetPath);
                             } else if (idx == 1) {
+                              kindle3::finished_books::markFinished(targetPath);
+                              gHomeFinishedGen = 0;
+                              requestUpdate();
+                            } else if (idx == 2) {
                               kindle3::book_unread::markAsUnread(targetPath);
                               // Force Home reload on next loop tick so the book disappears immediately from In Progress.
                               gHomeHiddenGen = 0;
                               requestUpdate();
-                            } else if (idx == 2) {
+                            } else if (idx == 3) {
                               if (alreadyHidden) {
                                 kindle3::hidden_books::unhide(targetPath);
                               } else {

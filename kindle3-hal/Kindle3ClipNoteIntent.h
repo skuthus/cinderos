@@ -21,8 +21,8 @@ inline bool consumeAddNoteAfterClip() {
   return v;
 }
 
-// Physical keyboard reader shortcuts (H = Page Highlights / Highlight, N = Quick Note, D = Dictionary Lookup).
-enum class ReaderKeyAction : int { None = 0, Highlights = 1, Note = 2, Lookup = 3 };
+// Physical keyboard reader shortcuts (H = Highlights, N = Book Note, D = Dictionary Lookup, B = Toggle Bookmark).
+enum class ReaderKeyAction : int { None = 0, Highlights = 1, Note = 2, Lookup = 3, Bookmark = 4 };
 
 inline std::atomic<int>& readerKeySlot() {
   static std::atomic<int> slot{0};

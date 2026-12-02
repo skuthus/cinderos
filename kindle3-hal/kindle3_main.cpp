@@ -38,6 +38,7 @@
 #include "Memory.h"
 #include "OnboardingActivity.h"
 #include "SdCardFontSystem.h"
+#include "ShortcutsActivity.h"
 #include "SimulatorLifecycle.h"
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepActivity.h"
@@ -62,6 +63,7 @@ bool consumeScreenshotRequest();
 bool consumeOnboardingRequest();
 bool consumeTextSettingsRequest();
 bool consumeToggleRevealHiddenRequest();
+bool consumeShortcutsRequest();
 }
 namespace kindle3::progress {
 void flushPending();
@@ -561,6 +563,12 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "[K3-HIDDEN] reveal=%d (hidden=%zu)\n", revealed ? 1 : 0,
                    kindle3::hidden_books::hiddenCount());
       activityManager.requestUpdate();
+      lastActiveMs = millis();
+    }
+    if (kindle3::input::consumeShortcutsRequest()) {
+      if (auto sc = makeUniqueNoThrow<ShortcutsActivity>(renderer, mappedInputManager)) {
+        activityManager.pushActivity(std::move(sc));
+      }
       lastActiveMs = millis();
     }
     const unsigned long now = millis();

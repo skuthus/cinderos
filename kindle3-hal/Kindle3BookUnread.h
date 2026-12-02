@@ -9,6 +9,7 @@
 #include <string>
 
 #include "CrossPointState.h"
+#include "Kindle3FinishedBooks.h"
 #include "RecentBooksStore.h"
 
 namespace kindle3::book_unread {
@@ -38,6 +39,10 @@ inline bool markAsUnread(const std::string& path) {
   }
 
   if (RECENT_BOOKS.removeByPath(path)) {
+    changed = true;
+  }
+
+  if (kindle3::finished_books::unmarkFinished(path)) {
     changed = true;
   }
 

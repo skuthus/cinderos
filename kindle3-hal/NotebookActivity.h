@@ -57,6 +57,12 @@ class NotebookActivity final : public Activity {
     uint32_t visibleTextOffset = 0;
   };
 
+  enum class BookmarkSort : uint8_t {
+    Recent = 0,
+    BookAZ = 1,
+    Progress = 2,
+  };
+
   enum class HighlightSort : uint8_t {
     Recent = 0,
     BookAZ = 1,
@@ -85,6 +91,9 @@ class NotebookActivity final : public Activity {
   std::string activeBookTitle_;
 
   std::vector<BookmarkRow> bookmarks_;
+  std::vector<size_t> visibleBookmarkIndices_;
+  BookmarkSort bookmarkSort_ = BookmarkSort::Recent;
+  std::string bookmarkBookFilter_;  // empty = All Books (matches BookmarkRow::bookTitle)
   std::vector<QuoteRow> quotes_;
   std::vector<size_t> visibleQuoteIndices_;
   HighlightSort highlightSort_ = HighlightSort::Recent;
@@ -122,6 +131,9 @@ class NotebookActivity final : public Activity {
 
   void reloadAll();
   void loadBookmarks();
+  void rebuildVisibleBookmarks();
+  void openBookmarkFilterMenu();
+  void openBookmarkBookFilterPicker();
   void loadQuotes();
   void rebuildVisibleQuotes();
   void openHighlightFilterMenu();

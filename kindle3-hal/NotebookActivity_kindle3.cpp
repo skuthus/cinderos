@@ -257,6 +257,156 @@ void NotebookActivity::loadBookmarks() {
     }
     idx.close();
   }
+  rebuildVisibleBookmarks();
+}
+
+void NotebookActivity::rebuildVisibleBookmarks() {
+  visibleBookmarkIndices_.clear();
+  if (!bookmarkBookFilter_.empty()) {
+    bool found = false;
+    for (const auto& bm : bookmarks_) {
+      if (bm.bookTitle == bookmarkBookFilter_) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) bookmarkBookFilter_.clear();
+  }
+
+  visibleBookmarkIndices_.reserve(bookmarks_.size());
+  for (size_t i = 0; i < bookmarks_.size(); ++i) {
+    if (!bookmarkBookFilter_.empty() && bookmarks_[i].bookTitle != bookmarkBookFilter_) continue;
+    visibleBookmarkIndices_.push_back(i);
+  }
+
+  auto ciLess = [](const std::string& a, const std::string& b) {
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+      const char ca = static_cast<char>(std::tolower(static_cast<unsigned char>(a[i])));
+      const char cb = static_cast<char>(std::tolower(static_cast<unsigned char>(b[i])));
+      if (ca != cb) return ca < cb;
+    }
+    return a.size() < b.size();
+  };
+
+  switch (bookmarkSort_) {
+    case BookmarkSort::Recent:
+      // Preserve natural load order (recent books first, newest bookmarks first per book).
+      break;
+    case BookmarkSort::BookAZ:
+      std::stable_sort(visibleBookmarkIndices_.begin(), visibleBookmarkIndices_.end(), [&](size_t a, size_t b) {
+        const auto& ba = bookmarks_[a];
+        const auto& bb = bookmarks_[b];
+        if (ba.bookTitle != bb.bookTitle) return ciLess(ba.bookTitle, bb.bookTitle);
+        if (ba.spineIndex != bb.spineIndex) return ba.spineIndex < bb.spineIndex;
+        return ba.page < bb.page;
+      });
+      break;
+    case BookmarkSort::Progress:
+      std::stable_sort(visibleBookmarkIndices_.begin(), visibleBookmarkIndices_.end(), [&](size_t a, size_t b) {
+        const auto& ba = bookmarks_[a];
+        const auto& bb = bookmarks_[b];
+        if (ba.percent != bb.percent) return ba.percent < bb.percent;
+        return ciLess(ba.bookTitle, bb.bookTitle);
+      });
+      break;
+  }
+}
+
+void NotebookActivity::openBookmarkBookFilterPicker() {
+  std::map<std::string, int> counts;
+  for (const auto& bm : bookmarks_) {
+    counts[bm.bookTitle]++;
+  }
+  std::vector<std::string> titles;
+  titles.reserve(counts.size());
+  for (const auto& kv : counts) titles.push_back(kv.first);
+  std::sort(titles.begin(), titles.end(), [](const std::string& a, const std::string& b) {
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+      const char ca = static_cast<char>(std::tolower(static_cast<unsigned char>(a[i])));
+      const char cb = static_cast<char>(std::tolower(static_cast<unsigned char>(b[i])));
+      if (ca != cb) return ca < cb;
+    }
+    return a.size() < b.size();
+  });
+
+  std::vector<std::string> labels;
+  labels.reserve(titles.size() + 1);
+  labels.push_back("All Books (" + std::to_string(bookmarks_.size()) + ")");
+  int currentIdx = 0;
+  for (size_t i = 0; i < titles.size(); ++i) {
+    if (titles[i] == bookmarkBookFilter_) currentIdx = static_cast<int>(i + 1);
+    labels.push_back(titles[i] + " (" + std::to_string(counts[titles[i]]) + ")");
+  }
+
+  std::vector<const char*> ptrs;
+  ptrs.reserve(labels.size());
+  for (const auto& l : labels) ptrs.push_back(l.c_str());
+
+  highlightPopup_.show("Filter Bookmarks", "Choose a book", ptrs.data(), static_cast<int>(ptrs.size()), currentIdx,
+                       [this, titles](int picked) {
+                         if (picked <= 0) {
+                           bookmarkBookFilter_.clear();
+                         } else if (static_cast<size_t>(picked - 1) < titles.size()) {
+                           bookmarkBookFilter_ = titles[static_cast<size_t>(picked - 1)];
+                         }
+                         rebuildVisibleBookmarks();
+                         sel_[static_cast<int>(Tab::Bookmarks)] = 0;
+                         top_[static_cast<int>(Tab::Bookmarks)] = 0;
+                         requestUpdate();
+                       });
+  requestUpdate();
+}
+
+void NotebookActivity::openBookmarkFilterMenu() {
+  const bool filtered = !bookmarkBookFilter_.empty();
+  std::vector<std::string> labels;
+  enum class Act { FilterBook, ClearFilter, SortRecent, SortBook, SortProgress };
+  std::vector<Act> acts;
+
+  labels.push_back(filtered ? ("Filter by Book (" + bookmarkBookFilter_ + ")") : "Filter by Book (All)");
+  acts.push_back(Act::FilterBook);
+  if (filtered) {
+    labels.push_back("Show All Books");
+    acts.push_back(Act::ClearFilter);
+  }
+  labels.push_back(bookmarkSort_ == BookmarkSort::Recent ? "Sort: Recent  [Active]" : "Sort: Recent");
+  acts.push_back(Act::SortRecent);
+  labels.push_back(bookmarkSort_ == BookmarkSort::BookAZ ? "Sort: Book (A-Z)  [Active]" : "Sort: Book (A-Z)");
+  acts.push_back(Act::SortBook);
+  labels.push_back(bookmarkSort_ == BookmarkSort::Progress ? "Sort: Progress  [Active]" : "Sort: Progress");
+  acts.push_back(Act::SortProgress);
+
+  std::vector<const char*> ptrs;
+  ptrs.reserve(labels.size());
+  for (const auto& l : labels) ptrs.push_back(l.c_str());
+
+  highlightPopup_.show("Bookmarks", ptrs.data(), static_cast<int>(ptrs.size()), 0, [this, acts](int picked) {
+    if (picked < 0 || static_cast<size_t>(picked) >= acts.size()) return;
+    switch (acts[static_cast<size_t>(picked)]) {
+      case Act::FilterBook:
+        openBookmarkBookFilterPicker();
+        return;
+      case Act::ClearFilter:
+        bookmarkBookFilter_.clear();
+        break;
+      case Act::SortRecent:
+        bookmarkSort_ = BookmarkSort::Recent;
+        break;
+      case Act::SortBook:
+        bookmarkSort_ = BookmarkSort::BookAZ;
+        break;
+      case Act::SortProgress:
+        bookmarkSort_ = BookmarkSort::Progress;
+        break;
+    }
+    rebuildVisibleBookmarks();
+    sel_[static_cast<int>(Tab::Bookmarks)] = 0;
+    top_[static_cast<int>(Tab::Bookmarks)] = 0;
+    requestUpdate();
+  });
+  requestUpdate();
 }
 
 void NotebookActivity::loadQuotes() {
@@ -619,7 +769,7 @@ const NotebookActivity::NoteBookGroup* NotebookActivity::findSelectedNoteGroup()
 int NotebookActivity::currentCount() const {
   switch (activeTab_) {
     case Tab::Bookmarks:
-      return static_cast<int>(bookmarks_.size());
+      return static_cast<int>(visibleBookmarkIndices_.size());
     case Tab::Quotes:
       return static_cast<int>(visibleQuoteIndices_.size());
     case Tab::Notes:
@@ -635,7 +785,8 @@ int NotebookActivity::visibleRowCount(int pageHeight) const {
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int tabH = isDxg ? 52 : 42;
-  const int filterBarH = (activeTab_ == Tab::Quotes && !inNoteBook_) ? (smallLH + (isDxg ? 18 : 14)) : 0;
+  const int filterBarH =
+      ((activeTab_ == Tab::Bookmarks || activeTab_ == Tab::Quotes) && !inNoteBook_) ? (smallLH + (isDxg ? 18 : 14)) : 0;
   const int listTop = metrics.topPadding + metrics.headerHeight + tabH + filterBarH + (isDxg ? 14 : 10);
   const int footH = smallLH + (isDxg ? 24 : 16);
   const int listBot = content.y + content.height - footH - (isDxg ? 10 : 6);
@@ -1200,12 +1351,25 @@ void NotebookActivity::loop() {
     return;
   }
 
+  if (activeTab_ == Tab::Bookmarks && mappedInput.wasReleased(MappedInputManager::Button::Power)) {
+    openBookmarkFilterMenu();
+    return;
+  }
+
   if (activeTab_ == Tab::Quotes && mappedInput.wasReleased(MappedInputManager::Button::Power)) {
     openHighlightFilterMenu();
     return;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (activeTab_ == Tab::Bookmarks && !bookmarkBookFilter_.empty()) {
+      bookmarkBookFilter_.clear();
+      rebuildVisibleBookmarks();
+      sel_[static_cast<int>(Tab::Bookmarks)] = 0;
+      top_[static_cast<int>(Tab::Bookmarks)] = 0;
+      requestUpdate();
+      return;
+    }
     if (activeTab_ == Tab::Quotes && !highlightBookFilter_.empty()) {
       highlightBookFilter_.clear();
       rebuildVisibleQuotes();
@@ -1248,7 +1412,8 @@ void NotebookActivity::loop() {
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       if (activeTab_ == Tab::Bookmarks) {
-        const auto& bm = bookmarks_[sel_[t]];
+        if (sel_[t] < 0 || static_cast<size_t>(sel_[t]) >= visibleBookmarkIndices_.size()) return;
+        const auto& bm = bookmarks_[visibleBookmarkIndices_[static_cast<size_t>(sel_[t])]];
         if (!bm.bookPath.empty() && Storage.exists(bm.bookPath.c_str())) {
           if (bm.spineIndex >= 0) {
             kindle3::reader_jump::PendingJump jmp;
@@ -1366,24 +1531,29 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
   const int ruleY = tabY + tabH + (isDxg ? 12 : 8);
   renderer.drawLine(leftX, ruleY, rightX, ruleY, true);
 
-  // ---- Optional Sort & Filter Status Strip for Highlights Tab ----
+  // ---- Optional Sort & Filter Status Strip for Bookmarks & Highlights Tabs ----
   int listTop = ruleY + (isDxg ? 10 : 6);
-  if (activeTab_ == Tab::Quotes) {
+  if (activeTab_ == Tab::Bookmarks || activeTab_ == Tab::Quotes) {
     const int barY = ruleY + (isDxg ? 8 : 6);
-    const char* sortLbl = (highlightSort_ == HighlightSort::BookAZ)
-                              ? "Sort: Book A-Z"
-                              : ((highlightSort_ == HighlightSort::Oldest) ? "Sort: Oldest" : "Sort: Recent");
+    const bool isBm = (activeTab_ == Tab::Bookmarks);
+    const char* sortLbl =
+        isBm ? ((bookmarkSort_ == BookmarkSort::BookAZ)
+                    ? "Sort: Book A-Z"
+                    : ((bookmarkSort_ == BookmarkSort::Progress) ? "Sort: Progress" : "Sort: Recent"))
+             : ((highlightSort_ == HighlightSort::BookAZ)
+                    ? "Sort: Book A-Z"
+                    : ((highlightSort_ == HighlightSort::Oldest) ? "Sort: Oldest" : "Sort: Recent"));
     const int sortW = renderer.getTextWidth(SMALL_FONT_ID, sortLbl, EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, rightX - sortW, barY, sortLbl, true, EpdFontFamily::BOLD);
 
-    const std::string bookStr =
-        highlightBookFilter_.empty() ? "Book: All Books" : ("Book: " + highlightBookFilter_);
+    const std::string& activeFilter = isBm ? bookmarkBookFilter_ : highlightBookFilter_;
+    const std::string bookStr = activeFilter.empty() ? "Book: All Books" : ("Book: " + activeFilter);
     const int maxBookW = std::max(60, innerW - sortW - 16);
     const auto bookTrunc = renderer.truncatedText(
         SMALL_FONT_ID, bookStr.c_str(), maxBookW,
-        highlightBookFilter_.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
+        activeFilter.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, leftX, barY, bookTrunc.c_str(), true,
-                      highlightBookFilter_.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
+                      activeFilter.empty() ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD);
 
     const int subRuleY = barY + smallLH + (isDxg ? 8 : 6);
     renderer.drawLine(leftX, subRuleY, rightX, subRuleY, true);
@@ -1402,7 +1572,7 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
 
   if (cnt == 0) {
     const char* emptyMsg = (activeTab_ == Tab::Bookmarks)
-                               ? "No bookmarks saved yet.\nOpen a book and add a bookmark from the reader menu."
+                               ? "No bookmarks saved yet.\nPress B while reading (or use Reader Menu) to save a page."
                                : "No highlights saved yet.\nHighlight a passage while reading to see it here.";
     UITheme::drawCenteredWrappedText(renderer, Rect{leftX + 20, listTop + 20, innerW - 40, footTop - listTop - 40},
                                      UI_10_FONT_ID, emptyMsg, 4, true, EpdFontFamily::ITALIC,
@@ -1422,7 +1592,7 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
 
       const int tx = leftX + (isDxg ? 20 : 14);
       if (activeTab_ == Tab::Bookmarks) {
-        const auto& bm = bookmarks_[idx];
+        const auto& bm = bookmarks_[visibleBookmarkIndices_[static_cast<size_t>(idx)]];
         char pctBuf[16];
         std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", bm.percent);
         const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctBuf, EpdFontFamily::BOLD);
@@ -1505,7 +1675,10 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
   renderer.drawLine(leftX, footTop, rightX, footTop, true);
   const int footTextY = footTop + (isDxg ? 10 : 7);
   const char* footHint = "Left/Right: Tab  ·  Back: Home";
-  if (activeTab_ == Tab::Quotes) {
+  if (activeTab_ == Tab::Bookmarks) {
+    footHint = bookmarkBookFilter_.empty() ? "Menu: Sort & Filter  ·  Left/Right: Tab"
+                                           : "Menu: Sort & Filter  ·  Back: All Books";
+  } else if (activeTab_ == Tab::Quotes) {
     footHint = highlightBookFilter_.empty() ? "Menu: Sort & Filter  ·  Left/Right: Tab"
                                             : "Menu: Sort & Filter  ·  Back: All Books";
   }
