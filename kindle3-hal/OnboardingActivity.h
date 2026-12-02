@@ -45,7 +45,7 @@ class OnboardingActivity final : public Activity {
 
   // Step 3: Date & Time
   bool use12Hour_ = true;
-  int activeField_ = 3;  // 0=Year, 1=Month, 2=Day, 3=Hour, 4=Min, 5=AM/PM
+  int activeField_ = 3;  // 0=Year, 1=Month, 2=Day, 3=Hour, 4=Min, 5=AM/PM (12h), last=FMT (12h/24h)
   int year_ = 2026;
   int month_ = 12;
   int day_ = 1;

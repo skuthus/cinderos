@@ -167,10 +167,12 @@ cinder_ota_install() {
   fi
 
   # Copy bundled fonts / dictionary if staged inside extension dir and not yet at root
-  if [ -d "${_cinder_ext}/fonts/Bitter-TTF" ] && [ ! -d /mnt/us/fonts/Bitter-TTF ]; then
-    mkdir -p /mnt/us/fonts/Bitter-TTF 2>/dev/null || true
-    cp -f "${_cinder_ext}/fonts/Bitter-TTF/"*.ttf /mnt/us/fonts/Bitter-TTF/ 2>/dev/null || true
-  fi
+  for _cinder_ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
+    if [ -d "${_cinder_ext}/fonts/${_cinder_ff}" ] && [ ! -d "/mnt/us/fonts/${_cinder_ff}" ]; then
+      mkdir -p "/mnt/us/fonts/${_cinder_ff}" 2>/dev/null || true
+      cp -f "${_cinder_ext}/fonts/${_cinder_ff}/"*.ttf "/mnt/us/fonts/${_cinder_ff}/" 2>/dev/null || true
+    fi
+  done
   if [ -d "${_cinder_ext}/dictionaries/WordNet-English" ] && [ ! -f /mnt/us/dictionaries/WordNet-English/wordnet.idx ]; then
     mkdir -p /mnt/us/dictionaries/WordNet-English 2>/dev/null || true
     cp -f "${_cinder_ext}/dictionaries/WordNet-English/"* /mnt/us/dictionaries/WordNet-English/ 2>/dev/null || true

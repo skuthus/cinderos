@@ -371,6 +371,11 @@ $(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activi
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+$(K3_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activities/boot_sleep/SleepActivity.cpp scripts/patch-k3-sleep-screen.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
+	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 # Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
 $(K3_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
 	@mkdir -p $(dir $@)
@@ -448,6 +453,11 @@ $(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activi
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(DX_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activities/boot_sleep/SleepActivity.cpp scripts/patch-k3-sleep-screen.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
+	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 # Kindle DX (1200px tall) fits ~31 TOC rows: enlarge TOC_WINDOW to 48 and set itemsWindowCount
 $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.o: $(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.cpp $(DX_HAL)/EpubReaderChapterSelectionActivity_dx.h

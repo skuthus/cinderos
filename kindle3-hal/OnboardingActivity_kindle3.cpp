@@ -167,8 +167,8 @@ void OnboardingActivity::enterStep(Step next) {
   const bool wantKeyboard = (step_ == Step::DeviceName);
   kindle3::keyboard::setTextInputActive(wantKeyboard);
   if (step_ == Step::DateTime) {
-    // Keep field index valid for current 12h/24h mode.
-    const int fieldCount = use12Hour_ ? 6 : 5;
+    // Keep field index valid for current 12h/24h mode (7 fields in 12h, 6 in 24h).
+    const int fieldCount = use12Hour_ ? 7 : 6;
     if (activeField_ >= fieldCount) activeField_ = fieldCount - 1;
   }
   requestUpdate();
@@ -224,7 +224,18 @@ void OnboardingActivity::adjustDateTimeField(int delta) {
       minute_ = (minute_ + delta + 60) % 60;
       break;
     case 5:
-      hour24_ = (hour24_ + 12) % 24;
+      if (use12Hour_) {
+        hour24_ = (hour24_ + 12) % 24;
+      } else {
+        // Format field in 24h mode -> toggle to 12h and keep focus on Format column (index 6)
+        use12Hour_ = true;
+        activeField_ = 6;
+      }
+      break;
+    case 6:
+      // Format field in 12h mode -> toggle to 24h and keep focus on Format column (index 5)
+      use12Hour_ = false;
+      activeField_ = 5;
       break;
     default:
       break;
@@ -269,10 +280,11 @@ void OnboardingActivity::finishAndLaunch(bool openGuide) {
 }
 
 void OnboardingActivity::loop() {
+  // NOTE: On Kindle 3/DXG, MappedInputManager aliases PageBack/PageForward to Up/Down,
+  // so NEVER bind PageBack or PageForward separately from Up/Down here!
   if (step_ == Step::Welcome) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Right) ||
-        mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+        mappedInput.wasReleased(MappedInputManager::Button::Right)) {
       enterStep(Step::DeviceName);
       return;
     }
@@ -317,8 +329,7 @@ void OnboardingActivity::loop() {
       }
     }
 
-    if (advance || mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+    if (advance || mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       kindle3::device_name::set(deviceName_);
       deviceName_ = kindle3::device_name::get();
       enterStep(Step::DateTime);
@@ -335,23 +346,14 @@ void OnboardingActivity::loop() {
   }
 
   if (step_ == Step::DateTime) {
-    const int fieldCount = use12Hour_ ? 6 : 5;
+    const int fieldCount = use12Hour_ ? 7 : 6;
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       enterStep(Step::DeviceName);
       return;
     }
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       saveDateTime();
       enterStep(Step::Ready);
-      return;
-    }
-    // PageBack toggles 12h / 24h clock format cleanly.
-    if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
-      use12Hour_ = !use12Hour_;
-      const int newCount = use12Hour_ ? 6 : 5;
-      if (activeField_ >= newCount) activeField_ = newCount - 1;
-      requestUpdate();
       return;
     }
 
@@ -387,8 +389,7 @@ void OnboardingActivity::loop() {
       requestUpdate();
       return;
     }
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       finishAndLaunch(readyChoice_ == 0);
       return;
     }
@@ -477,7 +478,7 @@ void OnboardingActivity::renderWelcome(int leftX, int topY, int innerW, int bott
   drawButtonBox(renderer, cx - btnW / 2, btnY, btnW, btnH, "Begin Setup  ->", true, UI_10_FONT_ID);
 
   UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
-                            bottomY - smallLH, "Select / Next Page: Begin   ·   Back: Skip to Home", true,
+                            bottomY - smallLH, "Select: Begin Setup   ·   Back: Skip to Home", true,
                             EpdFontFamily::REGULAR);
 }
 
@@ -569,8 +570,8 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
     const char* label;
     char val[12];
   };
-  const int fieldCount = use12Hour_ ? 6 : 5;
-  FieldDesc fields[6]{};
+  const int fieldCount = use12Hour_ ? 7 : 6;
+  FieldDesc fields[7]{};
   fields[0].label = "YEAR";
   std::snprintf(fields[0].val, sizeof(fields[0].val), "%04d", year_);
   fields[1].label = "MONTH";
@@ -590,11 +591,18 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
   if (use12Hour_) {
     fields[5].label = "AM/PM";
     std::snprintf(fields[5].val, sizeof(fields[5].val), "%s", hour24_ >= 12 ? "PM" : "AM");
+    fields[6].label = "FMT";
+    std::snprintf(fields[6].val, sizeof(fields[6].val), "12H");
+  } else {
+    fields[5].label = "FMT";
+    std::snprintf(fields[5].val, sizeof(fields[5].val), "24H");
   }
 
-  const int gap = isLarge ? 14 : 8;
+  const int gap = isLarge ? 12 : 6;
   const int boxW = (innerW - gap * (fieldCount - 1)) / fieldCount;
   const int boxH = isLarge ? 92 : 74;
+  const int valFontId = (fieldCount >= 7 && !isLarge) ? UI_10_FONT_ID : UI_12_FONT_ID;
+  const int valLH = renderer.getLineHeight(valFontId);
 
   for (int i = 0; i < fieldCount; ++i) {
     const int bx = leftX + i * (boxW + gap);
@@ -620,17 +628,14 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
       renderer.drawRect(bx, y, boxW, boxH, true);
     }
 
-    const int vw = renderer.getTextWidth(UI_12_FONT_ID, fields[i].val, EpdFontFamily::BOLD);
-    renderer.drawText(UI_12_FONT_ID, bx + (boxW - vw) / 2, y + (boxH - ui12LH) / 2, fields[i].val, !active,
+    const int vw = renderer.getTextWidth(valFontId, fields[i].val, EpdFontFamily::BOLD);
+    renderer.drawText(valFontId, bx + (boxW - vw) / 2, y + (boxH - valLH) / 2, fields[i].val, !active,
                       EpdFontFamily::BOLD);
   }
 
   const int fmtY = y + boxH + (isLarge ? 56 : 40);
-  char fmtBuf[64];
-  std::snprintf(fmtBuf, sizeof(fmtBuf), "Clock Format: %s   (Prev Page key toggles 12h / 24h)",
-                use12Hour_ ? "12-hour" : "24-hour");
-  UITheme::drawCenteredText(renderer, Rect{leftX, fmtY, innerW, smallLH}, SMALL_FONT_ID, fmtY, fmtBuf, true,
-                            EpdFontFamily::REGULAR);
+  UITheme::drawCenteredText(renderer, Rect{leftX, fmtY, innerW, smallLH}, SMALL_FONT_ID, fmtY,
+                            "Select FMT column and press Up/Down to switch 12H / 24H", true, EpdFontFamily::REGULAR);
 
   const int btnW = isLarge ? 300 : 250;
   const int btnH = isLarge ? 58 : 46;

@@ -260,10 +260,11 @@ bool performInRamSleep() {
     kindle3::radio::runCmdCapture("/usr/bin/lipc-wait-event com.lab126.powerd outOfScreenSaver 2>/dev/null");
   }
 
-  // Hardware woke up! Unlock input devices and restore the exact pre-sleep page in ~0.4 ms.
+  // Hardware woke up! Unlock input devices, allow powerd's einkfb rail to settle,
+  // and restore the exact pre-sleep page with a clean full-screen refresh.
   writeProcText("/proc/keypad", "unlock\n");
   writeProcText("/proc/fiveway", "unlock\n");
-  usleep(80000);
+  usleep(160000);
 
   {
     RenderLock lock;

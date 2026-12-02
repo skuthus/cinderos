@@ -112,47 +112,56 @@ if [ "$FROM_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Prepare executable binary OFF /mnt/us (vfat+fuse mounts with fmask=0022 -> 0755 so
-# `[ ! -x "$BIN" ]` is FALSE on Kindle 3/DXG, which previously left RUNBIN on /mnt/us
-# where it vanished the instant volumd unmounted /mnt/us for USB Drive Mode!).
-# Always cache onto persistent /var/local/crosspoint/ (native ext3, survives reboots)
-# when >=15 MB free, or /var/tmp/ otherwise, so RUNBIN stays runnable while /mnt/us is
-# exported over USB and cold boots demand-page straight from ext3.
-# Fast inode-only file size helper (avoids reading 10+ MB via `wc -c` on slow vfat).
+# Prepare executable binary OFF /mnt/us (vfat+fuse unmounts during USB Drive Mode!).
+# IMPORTANT: /var/local on Kindle 3 is mounted `ext3 rw,sync`, so writing a ~9 MB binary
+# to /var/local takes 35-40 seconds! Always prefer /var/tmp (32 MB RAM tmpfs -> ~0.6s copy,
+# 0.0s when unchanged), falling back to /var/local/crosspoint only if /var/tmp lacks space.
 file_size_bytes() {
   stat -c %s "$1" 2>/dev/null || ls -ln "$1" 2>/dev/null | awk '{print $5+0}' || echo 0
+}
+
+file_mtime_sec() {
+  stat -c %Y "$1" 2>/dev/null || echo 0
 }
 
 prepare_bin() {
   RUNBIN="$BIN"
   _cache_bin="/var/tmp/$BIN_NAME"
-  _vl_bin="/var/local/crosspoint/$BIN_NAME"
-  _vl_free="$(df -k /var/local 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
-  _vl_existing=0
-  if [ -f "$_vl_bin" ]; then
-    _vl_existing="$(file_size_bytes "$_vl_bin")"
-    _vl_existing=$(( _vl_existing / 1024 ))
+  _stamp_file="/var/tmp/${BIN_NAME}.stamp"
+  _vt_free="$(df -k /var/tmp 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
+  _vt_existing=0
+  if [ -f "$_cache_bin" ]; then
+    _vt_existing="$(file_size_bytes "$_cache_bin")"
+    _vt_existing=$(( _vt_existing / 1024 ))
   fi
-  if [ -w /var/local ] && [ "$(( ${_vl_free:-0} + ${_vl_existing:-0} ))" -ge 14336 ] 2>/dev/null; then
-    mkdir -p /var/local/crosspoint 2>/dev/null && _cache_bin="$_vl_bin"
+  if [ "$(( ${_vt_free:-0} + ${_vt_existing:-0} ))" -lt 13312 ] 2>/dev/null; then
+    _vl_bin="/var/local/crosspoint/$BIN_NAME"
+    if [ -w /var/local ] && mkdir -p /var/local/crosspoint 2>/dev/null; then
+      _cache_bin="$_vl_bin"
+      _stamp_file="/var/local/crosspoint/${BIN_NAME}.stamp"
+    fi
+  else
+    # Reclaim any old ext3 cached binary if we are running from fast RAM tmpfs
+    rm -f "/var/local/crosspoint/$BIN_NAME" 2>/dev/null || true
   fi
+
+  _src_sz="$(file_size_bytes "$BIN")"
+  _src_mt="$(file_mtime_sec "$BIN")"
+  _cur_stamp="${_src_sz}:${_src_mt}"
+  _old_stamp="$(cat "$_stamp_file" 2>/dev/null || true)"
+
   _need_copy=1
-  if [ -x "$_cache_bin" ] && [ ! "$BIN" -nt "$_cache_bin" ]; then
-    _src_sz="$(file_size_bytes "$BIN")"
+  if [ -x "$_cache_bin" ] && [ "$_cur_stamp" = "$_old_stamp" ] && [ "$_src_sz" != "0" ]; then
     _dst_sz="$(file_size_bytes "$_cache_bin")"
-    if [ "$_src_sz" = "$_dst_sz" ] && [ "$_src_sz" != "0" ]; then
+    if [ "$_src_sz" = "$_dst_sz" ]; then
       _need_copy=0
     fi
   fi
   if [ "$_need_copy" -eq 1 ]; then
     rm -f "$_cache_bin" "${_cache_bin}.tmp" 2>/dev/null || true
-    cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && touch -r "$BIN" "${_cache_bin}.tmp" 2>/dev/null || true
-    mv -f "${_cache_bin}.tmp" "$_cache_bin" 2>/dev/null || true
-    if [ ! -x "$_cache_bin" ] && [ "$_cache_bin" != "/var/tmp/$BIN_NAME" ]; then
-      rm -f "${_cache_bin}.tmp" 2>/dev/null || true
-      _cache_bin="/var/tmp/$BIN_NAME"
-      cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp" && touch -r "$BIN" "${_cache_bin}.tmp" 2>/dev/null || true
+    if cp -f "$BIN" "${_cache_bin}.tmp" 2>/dev/null && chmod 755 "${_cache_bin}.tmp"; then
       mv -f "${_cache_bin}.tmp" "$_cache_bin" 2>/dev/null || true
+      echo "$_cur_stamp" > "$_stamp_file" 2>/dev/null || true
     fi
   fi
   [ -x "$_cache_bin" ] && RUNBIN="$_cache_bin"
@@ -162,10 +171,12 @@ prepare_bin
 # Default storage root to Kindle USB drive
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
 mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
-if [ -d "$EXTDIR/fonts/Bitter-TTF" ] && [ ! -d "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF" ]; then
-  mkdir -p "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF"
-  cp -f "$EXTDIR/fonts/Bitter-TTF/"*.ttf "$CROSSPOINT_STORAGE_ROOT/fonts/Bitter-TTF/" 2>/dev/null || true
-fi
+for _ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
+  if [ -d "$EXTDIR/fonts/$_ff" ] && [ ! -d "$CROSSPOINT_STORAGE_ROOT/fonts/$_ff" ]; then
+    mkdir -p "$CROSSPOINT_STORAGE_ROOT/fonts/$_ff"
+    cp -f "$EXTDIR/fonts/$_ff/"*.ttf "$CROSSPOINT_STORAGE_ROOT/fonts/$_ff/" 2>/dev/null || true
+  fi
+done
 if [ -d "$EXTDIR/dictionaries/WordNet-English" ] && [ ! -f "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English/wordnet.idx" ]; then
   mkdir -p "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English"
   cp -f "$EXTDIR/dictionaries/WordNet-English/"* "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English/" 2>/dev/null || true

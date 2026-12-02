@@ -18,11 +18,21 @@ const SHARED_EXTENSION_FILES = [
   'books/Welcome to CinderOS.epub',
 ];
 
-const BITTER_FONTS = [
-  'Bitter-Regular.ttf',
-  'Bitter-Bold.ttf',
-  'Bitter-Italic.ttf',
-  'Bitter-BoldItalic.ttf',
+const PRELOADED_FONTS = [
+  'Bitter-TTF/Bitter-Regular.ttf',
+  'Bitter-TTF/Bitter-Bold.ttf',
+  'Bitter-TTF/Bitter-Italic.ttf',
+  'Bitter-TTF/Bitter-BoldItalic.ttf',
+  'Literata-TTF/Literata-Regular.ttf',
+  'Literata-TTF/Literata-Bold.ttf',
+  'Literata-TTF/Literata-Italic.ttf',
+  'Literata-TTF/Literata-BoldItalic.ttf',
+  'SourceSerif4-TTF/SourceSerif4-Regular.ttf',
+  'SourceSerif4-TTF/SourceSerif4-Bold.ttf',
+  'SourceSerif4-TTF/SourceSerif4-Italic.ttf',
+  'SourceSerif4-TTF/SourceSerif4-BoldItalic.ttf',
+  'Lexend-TTF/Lexend-Regular.ttf',
+  'Lexend-TTF/Lexend-Bold.ttf',
 ];
 
 const WORDNET_FILES = [
@@ -186,9 +196,19 @@ export function buildCinderInstallPlan(device, manifest, options = {}) {
   add(device.binaryPayload, device.binaryDest, `CinderOS binary (${device.shortName})`);
   add(device.binaryMd5Payload, 'extensions/crosspoint/bin/cinder-payload.md5', 'On-device MD5 verification file');
 
-  // 3. Bundled Bitter-TTF editorial fonts (always ensure present)
-  for (const font of BITTER_FONTS) {
-    add(`shared/fonts/Bitter-TTF/${font}`, `fonts/Bitter-TTF/${font}`, `Font: ${font}`);
+  // 2b. Default CinderOS vortex sleep screen artwork
+  const sleepBmp = device.hardwareGroup === 'kindledx'
+    ? 'cinder-default-dxg.bmp'
+    : 'cinder-default-k3.bmp';
+  add(
+    `shared/extension/sleep/${sleepBmp}`,
+    `extensions/crosspoint/sleep/${sleepBmp}`,
+    `Default lock screen (${sleepBmp})`
+  );
+
+  // 3. Preloaded editorial fonts (Bitter, Literata, Source Serif 4, Lexend)
+  for (const fontRel of PRELOADED_FONTS) {
+    add(`shared/fonts/${fontRel}`, `fonts/${fontRel}`, `Font: ${fontRel}`);
   }
 
   // 4. Bundled WordNet 3.1 English dictionary (optional skip if already installed & user keeps it)

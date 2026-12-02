@@ -880,15 +880,25 @@ bool restorePostSleepFb4(const uint8_t *srcFb4, const uint8_t *srcBwFb) {
   refreshWorker.waitIdle();
   std::memcpy(frameBufferStorage.data(), srcBwFb, HalDisplay::BUFFER_SIZE);
   snapshotBwBase(srcBwFb);
-  // Check if the screen already shows the exact same frame (Quick Resume sleep mode).
-  if (prevFb4Valid && std::memcmp(prevFb4.data(), srcFb4, prevFb4.size()) == 0) {
-    return true;
-  }
   std::memcpy(fbDev.map, srcFb4, prevFb4.size());
   std::memcpy(prevFb4.data(), srcFb4, prevFb4.size());
   prevFb4Valid = true;
   hasLastGrayPageTurnTime = false;
-  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_full, false);
+  msync(fbDev.map, prevFb4.size(), MS_SYNC);
+#ifdef KINDLE_DX_NATIVE
+  // Guaranteed full-screen GC16 flash on Kindle DX (bypasses skip_buffers_equal).
+  if (fbDev.lineLength > 0 && fbDev.yres > 0) {
+    const size_t lastIdx = static_cast<size_t>(fbDev.lineLength) * static_cast<size_t>(fbDev.yres) - 1;
+    const uint8_t orig = fbDev.map[lastIdx];
+    fbDev.map[lastIdx] = static_cast<uint8_t>(orig ^ 0x01u);
+    ioctl(fbDev.fd, FBIO_EINK_UPDATE_DISPLAY, static_cast<unsigned long>(fx_update_full));
+    fbDev.map[lastIdx] = orig;
+  }
+#else
+  // Guaranteed full-screen black/white GC16 flash on Kindle 3 (fx_update_slow clears
+  // any screensaver ghosting/watermark left on the panel during sleep).
+  submitFbUpdate(0, 0, kPhysWidth, kPhysHeight, fx_update_slow, true);
+#endif
   return true;
 }
 
