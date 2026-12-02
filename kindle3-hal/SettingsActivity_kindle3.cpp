@@ -28,6 +28,8 @@
 #include "KindleDeviceName.h"
 #include "KindleUiFontSize.h"
 #include "KindleUsbScreen.h"
+#include "OnboardingActivity.h"
+#include "activities/ActivityManager.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -468,8 +470,8 @@ void SettingsActivity::toggleSelectedSetting() {
   }
   if (setting.key && std::strcmp(setting.key, "k3PowerSession") == 0) {
     static constexpr const char* kPowerOpts[] = {"Restart CinderOS", "Exit to Kindle OS", "Reboot Kindle",
-                                                 "Power Down"};
-    optionPopup.show("Power & Session", kPowerOpts, 4, 0, [this](int idx) {
+                                                 "Power Down", "Run Welcome Setup"};
+    optionPopup.show("Power & Session", kPowerOpts, 5, 0, [this](int idx) {
       if (idx == 0) {
         SETTINGS.saveToFile();
         sync();
@@ -496,6 +498,12 @@ void SettingsActivity::toggleSelectedSetting() {
         }
         sync();
         _exit(46);
+      } else if (idx == 4) {
+        extern ActivityManager activityManager;
+        kindle3::onboarding::ensureWelcomeGuideInstalled();
+        if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInput)) {
+          activityManager.replaceActivity(std::move(onboard));
+        }
       }
     });
     requestUpdate();

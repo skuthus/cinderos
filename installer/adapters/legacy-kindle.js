@@ -15,6 +15,7 @@ const SHARED_EXTENSION_FILES = [
   'bin/launch.sh',
   'bin/native-boot.sh',
   'bin/autostart-ctl.sh',
+  'books/Welcome to CinderOS.epub',
 ];
 
 const BITTER_FONTS = [

@@ -192,6 +192,7 @@ K3_HAL_CPP := \
 	$(HAL)/HalGPIO_kindle3.cpp \
 	$(HAL)/HalPowerManager_kindle3.cpp \
 	$(HAL)/KeyboardEntryActivity_kindle3.cpp \
+	$(HAL)/OnboardingActivity_kindle3.cpp \
 	$(HAL)/kindle3_main.cpp
 
 K3_HAL_C := \

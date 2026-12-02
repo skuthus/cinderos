@@ -175,6 +175,10 @@ cinder_ota_install() {
     mkdir -p /mnt/us/dictionaries/WordNet-English 2>/dev/null || true
     cp -f "${_cinder_ext}/dictionaries/WordNet-English/"* /mnt/us/dictionaries/WordNet-English/ 2>/dev/null || true
   fi
+  if [ -f "${_cinder_ext}/books/Welcome to CinderOS.epub" ] && [ ! -f /mnt/us/.crosspoint/onboarding_done ] && [ ! -f "/mnt/us/documents/Welcome to CinderOS.epub" ]; then
+    mkdir -p /mnt/us/documents 2>/dev/null || true
+    cp -f "${_cinder_ext}/books/Welcome to CinderOS.epub" "/mnt/us/documents/Welcome to CinderOS.epub" 2>/dev/null || true
+  fi
 
   # Clear stale cached ext3 binary so first boot copies the freshly installed build
   rm -f /var/local/crosspoint/crosspoint-kindle3 /var/local/crosspoint/crosspoint-kindledx 2>/dev/null || true

@@ -170,6 +170,10 @@ if [ -d "$EXTDIR/dictionaries/WordNet-English" ] && [ ! -f "$CROSSPOINT_STORAGE_
   mkdir -p "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English"
   cp -f "$EXTDIR/dictionaries/WordNet-English/"* "$CROSSPOINT_STORAGE_ROOT/dictionaries/WordNet-English/" 2>/dev/null || true
 fi
+if [ -f "$EXTDIR/books/Welcome to CinderOS.epub" ] && [ ! -f "$CROSSPOINT_STORAGE_ROOT/.crosspoint/onboarding_done" ] && [ ! -f "$CROSSPOINT_STORAGE_ROOT/documents/Welcome to CinderOS.epub" ]; then
+  mkdir -p "$CROSSPOINT_STORAGE_ROOT/documents"
+  cp -f "$EXTDIR/books/Welcome to CinderOS.epub" "$CROSSPOINT_STORAGE_ROOT/documents/Welcome to CinderOS.epub" 2>/dev/null || true
+fi
 
 CVM_STOPPED=0
 FRAMEWORK_STOPPED=0

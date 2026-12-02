@@ -34,6 +34,8 @@
 #include "Kindle3PageCache.h"
 #include "Kindle3Radio.h"
 #include "MappedInputManager.h"
+#include "Memory.h"
+#include "OnboardingActivity.h"
 #include "SimulatorLifecycle.h"
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepActivity.h"
@@ -455,6 +457,12 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
 
   setup();
+  if (!kindle3::onboarding::isCompleted()) {
+    kindle3::onboarding::ensureWelcomeGuideInstalled();
+    if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInputManager)) {
+      activityManager.replaceActivity(std::move(onboard));
+    }
+  }
   std::thread([] { kindle3::radio::applySavedRadioPreference(); }).detach();
 
   unsigned long lastActiveMs = millis();

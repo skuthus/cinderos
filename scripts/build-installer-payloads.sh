@@ -34,6 +34,7 @@ fi
 rm -rf "$OUT"
 mkdir -p \
   "${OUT}/shared/extension/bin" \
+  "${OUT}/shared/extension/books" \
   "${OUT}/shared/fonts/Bitter-TTF" \
   "${OUT}/shared/dictionaries/WordNet-English" \
   "${OUT}/binaries" \
@@ -53,6 +54,12 @@ cp -f \
   "${ROOT}/kual-extension/crosspoint/bin/native-boot.sh" \
   "${ROOT}/kual-extension/crosspoint/bin/autostart-ctl.sh" \
   "${OUT}/shared/extension/bin/"
+
+if [ ! -f "${ROOT}/kual-extension/crosspoint/books/Welcome to CinderOS.epub" ]; then
+  python3 "${ROOT}/scripts/build-welcome-epub.py"
+fi
+cp -f "${ROOT}/kual-extension/crosspoint/books/Welcome to CinderOS.epub" \
+  "${OUT}/shared/extension/books/Welcome to CinderOS.epub"
 
 cp -f "${ROOT}/kual-extension/crosspoint/fonts/Bitter-TTF/"*.ttf \
   "${OUT}/shared/fonts/Bitter-TTF/"
@@ -139,11 +146,13 @@ build_allinone_tar() {
   rm -rf "$tstage"
   mkdir -p \
     "${tstage}/extensions/crosspoint/bin" \
+    "${tstage}/extensions/crosspoint/books" \
     "${tstage}/fonts/Bitter-TTF" \
     "${tstage}/dictionaries/WordNet-English"
 
   cp -f "${OUT}/shared/extension/config.xml" "${OUT}/shared/extension/menu.json" "${tstage}/extensions/crosspoint/"
   cp -f "${OUT}/shared/extension/bin/"*.sh "${tstage}/extensions/crosspoint/bin/"
+  cp -f "${OUT}/shared/extension/books/Welcome to CinderOS.epub" "${tstage}/extensions/crosspoint/books/"
   cp -f "${OUT}/binaries/${bin_name}" "${tstage}/extensions/crosspoint/bin/${bin_name}"
   cp -f "${OUT}/binaries/${bin_name}.md5" "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
   cp -f "${OUT}/shared/fonts/Bitter-TTF/"*.ttf "${tstage}/fonts/Bitter-TTF/"
