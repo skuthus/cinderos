@@ -126,22 +126,38 @@ file_mtime_sec() {
 
 prepare_bin() {
   RUNBIN="$BIN"
-  _cache_bin="/var/tmp/$BIN_NAME"
-  _stamp_file="/var/tmp/${BIN_NAME}.stamp"
-  _vt_free="$(df -k /var/tmp 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
-  _vt_existing=0
-  if [ -f "$_cache_bin" ]; then
-    _vt_existing="$(file_size_bytes "$_cache_bin")"
-    _vt_existing=$(( _vt_existing / 1024 ))
-  fi
-  if [ "$(( ${_vt_free:-0} + ${_vt_existing:-0} ))" -lt 13312 ] 2>/dev/null; then
+  _cache_bin=""
+  _stamp_file=""
+
+  # Prefer fast RAM tmpfs (/dev/shm = 125 MB on K3 / ~64 MB on DXG, then /var/tmp = 32 MB).
+  # Never touch /var/local (mounted `ext3 rw,sync` -> ~40s to write 9 MB!) unless RAM tmpfs is tiny.
+  for _dir in /dev/shm /var/tmp; do
+    [ -d "$_dir" ] && [ -w "$_dir" ] || continue
+    _cand="$_dir/$BIN_NAME"
+    _free="$(df -k "$_dir" 2>/dev/null | awk 'NR>1 && NF>=4 {v=$(NF-2)} END {print v+0}')"
+    _exist=0
+    if [ -f "$_cand" ]; then
+      _exist="$(file_size_bytes "$_cand")"
+      _exist=$(( _exist / 1024 ))
+    fi
+    if [ "$(( ${_free:-0} + ${_exist:-0} ))" -ge 13312 ] 2>/dev/null; then
+      _cache_bin="$_cand"
+      _stamp_file="$_dir/${BIN_NAME}.stamp"
+      break
+    fi
+  done
+
+  if [ -z "$_cache_bin" ]; then
     _vl_bin="/var/local/crosspoint/$BIN_NAME"
     if [ -w /var/local ] && mkdir -p /var/local/crosspoint 2>/dev/null; then
       _cache_bin="$_vl_bin"
       _stamp_file="/var/local/crosspoint/${BIN_NAME}.stamp"
+    else
+      _cache_bin="/var/tmp/$BIN_NAME"
+      _stamp_file="/var/tmp/${BIN_NAME}.stamp"
     fi
   else
-    # Reclaim any old ext3 cached binary if we are running from fast RAM tmpfs
+    # Reclaim any old sync-ext3 cached binary once running from fast RAM tmpfs
     rm -f "/var/local/crosspoint/$BIN_NAME" 2>/dev/null || true
   fi
 
