@@ -596,8 +596,8 @@ void SettingsActivity::toggleSelectedSetting() {
   }
   if (setting.key && std::strcmp(setting.key, "k3PowerSession") == 0) {
     static constexpr const char* kPowerOpts[] = {"Restart CinderOS", "Exit to Kindle OS", "Reboot Kindle",
-                                                 "Power Down", "Run Welcome Setup"};
-    optionPopup.show("Power & Session", kPowerOpts, 5, 0, [this](int idx) {
+                                                 "Power Down",       "Run Welcome Setup", "Uninstall CinderOS"};
+    optionPopup.show("Power & Session", kPowerOpts, 6, 0, [this](int idx) {
       if (idx == 0) {
         SETTINGS.saveToFile();
         sync();
@@ -630,6 +630,35 @@ void SettingsActivity::toggleSelectedSetting() {
         if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInput)) {
           activityManager.replaceActivity(std::move(onboard));
         }
+      } else if (idx == 5) {
+        static constexpr const char* kUninstOpts[] = {"Restore Stock (Keep Files)", "Full Uninstall (Remove App)",
+                                                      "Cancel"};
+        optionPopup.show("Restore Stock Kindle OS?", "Your books & notes are never deleted", kUninstOpts, 3, 2,
+                         [this](int uIdx) {
+                           if (uIdx != 0 && uIdx != 1) return;
+                           kindle3::progress::flushPending();
+                           SETTINGS.saveToFile();
+                           {
+                             RenderLock lock;
+                             renderer.clearScreen();
+                             const int cy = renderer.getScreenHeight() / 2;
+                             renderer.drawCenteredText(UI_12_FONT_ID, cy - 18, "Restoring Stock Kindle OS...", true,
+                                                       EpdFontFamily::BOLD);
+                             renderer.drawCenteredText(SMALL_FONT_ID, cy + 20, "Rebooting into Amazon Kindle OS");
+                             renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+                             display.waitRefreshComplete();
+                           }
+                           if (uIdx == 1) {
+                             std::system(
+                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-full >/dev/null 2>&1");
+                           } else {
+                             std::system(
+                                 "/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall >/dev/null 2>&1");
+                           }
+                           sync();
+                           _exit(45);
+                         });
+        requestUpdate();
       }
     });
     requestUpdate();

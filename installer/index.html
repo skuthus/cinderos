@@ -18,26 +18,20 @@
 
     <section class="hero-intro">
       <p>
-        Turn a stock or jailbroken legacy Kindle into a fast, parallel-boot <strong>CinderOS</strong> e-reader directly from your browser — no terminal, no KUAL setup, and 100% reversible back to stock Kindle OS.
+        Turn a stock or jailbroken legacy Kindle into a fast, parallel-boot <strong>CinderOS</strong> e-reader — one self-contained <code>.bin</code> package, no unzipping, no KUAL setup, and 100% reversible back to stock Kindle OS.
       </p>
       <div class="supported-pills">
-        <span class="pill">Kindle Keyboard 3 <code>B008</code> <code>B006</code> <code>B00A</code></span>
+        <span class="pill">Kindle Keyboard 3 <code>B008</code> <code>B006</code> <code>B00A</code> (1-Step Stock Install)</span>
         <span class="pill">Kindle DX Graphite <code>B009</code></span>
-        <span class="pill">Includes Bitter Fonts &amp; WordNet Dictionary</span>
+        <span class="pill">Includes 4 Editorial Fonts &amp; WordNet Dictionary</span>
       </div>
     </section>
 
     <ol class="step-rail" aria-label="Installer progress">
       <li class="step-item active" data-step="1"><span class="step-num">1</span><span>Safety</span></li>
-      <li class="step-item" data-step="2"><span class="step-num">2</span><span>Connect</span></li>
-      <li class="step-item" data-step="3"><span class="step-num">3</span><span>Verify &amp; Action</span></li>
-      <li class="step-item" data-step="4"><span class="step-num">4</span><span>Finish on Kindle</span></li>
+      <li class="step-item" data-step="2"><span class="step-num">2</span><span>Choose Model &amp; Action</span></li>
+      <li class="step-item" data-step="3"><span class="step-num">3</span><span>Copy &amp; Update on Kindle</span></li>
     </ol>
-
-    <!-- Browser info banner (non-blocking — Guided Download works everywhere) -->
-    <div id="browser-unsupported" class="callout callout-warn hidden" role="status">
-      <strong>Guided Download Mode Active:</strong> Your browser does not support direct USB folder writing, so this installer will generate verified, ready-to-drop files tailored to your exact Kindle model.
-    </div>
 
     <!-- Manifest / payload error warning -->
     <div id="manifest-error" class="callout callout-danger hidden" role="alert"></div>
@@ -52,7 +46,7 @@
       <ul class="warning-list">
         <li>
           <strong>Modifies Startup Boot Hooks (Fully Reversible)</strong>
-          CinderOS installs lightweight Parallel Boot hooks under <code>/etc/rc5.d/</code> so your Kindle boots straight into CinderOS in ~15 seconds. Amazon's stock <code>/etc/init.d/framework</code> is never altered, and you can switch back to Stock Kindle OS anytime from this installer or over USB.
+          CinderOS installs lightweight Parallel Boot hooks under <code>/etc/rc5.d/</code> so your Kindle boots straight into CinderOS in ~15 seconds. Amazon's stock <code>/etc/init.d/framework</code> is never altered, and you can restore Stock Kindle OS anytime directly on the device (<em>Settings → System → Power &amp; Session → Uninstall CinderOS</em>) or from this page.
         </li>
         <li>
           <strong>Charge Battery to at Least 30%</strong>
@@ -64,7 +58,7 @@
         </li>
         <li>
           <strong>Always Safely Eject Before Unplugging USB</strong>
-          After files finish copying, use your computer's Eject button before disconnecting the cable so the Kindle filesystem flushes cleanly.
+          After copying the <code>.bin</code> file to your Kindle drive root, use your computer's Eject button before disconnecting the cable so the filesystem flushes cleanly.
         </li>
         <li>
           <strong>Books &amp; Notes Are Preserved (Backups Still Recommended)</strong>
@@ -78,56 +72,26 @@
       </label>
 
       <div class="btn-row">
-        <button id="btn-safety-continue" class="btn" disabled>Continue to Connect Kindle</button>
+        <button id="btn-safety-continue" class="btn" disabled>Continue to Model Setup</button>
       </div>
     </section>
 
-    <!-- STEP 2: CONNECT KINDLE -->
-    <section id="panel-connect" class="card hidden">
-      <h2 class="card-title" id="connect-title">Connect Your Kindle via USB</h2>
-      <p class="card-subtitle" id="connect-subtitle">
-        Plug your Kindle into this computer with a data-capable USB cable so its storage drive mounts. Then choose how you want to transfer files:
+    <!-- STEP 2: MODEL SELECTION, STATUS & ACTION -->
+    <section id="panel-configure" class="card hidden">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px;">
+        <h2 class="card-title" style="margin-bottom:4px;">Select Your Kindle &amp; Action</h2>
+        <button id="btn-back-safety" class="btn btn-secondary btn-sm">Back to Warnings</button>
+      </div>
+      <p class="card-subtitle">
+        Works on Linux, macOS, and Windows in any browser — generates a SHA-256 verified, ready-to-copy <code>.bin</code> package.
       </p>
 
       <div id="stage2-banner" class="callout callout-ok hidden">
-        <strong>Step 1 (Jailbreak) Complete!</strong> Plug your rebooted Kindle back into USB to prepare <strong>Step 2 (CinderOS + Parallel Boot)</strong>.
+        <strong>Step 1 (Jailbreak) Complete!</strong> Now download <strong>Step 2 (CinderOS + Parallel Boot)</strong> below and copy it to your rebooted Kindle.
       </div>
 
-      <div id="connect-error" class="callout callout-danger hidden" role="alert"></div>
-
-      <div class="callout" style="margin-bottom:18px;">
-        <strong>Guided Download (Recommended — Works on Linux, Windows &amp; macOS):</strong>
-        Downloads one single SHA-256 verified <code>.bin</code> file per step — no unzipping or folder copying required. Just drag the <code>.bin</code> onto your Kindle drive root and tap <em>Update Your Kindle</em>.
-        <div class="btn-row" style="margin-top:12px;">
-          <button id="btn-guided-download" class="btn">Continue with Guided Download</button>
-        </div>
-      </div>
-
-      <div id="direct-usb-box" class="callout" style="background:var(--surface); margin-bottom:18px;">
-        <strong>Direct Browser USB Write (Optional — macOS / Supported Paths):</strong>
-        Writes files directly to your Kindle from Chrome/Edge. <em>Note: On Linux (<code>/run/media/…</code>) and some Windows drive roots (<code>E:\</code>), Chromium blocks direct folder access with "contains system files" — if you see that message, use <strong>Guided Download</strong> above.</em>
-        <div class="btn-row" style="margin-top:12px;">
-          <button id="btn-pick-kindle" class="btn btn-secondary">Select Kindle USB Drive Directly</button>
-        </div>
-      </div>
-
-      <div class="btn-row">
-        <button id="btn-back-safety" class="btn btn-secondary btn-sm">Back to Warnings</button>
-      </div>
-    </section>
-
-    <!-- STEP 3: PRECHECK RAIL, MODEL CONFIRMATION & ACTION -->
-    <section id="panel-configure" class="card hidden">
-      <div style="display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px;">
-        <h2 class="card-title" style="margin-bottom:4px;">Device Precheck &amp; Setup</h2>
-        <button id="btn-repick-kindle" class="btn btn-secondary btn-sm">Change Drive</button>
-      </div>
-      <p class="card-subtitle" id="volume-summary">Connected drive inspected.</p>
-
-      <!-- Live Software Precheck Rail -->
+      <!-- Checklist Rail -->
       <ul id="precheck-list" class="precheck-list"></ul>
-
-      <div id="precheck-blocker" class="callout callout-danger hidden" role="alert"></div>
 
       <!-- Model selector -->
       <div class="section-label">1. Confirm Your Kindle Model (First 4 Characters of Serial)</div>
@@ -137,30 +101,30 @@
       </p>
 
       <!-- Jailbreak status confirmation -->
-      <div class="section-label">2. Jailbreak Status</div>
+      <div class="section-label">2. Current Device State</div>
       <div class="inline-options">
         <label class="radio-pill">
           <input type="radio" name="jb-status" value="stock" id="jb-stock" />
-          <span>Stock / Not Jailbroken (2 quick steps)</span>
+          <span id="jb-stock-label">Stock / Not Jailbroken</span>
         </label>
         <label class="radio-pill">
           <input type="radio" name="jb-status" value="jailbroken" id="jb-already" />
-          <span>Already Jailbroken (1 step)</span>
+          <span>Already Jailbroken / Updating CinderOS</span>
         </label>
       </div>
       <p id="jb-hint" style="margin:-6px 0 14px; font-size:12.5px; color:var(--ink-muted);"></p>
 
       <!-- K3 firmware branch (only shown for Stock K3) -->
       <div id="k3-fw-section" class="hidden">
-        <div class="section-label">3. Kindle 3 Firmware Version (For Stock Jailbreak)</div>
+        <div class="section-label">3. Kindle 3 Firmware Version</div>
         <div class="inline-options">
           <label class="radio-pill">
             <input type="radio" name="k3-fw" value="3.2.1+" id="fw-321" checked />
-            <span>FW 3.2.1 – 3.4.3 (Most Kindle 3 devices)</span>
+            <span>FW 3.2.1 – 3.4.3 (1-Step All-in-One Install)</span>
           </label>
           <label class="radio-pill">
             <input type="radio" name="k3-fw" value="3.0-3.2" id="fw-30" />
-            <span>FW 3.0 – 3.2 (Older firmware)</span>
+            <span>FW 3.0 – 3.2 (Older firmware · 2 steps)</span>
           </label>
         </div>
       </div>
@@ -173,53 +137,51 @@
 
       <!-- Install Panel -->
       <div id="action-install" class="action-panel">
-        <h3 id="install-heading">Install CinderOS (Parallel Boot)</h3>
+        <h3 id="install-heading">Select Your Kindle Model Above</h3>
         <p id="install-desc"></p>
-
-        <label id="skip-dict-wrap" class="checkbox-line hidden">
-          <input type="checkbox" id="chk-skip-dict" checked />
-          <span>Keep existing WordNet English dictionary already on Kindle (faster ~3 s update)</span>
-        </label>
-
         <div id="install-size-note" style="font-size:12.5px; color:var(--ink-muted); margin-bottom:14px;"></div>
 
         <div class="btn-row">
-          <button id="btn-run-install" class="btn">Install CinderOS</button>
+          <button id="btn-run-install" class="btn" disabled>Select a Kindle Model</button>
         </div>
       </div>
 
       <!-- Uninstall / Restore Stock Panel -->
       <div id="action-uninstall" class="action-panel hidden">
-        <h3>Restore Stock Kindle OS</h3>
+        <div class="callout callout-ok" style="margin-bottom:14px;">
+          <strong>Fastest Way (No Computer Needed):</strong> If your Kindle is running CinderOS, open <strong>Settings → System → Power &amp; Session → Uninstall CinderOS</strong> directly on your Kindle to restore Stock Kindle OS in one tap.
+        </div>
+
+        <h3>Restore Stock Kindle OS via USB</h3>
         <p>
-          Immediately disables Parallel Boot on your Kindle drive and writes a signed uninstaller (<code>Update_cinderos_*_uninstall.bin</code>) that restores <code>/etc/rc5.d/</code> back to factory stock. Your books (<code>/documents/</code>), <code>/notes/</code>, and <code>My Clippings.txt</code> are never touched.
+          Downloads a signed uninstaller (<code>Update_cinderos_*_uninstall.bin</code>) that restores <code>/etc/rc5.d/</code> back to factory stock. Your books (<code>/documents/</code>), <code>/notes/</code>, and <code>My Clippings.txt</code> are never touched.
         </p>
 
         <label class="checkbox-line">
-          <input type="checkbox" id="chk-remove-ext" />
+          <input type="checkbox" id="chk-remove-ext" checked />
           <span>Also remove CinderOS app files (<code>/extensions/crosspoint/</code>) during uninstall</span>
         </label>
 
         <div class="btn-row">
-          <button id="btn-run-uninstall" class="btn btn-danger">Prepare Stock Restore</button>
+          <button id="btn-run-uninstall" class="btn btn-danger" disabled>Download Stock Restore Package (.bin)</button>
         </div>
 
         <hr class="divider" />
 
         <h3 style="font-size:15px;">Optional: Remove Jailbreak Key</h3>
         <p style="margin-bottom:10px;">
-          If you also want to remove the NiLuJe <code>0.13.N</code> jailbreak key after restoring stock Kindle OS, run the stock restore above first, reconnect USB, and then use this option.
+          If you also want to remove the NiLuJe <code>0.13.N</code> jailbreak key after restoring Stock Kindle OS, run the stock restore above first, reconnect USB, and then use this option.
         </p>
         <div class="btn-row">
-          <button id="btn-run-jb-uninstall" class="btn btn-secondary btn-sm">Prepare Jailbreak Removal (.bin)</button>
+          <button id="btn-run-jb-uninstall" class="btn btn-secondary btn-sm" disabled>Download Jailbreak Removal (.bin)</button>
         </div>
       </div>
     </section>
 
-    <!-- STEP 4: PROGRESS & FINISH ON KINDLE -->
+    <!-- STEP 3: PROGRESS & FINISH ON KINDLE -->
     <section id="panel-finish" class="card hidden">
-      <h2 class="card-title" id="finish-title">Writing Verified Files to Kindle…</h2>
-      <p class="card-subtitle" id="finish-subtitle">Do not unplug your Kindle while files are being written and SHA-256 verified.</p>
+      <h2 class="card-title" id="finish-title">Preparing Verified Package…</h2>
+      <p class="card-subtitle" id="finish-subtitle">Verifying SHA-256 checksum in your browser before download.</p>
 
       <div id="progress-block" class="progress-wrap">
         <div class="progress-meta">
@@ -247,12 +209,12 @@
 
         <div class="btn-row">
           <button id="btn-continue-stage2" class="btn hidden">My Kindle Rebooted — Continue to Step 2 (Install CinderOS)</button>
-          <button id="btn-finish-another" class="btn btn-secondary">Start Over / Another Action</button>
+          <button id="btn-finish-another" class="btn btn-secondary">Back to Model &amp; Actions</button>
         </div>
       </div>
 
       <details class="log-details" id="log-details">
-        <summary>Show SHA-256 transfer log</summary>
+        <summary>Show SHA-256 verification log</summary>
         <pre id="transfer-log" class="log-pre"></pre>
       </details>
     </section>
@@ -273,7 +235,7 @@
 
     <footer class="site-footer">
       <span>CinderOS · Open-source e-reader OS for legacy Kindles</span>
-      <span>Jailbreak packages: NiLuJe 0.13.N (untouched) · OTA packages signed with KindleTool</span>
+      <span>Jailbreak base: NiLuJe 0.13.N · OTA packages built with KindleTool</span>
     </footer>
   </div>
 

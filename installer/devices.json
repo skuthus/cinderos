@@ -19,6 +19,7 @@
       "cinderUninstallOta": "ota/Update_cinderos_k3w_uninstall.bin",
       "cinderFullUninstallOta": "ota/Update_cinderos_k3w_full_uninstall.bin",
       "cinderInstallBundle": "bundles/Update_cinderos_k3w_install.bin",
+      "cinderAllInOneBundle": "bundles/Update_cinderos_k3w_allinone.bin",
       "jailbreak": {
         "defaultInstallOta": "jailbreak/Update_jailbreak_k3w_install.bin",
         "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3w_3.0-to-3.2_install.bin",
@@ -43,6 +44,7 @@
       "cinderUninstallOta": "ota/Update_cinderos_k3g_uninstall.bin",
       "cinderFullUninstallOta": "ota/Update_cinderos_k3g_full_uninstall.bin",
       "cinderInstallBundle": "bundles/Update_cinderos_k3g_install.bin",
+      "cinderAllInOneBundle": "bundles/Update_cinderos_k3g_allinone.bin",
       "jailbreak": {
         "defaultInstallOta": "jailbreak/Update_jailbreak_k3g_install.bin",
         "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3g_3.0-to-3.2_install.bin",
@@ -67,6 +69,7 @@
       "cinderUninstallOta": "ota/Update_cinderos_k3gb_uninstall.bin",
       "cinderFullUninstallOta": "ota/Update_cinderos_k3gb_full_uninstall.bin",
       "cinderInstallBundle": "bundles/Update_cinderos_k3gb_install.bin",
+      "cinderAllInOneBundle": "bundles/Update_cinderos_k3gb_allinone.bin",
       "jailbreak": {
         "defaultInstallOta": "jailbreak/Update_jailbreak_k3gb_install.bin",
         "legacy30to32InstallOta": "jailbreak/Update_jailbreak_k3gb_3.0-to-3.2_install.bin",
@@ -91,6 +94,7 @@
       "cinderUninstallOta": "ota/Update_cinderos_dxg_uninstall.bin",
       "cinderFullUninstallOta": "ota/Update_cinderos_dxg_full_uninstall.bin",
       "cinderInstallBundle": "bundles/Update_cinderos_dxg_install.bin",
+      "cinderAllInOneBundle": null,
       "jailbreak": {
         "defaultInstallOta": "jailbreak/Update_jailbreak_dxg_install.bin",
         "legacy30to32InstallOta": null,

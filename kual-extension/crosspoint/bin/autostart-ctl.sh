@@ -217,7 +217,7 @@ case "$1" in
     show_msg "Stock rc5.d restored"
     ;;
 
-  disable)
+  disable|uninstall|uninstall-full)
     rm -f "$EXTDIR/native_boot" "$EXTDIR/autostart"
 
     if has_cmd mntroot; then
@@ -236,16 +236,22 @@ case "$1" in
       fi
 
       rm -f "$EARLY_RC" "$EARLY_SCRIPT" "$WRAPPER_SCRIPT" "$ORIG_RECORD" "$LEGACY_RC" "$LEGACY_INIT"
+      rm -rf /var/local/crosspoint 2>/dev/null || true
       sync
       mntroot ro >/dev/null 2>&1 || true
     fi
 
+    if [ "$1" = "uninstall-full" ] && [ -d "$EXTDIR" ]; then
+      cd / 2>/dev/null || true
+      rm -rf "$EXTDIR" 2>/dev/null || true
+    fi
+
     sync
-    show_msg "CrossPoint Native Boot: DISABLED (stock boot)"
+    show_msg "Stock Kindle OS restored"
     ;;
 
   *)
-    show_msg "Usage: autostart-ctl.sh {enable-native|enable-early|disable-early|disable}"
+    show_msg "Usage: autostart-ctl.sh {enable-native|enable-early|disable-early|disable|uninstall|uninstall-full}"
     exit 1
     ;;
 esac

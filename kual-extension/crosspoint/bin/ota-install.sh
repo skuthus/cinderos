@@ -77,8 +77,13 @@ cinder_ota_install() {
       ;;
   esac
 
-  # 1. If bundled inside self-contained OTA package, extract payload directly onto /mnt/us
-  if [ -f ./cinderos-payload.tar.gz ]; then
+  # 1. If bundled inside self-contained OTA package (either signed or 1-step stock .sig),
+  #    extract payload directly onto /mnt/us
+  if [ -f ./cinderos-payload.tar.gz.sig ]; then
+    _cinder_tar="./cinderos-payload.tar.gz.sig"
+  elif [ -f cinderos-payload.tar.gz.sig ]; then
+    _cinder_tar="cinderos-payload.tar.gz.sig"
+  elif [ -f ./cinderos-payload.tar.gz ]; then
     _cinder_tar="./cinderos-payload.tar.gz"
   elif [ -f cinderos-payload.tar.gz ]; then
     _cinder_tar="cinderos-payload.tar.gz"
@@ -184,6 +189,13 @@ cinder_ota_install() {
 
   # Clear stale cached ext3 binary so first boot copies the freshly installed build
   rm -f /var/local/crosspoint/crosspoint-kindle3 /var/local/crosspoint/crosspoint-kindledx 2>/dev/null || true
+
+  # Fix NiLuJe 0.13.N linkjail unquoted ${us_binfile} so repeat browser downloads with spaces
+  # (e.g. "Update_... (1).bin") never trigger U007 during future updates or stock restore.
+  if [ -f /mnt/us/linkjail/bin/linkjail ]; then
+    sed -i 's|kindletool convert -i \${us_binfile} 2>&1|kindletool convert -i "${us_binfile}" 2>\&1|g' \
+      /mnt/us/linkjail/bin/linkjail 2>/dev/null || true
+  fi
 
   cinder_ota_progress 75
   cinder_ota_log "Installing Parallel Boot hooks..."

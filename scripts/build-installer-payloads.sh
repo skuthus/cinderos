@@ -202,6 +202,97 @@ for dev in k3w k3g k3gb dxg; do
   echo "Built self-contained OTA: ${bundle_bin} ($(du -h "$bundle_bin" | awk '{print $1}'))"
 done
 
+# 5c. Build 1-step Stock-to-CinderOS All-in-One OTA .bin packages for Kindle Keyboard 3 (FW 3.2.1–3.4.3).
+# Uses the untouched Amazon-signed updatedat/updatedat.sig from NiLuJe 0.13.N to install linkjail
+# (with the quoted "${us_binfile}" space-in-filename U007 fix) AND unpack/enable CinderOS in ONE reboot!
+echo "Building 1-step Stock-to-CinderOS K3 All-in-One OTA .bin packages..."
+jb_extract="${STAGE}/jb-k3-extract"
+lj_stage="${STAGE}/lj-repack"
+aio_stage="${STAGE}/k3-allinone"
+mkdir -p "$jb_extract" "$lj_stage" "$aio_stage"
+
+"$KT" extract "${OUT}/jailbreak/Update_jailbreak_k3w_install.bin" "$jb_extract" >/dev/null
+
+# Preserve untouched Amazon-signed manifest & signature + init script
+cp -f "${jb_extract}/updatedat" "${aio_stage}/updatedat"
+cp -f "${jb_extract}/updatedat.sig" "${aio_stage}/updatedat.sig"
+cp -f "${jb_extract}/linkjail-init.sig" "${aio_stage}/linkjail-init.sig"
+chmod 644 "${aio_stage}/updatedat" "${aio_stage}/updatedat.sig"
+chmod 755 "${aio_stage}/linkjail-init.sig"
+
+# Patch unquoted ${us_binfile} in linkjail so Chrome "(1)" duplicate download filenames never cause U007
+tar -xzf "${jb_extract}/linkjail.tgz.sig" -C "$lj_stage"
+python3 - "${lj_stage}/src/linkjail/bin/linkjail" << 'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, "r", encoding="utf-8").read()
+old = 'kindletool convert -i ${us_binfile} 2>&1'
+new = 'kindletool convert -i "${us_binfile}" 2>&1'
+assert old in s, "linkjail unquoted us_binfile anchor not found"
+s = s.replace(old, new, 1)
+open(p, "w", encoding="utf-8").write(s)
+PYEOF
+tar --format=ustar --owner=0 --group=0 -czf "${aio_stage}/linkjail.tgz.sig" -C "$lj_stage" src
+chmod 644 "${aio_stage}/linkjail.tgz.sig"
+
+# Combine NiLuJe 3.2.1-jb.sig + CinderOS ota-install.sh into one seamless script
+python3 - "${jb_extract}/3.2.1-jb.sig" "${ROOT}/kual-extension/crosspoint/bin/ota-install.sh" "${aio_stage}/3.2.1-jb.sig" << 'PYEOF'
+import sys
+jb_src = open(sys.argv[1], "r", encoding="utf-8").read()
+cinder_src = open(sys.argv[2], "r", encoding="utf-8").read()
+out_path = sys.argv[3]
+
+marker = '\nreturn 0\n'
+idx = jb_src.rfind(marker)
+assert idx != -1, "trailing 'return 0' not found in 3.2.1-jb.sig"
+jb_body = jb_src[:idx]
+
+# Strip shebang from ota-install.sh before appending
+cinder_lines = cinder_src.splitlines(True)
+if cinder_lines and cinder_lines[0].startswith("#!"):
+    cinder_lines = cinder_lines[1:]
+
+combined = jb_body + "\n# --- CinderOS 1-Step Install Stage ---\n" + "".join(cinder_lines)
+open(out_path, "w", encoding="utf-8").write(combined)
+PYEOF
+sh -n "${aio_stage}/3.2.1-jb.sig"
+chmod 644 "${aio_stage}/3.2.1-jb.sig"
+
+# Generate update\dat with exact MD5 and block count of combined 3.2.1-jb.sig
+python3 - "${aio_stage}/3.2.1-jb.sig" "${aio_stage}/update\\dat" << 'PYEOF'
+import hashlib, os, sys
+script_path, dat_path = sys.argv[1], sys.argv[2]
+data = open(script_path, "rb").read()
+md5 = hashlib.md5(data).hexdigest()
+blocks = max(1, len(data) // 64)
+line = f"129 {md5} 3.2.1-jb.sig {blocks} 3.2.1-jb\n"
+open(dat_path, "wb").write(line.encode("ascii"))
+PYEOF
+chmod 644 "${aio_stage}/update\\dat"
+
+# Bundle CinderOS K3 payload with .sig suffix so stock otaup skips signature verification on it
+cp -f "${STAGE}/payload-k3.tar.gz" "${aio_stage}/cinderos-payload.tar.gz.sig"
+chmod 644 "${aio_stage}/cinderos-payload.tar.gz.sig"
+
+# Pack raw BusyBox-compatible ustar tarball in exact OTA V1 order
+aio_tgz="${STAGE}/k3-allinone.tar.gz"
+tar --format=ustar --owner=0 --group=0 -czf "$aio_tgz" -C "$aio_stage" \
+  updatedat updatedat.sig 'update\dat' 3.2.1-jb.sig linkjail.tgz.sig linkjail-init.sig cinderos-payload.tar.gz.sig
+
+for dev in k3w k3g k3gb; do
+  aio_bin="${OUT}/bundles/Update_cinderos_${dev}_allinone.bin"
+  "$KT" create ota -d "$dev" -b FC02 -s 0 -t max "$aio_tgz" "$aio_bin"
+  "$KT" convert -i "$aio_bin" >/dev/null
+  # Verify untouched Amazon updatedat.sig survived wrapping byte-for-byte
+  verify_dir="${STAGE}/verify-${dev}"
+  rm -rf "$verify_dir"
+  mkdir -p "$verify_dir"
+  "$KT" extract "$aio_bin" "$verify_dir" >/dev/null
+  cmp -s "${jb_extract}/updatedat" "${verify_dir}/updatedat"
+  cmp -s "${jb_extract}/updatedat.sig" "${verify_dir}/updatedat.sig"
+  echo "Built 1-step Stock->CinderOS OTA: ${aio_bin} ($(du -h "$aio_bin" | awk '{print $1}'))"
+done
+
 # 6. Emit manifest.json with SHA-256, MD5, and exact byte sizes
 python3 - "$OUT" "$CINDER_VERSION" "$GIT_REV" << 'PYEOF'
 import datetime
