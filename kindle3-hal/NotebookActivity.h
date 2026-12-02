@@ -6,10 +6,11 @@
 
 #include "Kindle3NotesStore.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 #include "components/UITheme.h"
 
 // CinderOS Editorial Notebook hub: tabbed Bookmarks, Quotes (highlights/clippings),
-// and Notes (user-created reading notes via physical QWERTY keyboard).
+// and Book-Organized Notes (Book Notes & Clipping Notes via physical QWERTY keyboard).
 class NotebookActivity final : public Activity {
  public:
   enum class Tab : uint8_t {
@@ -23,6 +24,7 @@ class NotebookActivity final : public Activity {
                             std::string activeBookTitle = {});
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
 
@@ -53,6 +55,17 @@ class NotebookActivity final : public Activity {
     uint32_t visibleTextOffset = 0;
   };
 
+  struct NoteBookGroup {
+    std::string key;        // normalized bookPath, or title, or "" for General Notes
+    std::string bookPath;   // empty for General Notes
+    std::string bookTitle;  // "General Notes" when bookPath & title empty
+    bool isGeneral = false;
+    uint64_t latestAt = 0;
+    int bookNoteCount = 0;
+    int clippingNoteCount = 0;
+    std::vector<size_t> noteIndices;  // indices into notes_ (book notes first, then clipping notes)
+  };
+
   Tab activeTab_ = Tab::Bookmarks;
   std::string activeBookPath_;
   std::string activeBookTitle_;
@@ -60,15 +73,25 @@ class NotebookActivity final : public Activity {
   std::vector<BookmarkRow> bookmarks_;
   std::vector<QuoteRow> quotes_;
   std::vector<kindle3::notes::NoteEntry> notes_;
+  std::vector<NoteBookGroup> noteGroups_;
 
   int sel_[3] = {0, 0, 0};
   int top_[3] = {0, 0, 0};
+
+  // Sub-list state when viewing notes inside a single selected book
+  bool inNoteBook_ = false;
+  std::string selectedNoteGroupKey_;
+  int noteBookSel_ = 0;
+  int noteBookTop_ = 0;
+
+  // Book picker popup for "+ New Book Note"
+  OptionPopup bookPickerPopup_;
 
   // Detail sub-view state (full quote reader, note viewer/editor, or QR share sheet)
   bool inDetail_ = false;
   bool showingQr_ = false;
   int detailIndex_ = -1;
-  int detailBtn_ = 0;  // Quote detail action: 0 = Go to Page, 1 = Share QR
+  int detailBtn_ = 0;  // Quote detail action: 0 = Go to Page, 1 = Add/Edit Note, 2 = Share QR, 3 = Delete
   bool deleteConfirm_ = false;
   std::string qrPayload_;
   std::string qrHeading_;
@@ -78,16 +101,22 @@ class NotebookActivity final : public Activity {
   void loadBookmarks();
   void loadQuotes();
   void loadNotes();
+  void rebuildNoteGroups();
+  const NoteBookGroup* findSelectedNoteGroup() const;
 
   int currentCount() const;
   int visibleRowCount(int pageHeight) const;
   void clampSelection(int pageHeight);
-  void openNewNoteKeyboard();
+  void clampNoteBookSelection(int pageHeight);
+  void openBookNotePicker();
+  void openBookNoteEditor(const std::string& bookPath, const std::string& bookTitle);
+  void openNewGeneralNoteEditor();
   void openEditNoteKeyboard(const kindle3::notes::NoteEntry& note);
   void openQuoteNoteKeyboard(const QuoteRow& quote);
   void deleteQuote(const QuoteRow& quote);
 
   void renderList(const Rect& content, int pageWidth, int pageHeight);
+  void renderNoteBookList(const Rect& content, int pageWidth, int pageHeight);
   void renderDetail(const Rect& content, int pageWidth, int pageHeight);
   void renderQrShare(const Rect& content, int pageWidth, int pageHeight);
 };

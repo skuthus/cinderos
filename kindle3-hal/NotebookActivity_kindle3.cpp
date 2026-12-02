@@ -17,11 +17,13 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "Kindle3HiddenBooks.h"
 #include "Kindle3NotesExport.h"
 #include "Kindle3ReaderJump.h"
 #include "MappedInputManager.h"
@@ -150,12 +152,22 @@ NotebookActivity::NotebookActivity(GfxRenderer& renderer, MappedInputManager& ma
 
 void NotebookActivity::onEnter() {
   Activity::onEnter();
+  bookPickerPopup_.dismiss();
+  inNoteBook_ = false;
+  selectedNoteGroupKey_.clear();
+  noteBookSel_ = 0;
+  noteBookTop_ = 0;
   inDetail_ = false;
   showingQr_ = false;
   deleteConfirm_ = false;
   reloadAll();
   kindle3::notes_export::syncAllToNotesFolder();
   requestUpdate();
+}
+
+void NotebookActivity::onExit() {
+  bookPickerPopup_.dismiss();
+  Activity::onExit();
 }
 
 void NotebookActivity::reloadAll() {
@@ -367,7 +379,87 @@ void NotebookActivity::loadQuotes() {
   }
 }
 
-void NotebookActivity::loadNotes() { notes_ = kindle3::notes::loadAll(); }
+void NotebookActivity::loadNotes() {
+  notes_ = kindle3::notes::loadAll();
+  rebuildNoteGroups();
+}
+
+void NotebookActivity::rebuildNoteGroups() {
+  noteGroups_.clear();
+  std::map<std::string, size_t> keyToIdx;
+
+  for (size_t i = 0; i < notes_.size(); ++i) {
+    const auto& n = notes_[i];
+    const bool general = n.bookPath.empty() && n.bookTitle.empty();
+    std::string key;
+    std::string title;
+    if (general) {
+      key = "";
+      title = "General Notes";
+    } else if (!n.bookPath.empty()) {
+      key = n.bookPath;
+      title = n.bookTitle.empty() ? fallbackTitleFromPath(n.bookPath) : n.bookTitle;
+    } else {
+      key = "title:" + n.bookTitle;
+      title = n.bookTitle;
+    }
+
+    auto it = keyToIdx.find(key);
+    if (it == keyToIdx.end()) {
+      NoteBookGroup g;
+      g.key = key;
+      g.bookPath = n.bookPath;
+      g.bookTitle = title;
+      g.isGeneral = general;
+      g.latestAt = n.createdAt;
+      const size_t gi = noteGroups_.size();
+      noteGroups_.push_back(std::move(g));
+      keyToIdx[key] = gi;
+      it = keyToIdx.find(key);
+    }
+
+    auto& grp = noteGroups_[it->second];
+    if (grp.bookTitle.empty() && !title.empty()) grp.bookTitle = title;
+    if (grp.bookPath.empty() && !n.bookPath.empty()) grp.bookPath = n.bookPath;
+    if (n.createdAt > grp.latestAt) grp.latestAt = n.createdAt;
+    if (kindle3::notes::isClippingNote(n)) {
+      grp.clippingNoteCount++;
+    } else if (kindle3::notes::isBookNote(n)) {
+      grp.bookNoteCount++;
+    }
+    grp.noteIndices.push_back(i);
+  }
+
+  // Within each book: show Book Notes first, then Clipping Notes.
+  for (auto& g : noteGroups_) {
+    std::stable_sort(g.noteIndices.begin(), g.noteIndices.end(), [this](size_t a, size_t b) {
+      const bool aClip = kindle3::notes::isClippingNote(notes_[a]);
+      const bool bClip = kindle3::notes::isClippingNote(notes_[b]);
+      if (aClip != bClip) return !aClip;  // Book Notes before Clipping Notes
+      return a < b;
+    });
+  }
+
+  // Most recently updated books first; General Notes at the end.
+  std::stable_sort(noteGroups_.begin(), noteGroups_.end(), [](const NoteBookGroup& a, const NoteBookGroup& b) {
+    if (a.isGeneral != b.isGeneral) return !a.isGeneral;
+    if (a.latestAt != b.latestAt) return a.latestAt > b.latestAt;
+    return a.bookTitle < b.bookTitle;
+  });
+
+  if (inNoteBook_ && !findSelectedNoteGroup()) {
+    inNoteBook_ = false;
+    selectedNoteGroupKey_.clear();
+  }
+}
+
+const NotebookActivity::NoteBookGroup* NotebookActivity::findSelectedNoteGroup() const {
+  if (!inNoteBook_) return nullptr;
+  for (const auto& g : noteGroups_) {
+    if (g.key == selectedNoteGroupKey_) return &g;
+  }
+  return nullptr;
+}
 
 int NotebookActivity::currentCount() const {
   switch (activeTab_) {
@@ -376,7 +468,7 @@ int NotebookActivity::currentCount() const {
     case Tab::Quotes:
       return static_cast<int>(quotes_.size());
     case Tab::Notes:
-      return static_cast<int>(notes_.size()) + 1;  // Row 0 is "+ New Note"
+      return static_cast<int>(noteGroups_.size()) + 1;  // Row 0 is "+ New Book Note"
   }
   return 0;
 }
@@ -410,19 +502,134 @@ void NotebookActivity::clampSelection(int pageHeight) {
   top_[t] = std::clamp(top_[t], 0, std::max(0, cnt - vis));
 }
 
-void NotebookActivity::openNewNoteKeyboard() {
-  const bool isBook = !activeBookPath_.empty();
-  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, isBook ? "Book Note" : "New Note", "",
-                                                  activeBookTitle_, "");
+void NotebookActivity::clampNoteBookSelection(int pageHeight) {
+  const auto* grp = findSelectedNoteGroup();
+  const int cnt = grp ? static_cast<int>(grp->noteIndices.size()) + 1 : 0;
+  if (cnt <= 0) {
+    noteBookSel_ = 0;
+    noteBookTop_ = 0;
+    return;
+  }
+  noteBookSel_ = std::clamp(noteBookSel_, 0, cnt - 1);
+  const int vis = visibleRowCount(pageHeight);
+  if (noteBookSel_ < noteBookTop_) noteBookTop_ = noteBookSel_;
+  if (noteBookSel_ >= noteBookTop_ + vis) noteBookTop_ = noteBookSel_ - vis + 1;
+  noteBookTop_ = std::clamp(noteBookTop_, 0, std::max(0, cnt - vis));
+}
+
+void NotebookActivity::openBookNotePicker() {
+  struct BookChoice {
+    std::string path;
+    std::string title;
+  };
+  std::vector<BookChoice> choices;
+  std::set<std::string> seenPaths;
+
+  auto addChoice = [&](const std::string& path, const std::string& rawTitle) {
+    if (path.empty() || !seenPaths.insert(path).second) return;
+    if (!kindle3::hidden_books::isVisible(path)) return;
+    std::string t = trimCopy(rawTitle);
+    if (t.empty()) t = fallbackTitleFromPath(path);
+    choices.push_back({path, std::move(t)});
+  };
+
+  // 1. Currently active book first, then recently read books.
+  if (!activeBookPath_.empty() && Storage.exists(activeBookPath_.c_str())) {
+    addChoice(activeBookPath_, activeBookTitle_);
+  }
+  for (const auto& rb : RECENT_BOOKS.getBooks()) {
+    if (!RecentBooksStore::isMissing(rb)) {
+      addChoice(rb.path, rb.title);
+    }
+  }
+
+  // 2. All remaining visible books from Library index (alphabetical).
+  std::vector<BookChoice> libChoices;
+  library::LibraryIndexFile idx;
+  if (idx.open(library::libraryIndexPath())) {
+    const uint16_t n = idx.bookCount();
+    library::ClixRecord rec{};
+    std::string path, title;
+    for (uint16_t i = 0; i < n; ++i) {
+      if (!idx.readRecord(i, rec) || !idx.readPath(rec, path)) continue;
+      if (seenPaths.count(path) > 0 || !kindle3::hidden_books::isVisible(path)) continue;
+      title.clear();
+      if (!idx.readTitle(rec, title) || title.empty()) idx.readName(rec, title);
+      title = trimCopy(title);
+      if (title.empty()) title = fallbackTitleFromPath(path);
+      libChoices.push_back({path, title});
+    }
+    idx.close();
+  }
+  std::sort(libChoices.begin(), libChoices.end(),
+            [](const BookChoice& a, const BookChoice& b) { return a.title < b.title; });
+  for (auto& c : libChoices) {
+    if (seenPaths.insert(c.path).second) choices.push_back(std::move(c));
+  }
+
+  std::vector<std::string> labels;
+  labels.reserve(choices.size() + 1);
+  for (const auto& c : choices) labels.push_back(c.title);
+  labels.emplace_back("General Note (No Book)");
+
+  std::vector<const char*> ptrs;
+  ptrs.reserve(labels.size());
+  for (const auto& l : labels) ptrs.push_back(l.c_str());
+
+  bookPickerPopup_.show("New Book Note", "Choose a book", ptrs.data(), static_cast<int>(ptrs.size()), 0,
+                        [this, choices](int picked) {
+                          if (picked < 0) return;
+                          if (static_cast<size_t>(picked) < choices.size()) {
+                            const auto& c = choices[static_cast<size_t>(picked)];
+                            openBookNoteEditor(c.path, c.title);
+                          } else {
+                            openNewGeneralNoteEditor();
+                          }
+                        });
+  requestUpdate();
+}
+
+void NotebookActivity::openBookNoteEditor(const std::string& bookPath, const std::string& bookTitle) {
+  kindle3::notes::NoteEntry existing;
+  const bool hasExisting = !bookPath.empty() && kindle3::notes::findBookNote(bookPath, existing);
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "Book Note",
+                                                  hasExisting ? existing.text : "", bookTitle, "");
+  if (!ed) return;
+  startActivityForResult(std::move(ed), [this, bookPath, bookTitle](const ActivityResult& res) {
+    if (!res.isCancelled) {
+      const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
+      if (!text.empty()) {
+        if (!bookPath.empty()) {
+          kindle3::notes::upsertBookNote(bookPath, bookTitle, text);
+          selectedNoteGroupKey_ = bookPath;
+          inNoteBook_ = true;
+          noteBookSel_ = 1;
+          noteBookTop_ = 0;
+        } else {
+          kindle3::notes::addNote("", bookTitle, text);
+        }
+        kindle3::notes_export::syncAllToNotesFolder();
+        loadNotes();
+      }
+    }
+    requestUpdate();
+  });
+}
+
+void NotebookActivity::openNewGeneralNoteEditor() {
+  auto ed = makeUniqueNoThrow<NoteEditorActivity>(renderer, mappedInput, "General Note", "", "", "");
   if (!ed) return;
   startActivityForResult(std::move(ed), [this](const ActivityResult& res) {
     if (!res.isCancelled) {
       const std::string text = trimCopy(std::get<KeyboardResult>(res.data).text);
       if (!text.empty()) {
-        kindle3::notes::addNote(activeBookPath_, activeBookTitle_, text);
+        kindle3::notes::addNote("", "", text);
         kindle3::notes_export::syncAllToNotesFolder();
+        selectedNoteGroupKey_.clear();
+        inNoteBook_ = true;
+        noteBookSel_ = 1;
+        noteBookTop_ = 0;
         loadNotes();
-        sel_[static_cast<int>(Tab::Notes)] = 1;  // Focus newly created note
       }
     }
     requestUpdate();
@@ -550,6 +757,10 @@ void NotebookActivity::deleteQuote(const QuoteRow& quote) {
 }
 
 void NotebookActivity::loop() {
+  if (bookPickerPopup_.handleInput(mappedInput, [this] { requestUpdate(); })) {
+    return;
+  }
+
   if (showingQr_) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
         mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -579,6 +790,7 @@ void NotebookActivity::loop() {
           deleteConfirm_ = false;
           inDetail_ = false;
           clampSelection(renderer.getScreenHeight());
+          clampNoteBookSelection(renderer.getScreenHeight());
           requestUpdate();
         }
         return;
@@ -641,6 +853,7 @@ void NotebookActivity::loop() {
           deleteConfirm_ = false;
           inDetail_ = false;
           clampSelection(renderer.getScreenHeight());
+          clampNoteBookSelection(renderer.getScreenHeight());
           requestUpdate();
         }
         return;
@@ -662,6 +875,53 @@ void NotebookActivity::loop() {
         requestUpdate();
         return;
       }
+    }
+    return;
+  }
+
+  // Inside a single book's notes sub-list
+  if (activeTab_ == Tab::Notes && inNoteBook_) {
+    const auto* grp = findSelectedNoteGroup();
+    if (!grp) {
+      inNoteBook_ = false;
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      inNoteBook_ = false;
+      requestUpdate();
+      return;
+    }
+    const int cnt = static_cast<int>(grp->noteIndices.size()) + 1;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
+      noteBookSel_ = (noteBookSel_ + 1) % cnt;
+      clampNoteBookSelection(renderer.getScreenHeight());
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
+      noteBookSel_ = (noteBookSel_ + cnt - 1) % cnt;
+      clampNoteBookSelection(renderer.getScreenHeight());
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      if (noteBookSel_ == 0) {
+        if (grp->isGeneral) {
+          openNewGeneralNoteEditor();
+        } else {
+          openBookNoteEditor(grp->bookPath, grp->bookTitle);
+        }
+        return;
+      }
+      const size_t listIdx = static_cast<size_t>(noteBookSel_ - 1);
+      if (listIdx < grp->noteIndices.size()) {
+        detailIndex_ = static_cast<int>(grp->noteIndices[listIdx]);
+        deleteConfirm_ = false;
+        inDetail_ = true;
+        requestUpdate();
+      }
+      return;
     }
     return;
   }
@@ -725,13 +985,17 @@ void NotebookActivity::loop() {
         return;
       } else if (activeTab_ == Tab::Notes) {
         if (sel_[t] == 0) {
-          openNewNoteKeyboard();
+          openBookNotePicker();
           return;
         }
-        detailIndex_ = sel_[t] - 1;
-        deleteConfirm_ = false;
-        inDetail_ = true;
-        requestUpdate();
+        const size_t gIdx = static_cast<size_t>(sel_[t] - 1);
+        if (gIdx < noteGroups_.size()) {
+          selectedNoteGroupKey_ = noteGroups_[gIdx].key;
+          inNoteBook_ = true;
+          noteBookSel_ = 0;
+          noteBookTop_ = 0;
+          requestUpdate();
+        }
         return;
       }
     }
@@ -739,6 +1003,10 @@ void NotebookActivity::loop() {
 }
 
 void NotebookActivity::render(RenderLock&&) {
+  if (bookPickerPopup_.processRender(renderer, mappedInput)) {
+    return;
+  }
+
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
@@ -751,6 +1019,8 @@ void NotebookActivity::render(RenderLock&&) {
   }
   if (inDetail_) {
     renderDetail(content, pageWidth, pageHeight);
+  } else if (activeTab_ == Tab::Notes && inNoteBook_) {
+    renderNoteBookList(content, pageWidth, pageHeight);
   } else {
     renderList(content, pageWidth, pageHeight);
   }
@@ -866,40 +1136,41 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
         renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
       } else {
         if (idx == 0) {
-          // "+ New Book Note" / "+ New Note" action row
+          // "+ New Book Note" action row (opens book picker for any book in library)
           const int ty = ry + std::max(4, (rowH - 4 - ui10LH) / 2);
-          renderer.drawText(UI_10_FONT_ID, tx, ty, activeBookTitle_.empty() ? "+  New Note" : "+  New Book Note", true,
-                            EpdFontFamily::BOLD);
-          const std::string ctx = activeBookTitle_.empty() ? "General note" : activeBookTitle_;
-          const int maxCtxW = innerW / 2;
-          const auto ctxStr = renderer.truncatedText(SMALL_FONT_ID, ctx.c_str(), maxCtxW, EpdFontFamily::ITALIC);
-          const int cw = renderer.getTextWidth(SMALL_FONT_ID, ctxStr.c_str(), EpdFontFamily::ITALIC);
-          renderer.drawText(SMALL_FONT_ID, rightX - cw - (isDxg ? 14 : 10), ry + (rowH - 4 - smallLH) / 2,
-                            ctxStr.c_str(), true, EpdFontFamily::ITALIC);
+          renderer.drawText(UI_10_FONT_ID, tx, ty, "+  New Book Note", true, EpdFontFamily::BOLD);
+          const char* hint = "Choose a book";
+          const int cw = renderer.getTextWidth(SMALL_FONT_ID, hint, EpdFontFamily::ITALIC);
+          renderer.drawText(SMALL_FONT_ID, rightX - cw - (isDxg ? 14 : 10), ry + (rowH - 4 - smallLH) / 2, hint, true,
+                            EpdFontFamily::ITALIC);
         } else {
-          const auto& note = notes_[idx - 1];
-          const std::string dateStr = formatShortDate(note.createdAt);
-          const int dw = dateStr.empty() ? 0 : renderer.getTextWidth(SMALL_FONT_ID, dateStr.c_str());
-          if (!dateStr.empty()) {
-            renderer.drawText(SMALL_FONT_ID, rightX - dw - (isDxg ? 14 : 10), ry + (rowH - 4 - smallLH) / 2,
-                              dateStr.c_str());
-          }
+          const auto& grp = noteGroups_[static_cast<size_t>(idx - 1)];
+          const size_t totalInBook = grp.noteIndices.size();
+          char cntBuf[28];
+          std::snprintf(cntBuf, sizeof(cntBuf), "%u %s  >", static_cast<unsigned>(totalInBook),
+                        totalInBook == 1 ? "note" : "notes");
+          const int dw = renderer.getTextWidth(SMALL_FONT_ID, cntBuf, EpdFontFamily::BOLD);
+          renderer.drawText(SMALL_FONT_ID, rightX - dw - (isDxg ? 14 : 10), ry + (rowH - 4 - smallLH) / 2, cntBuf, true,
+                            EpdFontFamily::BOLD);
+
           const int maxW = std::max(60, rightX - dw - (isDxg ? 28 : 20) - tx);
           const int blockH = ui10LH + smallLH + 4;
           const int ty = ry + std::max(4, (rowH - 4 - blockH) / 2);
           const auto style = focused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-          std::string oneLine = note.text;
-          for (char& ch : oneLine) {
-            if (ch == '\n' || ch == '\r') ch = ' ';
-          }
-          const auto lbl = renderer.truncatedText(UI_10_FONT_ID, oneLine.c_str(), maxW, style);
+          const auto lbl = renderer.truncatedText(UI_10_FONT_ID, grp.bookTitle.c_str(), maxW, style);
+
           std::string subRaw;
-          if (kindle3::notes::isClippingNote(note)) {
-            subRaw = "Clipping Note" + (note.bookTitle.empty() ? std::string() : (" · " + note.bookTitle));
-          } else if (kindle3::notes::isBookNote(note)) {
-            subRaw = "Book Note" + (note.bookTitle.empty() ? std::string() : (" · " + note.bookTitle));
+          if (grp.isGeneral) {
+            subRaw = "General Notes";
           } else {
-            subRaw = "General Note";
+            if (grp.bookNoteCount > 0) {
+              subRaw = (grp.bookNoteCount == 1) ? "Book Note" : (std::to_string(grp.bookNoteCount) + " Book Notes");
+            }
+            if (grp.clippingNoteCount > 0) {
+              if (!subRaw.empty()) subRaw += " · ";
+              subRaw += std::to_string(grp.clippingNoteCount) +
+                        (grp.clippingNoteCount == 1 ? " Clipping Note" : " Clipping Notes");
+            }
           }
           const auto sub = renderer.truncatedText(SMALL_FONT_ID, subRaw.c_str(), maxW, EpdFontFamily::ITALIC);
           renderer.drawText(UI_10_FONT_ID, tx, ty, lbl.c_str(), true, style);
@@ -923,6 +1194,114 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
     const int pw = renderer.getTextWidth(SMALL_FONT_ID, posBuf, EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, rightX - pw, footTextY, posBuf, true, EpdFontFamily::BOLD);
   }
+}
+
+void NotebookActivity::renderNoteBookList(const Rect& content, int pageWidth, int pageHeight) {
+  const auto* grp = findSelectedNoteGroup();
+  if (!grp) {
+    renderList(content, pageWidth, pageHeight);
+    return;
+  }
+
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const bool isDxg = (pageHeight >= 1000);
+  const int padX = isDxg ? 36 : 24;
+  const int leftX = content.x + padX;
+  const int rightX = content.x + content.width - padX;
+  const int innerW = rightX - leftX;
+
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
+
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, grp->bookTitle.c_str(),
+                 nullptr, true);
+
+  const int subBarY = metrics.topPadding + metrics.headerHeight + (isDxg ? 12 : 8);
+  std::string summary;
+  if (grp->isGeneral) {
+    summary = "GENERAL NOTES";
+  } else {
+    summary = "BOOK & CLIPPING NOTES";
+  }
+  renderer.drawText(SMALL_FONT_ID, leftX, subBarY, summary.c_str(), true, EpdFontFamily::REGULAR,
+                    BidiUtils::BidiBaseDir::AUTO, 1);
+  const int ruleY = subBarY + smallLH + (isDxg ? 10 : 6);
+  renderer.drawLine(leftX, ruleY, rightX, ruleY, true);
+
+  const int listTop = ruleY + (isDxg ? 10 : 6);
+  const int footH = smallLH + (isDxg ? 24 : 16);
+  const int footTop = content.y + content.height - footH - (isDxg ? 10 : 6);
+  const int rowH = std::max(isDxg ? 86 : 66, ui10LH + smallLH + (isDxg ? 26 : 18));
+
+  clampNoteBookSelection(pageHeight);
+  const int cnt = static_cast<int>(grp->noteIndices.size()) + 1;
+  const int vis = visibleRowCount(pageHeight);
+
+  for (int i = 0; i < vis; ++i) {
+    const int idx = noteBookTop_ + i;
+    if (idx >= cnt) break;
+    const int ry = listTop + i * rowH;
+    if (ry + rowH > footTop) break;
+
+    const bool focused = (noteBookSel_ == idx);
+    if (focused) {
+      renderer.drawRect(leftX, ry, innerW, rowH - 4, true);
+      renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 4, true);
+    }
+
+    const int tx = leftX + (isDxg ? 20 : 14);
+    if (idx == 0) {
+      const char* actionLbl = grp->isGeneral ? "+  New General Note"
+                                             : (grp->bookNoteCount > 0 ? "+  Add to Book Note" : "+  Add Book Note");
+      const int ty = ry + std::max(4, (rowH - 4 - ui10LH) / 2);
+      renderer.drawText(UI_10_FONT_ID, tx, ty, actionLbl, true, EpdFontFamily::BOLD);
+    } else {
+      const auto& note = notes_[grp->noteIndices[static_cast<size_t>(idx - 1)]];
+      const std::string dateStr = formatShortDate(note.createdAt);
+      const int dw = dateStr.empty() ? 0 : renderer.getTextWidth(SMALL_FONT_ID, dateStr.c_str());
+      if (!dateStr.empty()) {
+        renderer.drawText(SMALL_FONT_ID, rightX - dw - (isDxg ? 14 : 10), ry + (rowH - 4 - smallLH) / 2,
+                          dateStr.c_str());
+      }
+      const int maxW = std::max(60, rightX - dw - (isDxg ? 28 : 20) - tx);
+      const int blockH = ui10LH + smallLH + 4;
+      const int ty = ry + std::max(4, (rowH - 4 - blockH) / 2);
+      const auto style = focused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      std::string oneLine = note.text;
+      for (char& ch : oneLine) {
+        if (ch == '\n' || ch == '\r') ch = ' ';
+      }
+      const auto lbl = renderer.truncatedText(UI_10_FONT_ID, oneLine.c_str(), maxW, style);
+
+      std::string subRaw;
+      if (kindle3::notes::isClippingNote(note)) {
+        std::string qSnippet = note.quoteText;
+        for (char& ch : qSnippet) {
+          if (ch == '\n' || ch == '\r') ch = ' ';
+        }
+        subRaw = "Clipping Note · \"" + qSnippet + "\"";
+      } else if (kindle3::notes::isBookNote(note)) {
+        subRaw = "Book Note";
+      } else {
+        subRaw = "General Note";
+      }
+      const auto sub = renderer.truncatedText(SMALL_FONT_ID, subRaw.c_str(), maxW, EpdFontFamily::ITALIC);
+      renderer.drawText(UI_10_FONT_ID, tx, ty, lbl.c_str(), true, style);
+      renderer.drawText(SMALL_FONT_ID, tx, ty + ui10LH + 4, sub.c_str(), true, EpdFontFamily::ITALIC);
+    }
+
+    if (!focused && i + 1 < vis && idx + 1 < cnt) {
+      renderer.drawLine(leftX, ry + rowH - 2, rightX, ry + rowH - 2, true);
+    }
+  }
+
+  renderer.drawLine(leftX, footTop, rightX, footTop, true);
+  const int footTextY = footTop + (isDxg ? 10 : 7);
+  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Select: Open / Edit  ·  Back: All Books");
+  char posBuf[32];
+  std::snprintf(posBuf, sizeof(posBuf), "%d / %d", noteBookSel_ + 1, cnt);
+  const int pw = renderer.getTextWidth(SMALL_FONT_ID, posBuf, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, rightX - pw, footTextY, posBuf, true, EpdFontFamily::BOLD);
 }
 
 void NotebookActivity::renderDetail(const Rect& content, int pageWidth, int pageHeight) {

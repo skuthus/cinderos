@@ -25,8 +25,6 @@ def main() -> None:
         src,
         '#include "EpubReaderMenuActivity.h"',
         '#include "EpubReaderMenuActivity.h"\n'
-        '#include "Kindle3ClipNoteIntent.h"\n'
-        '#include "Kindle3NotesStore.h"\n'
         'namespace {\n'
         'constexpr EpubReaderMenuActivity::MenuAction kK3BookNoteAction =\n'
         '    static_cast<EpubReaderMenuActivity::MenuAction>(100);\n'
@@ -70,22 +68,6 @@ def main() -> None:
         "    return true;\n"
         "  }",
         "Menu toggle close",
-    )
-
-    # 5. Live value ("Edit" vs "New") on Book Note row in buildScreen()
-    src = replace_once(
-        src,
-        "    } else if (action == MenuAction::FRONTLIGHT) {\n"
-        "      GUI.setCheckboxRow(menuRowItems[i], Frontlight.isOn());\n"
-        "    }",
-        "    } else if (action == MenuAction::FRONTLIGHT) {\n"
-        "      GUI.setCheckboxRow(menuRowItems[i], Frontlight.isOn());\n"
-        "    } else if (action == kK3BookNoteAction) {\n"
-        "      const auto active = kindle3::clip_note_intent::getActiveReaderBook();\n"
-        "      kindle3::notes::NoteEntry existing;\n"
-        '      menuRowItems[i].value = kindle3::notes::findBookNote(active.path, existing) ? "Edit" : "New";\n'
-        "    }",
-        "buildScreen Book Note value",
     )
 
     open(dst_path, "w", encoding="utf-8").write(src)
