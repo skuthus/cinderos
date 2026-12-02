@@ -131,17 +131,23 @@ bool ensureWelcomeGuideInstalled() {
   const std::string root = storageRoot();
   const std::string dstDir = root + "/documents";
   const std::string dst = dstDir + "/Welcome to CinderOS.epub";
-  if (fileExists(dst)) return true;
+  const std::string bundled = root + "/extensions/crosspoint/books/Welcome to CinderOS.epub";
+
+  struct stat dstSt {};
+  struct stat bunSt {};
+  const bool hasDst = (stat(dst.c_str(), &dstSt) == 0 && S_ISREG(dstSt.st_mode) && dstSt.st_size > 0);
+  const bool hasBun = (stat(bundled.c_str(), &bunSt) == 0 && S_ISREG(bunSt.st_mode) && bunSt.st_size > 0);
+
+  if (hasDst && (!hasBun || dstSt.st_size == bunSt.st_size)) return true;
 
   mkdir(dstDir.c_str(), 0755);
-  const std::string bundled = root + "/extensions/crosspoint/books/Welcome to CinderOS.epub";
-  if (fileExists(bundled)) {
+  if (hasBun) {
     if (copyFileBytes(bundled, dst)) {
       LOG_INF("ONBOARD", "Installed bundled Welcome to CinderOS.epub to %s", dst.c_str());
       return true;
     }
   }
-  return false;
+  return hasDst;
 }
 
 }  // namespace kindle3::onboarding

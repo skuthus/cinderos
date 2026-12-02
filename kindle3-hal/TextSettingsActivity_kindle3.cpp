@@ -23,6 +23,12 @@
 
 namespace fui = freeink::ui;
 
+#ifdef KINDLE3_NATIVE
+namespace kindle3::input {
+bool consumeTextSettingsRequest();
+}
+#endif
+
 namespace {
 constexpr StrId TAB_NAME_IDS[] = {StrId::STR_FONT, StrId::STR_SIZE, StrId::STR_LAYOUT, StrId::STR_STYLE};
 
@@ -173,7 +179,14 @@ void TextSettingsActivity::activateIndex(const int index) {
 }
 
 bool TextSettingsActivity::handleCustomInput() {
-  return optionPopup_.handleInput(mappedInput, [this] { requestUpdate(); });
+  if (optionPopup_.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
+#ifdef KINDLE3_NATIVE
+  if (kindle3::input::consumeTextSettingsRequest()) {
+    finish();
+    return true;
+  }
+#endif
+  return false;
 }
 
 bool TextSettingsActivity::handleButtons() {

@@ -26,6 +26,7 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
+#include "Kindle3HiddenBooks.h"
 #include "Kindle3NotesStore.h"
 #include "Kindle3ReadingStats.h"
 #include "KindleDeviceName.h"
@@ -33,6 +34,7 @@
 #include "NotebookActivity.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "components/OptionPopup.h"
 #include "components/UITheme.h"
 #include "components/themes/BaseTheme.h"
 #include "fontIds.h"
@@ -49,6 +51,8 @@ struct CinderHomeCache {
 };
 
 CinderHomeCache gCinderHome;
+OptionPopup gHomeBookPopup;
+uint32_t gHomeHiddenGen = 0;
 
 bool useCinderEditorialHome(const std::unique_ptr<CoverGridHomeUi>& coverGridUi) {
   return !coverGridUi && SETTINGS.uiTheme == CrossPointSettings::LYRA;
@@ -108,7 +112,20 @@ int cinderVisibleBookCount(const GfxRenderer& renderer, int totalRecentBooks) {
 uint32_t readLibraryBookCountFast() {
   library::LibraryIndexFile idx;
   if (!idx.open(library::libraryIndexPath())) return 0;
-  const uint32_t cnt = idx.bookCount();
+  uint32_t cnt = idx.bookCount();
+  if (kindle3::hidden_books::isFilteringActive() && cnt > 0) {
+    uint32_t visible = 0;
+    library::ClixRecord rec{};
+    std::string path;
+    for (uint16_t ord = 0; ord < cnt; ++ord) {
+      if (idx.readRecord(ord, rec) && idx.readPath(rec, path)) {
+        if (kindle3::hidden_books::isVisible(path)) ++visible;
+      } else {
+        ++visible;
+      }
+    }
+    cnt = visible;
+  }
   idx.close();
   return cnt;
 }
@@ -337,6 +354,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     if (RecentBooksStore::isMissing(book)) {
       continue;
     }
+    if (!kindle3::hidden_books::isVisible(book.path)) {
+      continue;
+    }
     recentBooks.push_back(book);
   }
 }
@@ -371,7 +391,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
       continue;
     if (std::any_of(recentBooks.begin(), recentBooks.end(),
                     [&](const RecentBook& existing) { return existing.path == book.path; }) ||
-        RecentBooksStore::isMissing(book))
+        RecentBooksStore::isMissing(book) || !kindle3::hidden_books::isVisible(book.path))
       continue;
     if (!index.readTitle(record, book.title) && !index.readName(record, book.title)) continue;
     index.readAuthor(record, book.author);
@@ -507,6 +527,8 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
 
 void HomeActivity::onEnter() {
   Activity::onEnter();
+  gHomeBookPopup.dismiss();
+  gHomeHiddenGen = kindle3::hidden_books::generation();
 
   hasOpdsServers = OPDS_STORE.hasServers();
   hasPlugins = SETTINGS.pluginsEnabled != 0;
@@ -562,6 +584,7 @@ void HomeActivity::onEnter() {
 }
 
 void HomeActivity::onExit() {
+  gHomeBookPopup.dismiss();
   Activity::onExit();
   coverGridUi.reset();
   freeCoverBuffer();
@@ -600,6 +623,44 @@ void HomeActivity::freeCoverBuffer() {
 }
 
 void HomeActivity::loop() {
+  if (gHomeBookPopup.handleInput(mappedInput, [this] { requestUpdate(); })) {
+    return;
+  }
+
+  // Instantly refresh Home when books are hidden/unhidden or Shift+H reveal is toggled.
+  const uint32_t curHiddenGen = kindle3::hidden_books::generation();
+  if (gHomeHiddenGen != curHiddenGen) {
+    gHomeHiddenGen = curHiddenGen;
+    const auto& m = UITheme::getInstance().getMetrics();
+    const bool editorial = useCinderEditorialHome(coverGridUi);
+    const int maxRecents = coverGridUi ? CoverGridHomeUi::MAX_BOOKS
+                                       : (editorial ? (1 + cinderMaxAlsoReading(renderer.getScreenHeight()))
+                                                    : m.homeRecentBooksCount);
+    loadRecentBooks(maxRecents);
+    hasContinueReading = !recentBooks.empty();
+    if (coverGridUi) {
+      fillCoverGridFromLibrary();
+    }
+    resolveGridCoverPaths();
+    if (editorial) {
+      refreshCinderHomeCache(recentBooks);
+      continueReadingProgress =
+          (hasContinueReading && !gCinderHome.recentProgress.empty()) ? gCinderHome.recentProgress[0] : -1;
+      const int shownBooks = cinderVisibleBookCount(renderer, static_cast<int>(recentBooks.size()));
+      const int totalSlots = shownBooks + 1 + static_cast<int>(buildCinderBottomNav(slotItem()).size());
+      if (selectorIndex >= totalSlots) selectorIndex = std::max(0, totalSlots - 1);
+      if (shownBooks == 0 && selectorIndex == 0) selectorIndex = 1;  // land cleanly on Library if all hidden
+    } else {
+      const int totalSlots = getMenuItemCount();
+      if (selectorIndex >= totalSlots) selectorIndex = std::max(0, totalSlots - 1);
+    }
+    recentsLoaded = false;
+    recentsLoading = false;
+    coverRendered = false;
+    requestUpdate();
+    return;
+  }
+
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -610,6 +671,37 @@ void HomeActivity::loop() {
     const int navBase = bookCount + 1;
     const auto nav = buildCinderBottomNav(slotItem());
     const int navCount = static_cast<int>(nav.size());
+
+    int focusedBookIdx = -1;
+    if (bookCount > 0 && selectorIndex == 0) {
+      focusedBookIdx = 0;
+    } else if (bookCount > 1 && selectorIndex > ledgerIdx && selectorIndex < navBase) {
+      const int bi = selectorIndex - 1;
+      if (bi >= 1 && bi < bookCount) focusedBookIdx = bi;
+    }
+
+    if (focusedBookIdx >= 0 &&
+        (mappedInput.wasReleased(MappedInputManager::Button::Power) ||
+         mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 750))) {
+      const std::string targetPath = recentBooks[focusedBookIdx].path;
+      const std::string targetTitle = recentBooks[focusedBookIdx].title;
+      const bool alreadyHidden = kindle3::hidden_books::isHidden(targetPath);
+      const char* opts[] = {"Open Book", alreadyHidden ? "Unhide Book" : "Hide Book", "Cancel"};
+      gHomeBookPopup.show("Book Options", targetTitle.c_str(), opts, 3, 1,
+                          [this, targetPath, alreadyHidden](int idx) {
+                            if (idx == 0) {
+                              onRecentBookSelected(targetPath);
+                            } else if (idx == 1) {
+                              if (alreadyHidden) {
+                                kindle3::hidden_books::unhide(targetPath);
+                              } else {
+                                kindle3::hidden_books::hide(targetPath);
+                              }
+                            }
+                          });
+      requestUpdate();
+      return;
+    }
 
     auto activateCinderSelection = [this, bookCount, ledgerIdx, navBase, &nav] {
       if (selectorIndex == ledgerIdx) {
@@ -884,6 +976,8 @@ void HomeActivity::loop() {
 }
 
 void HomeActivity::render(RenderLock&&) {
+  if (gHomeBookPopup.processRender(renderer, mappedInput)) return;
+
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
@@ -994,8 +1088,10 @@ void HomeActivity::render(RenderLock&&) {
       int curY = coverY + (isDxg ? 8 : 2);
 
       // Kicker
-      renderer.drawText(SMALL_FONT_ID, metaX, curY, "CURRENTLY  READING", true, EpdFontFamily::REGULAR,
-                        BidiUtils::BidiBaseDir::AUTO, 1);
+      const bool heroHidden = kindle3::hidden_books::isHidden(recentBooks[0].path);
+      renderer.drawText(SMALL_FONT_ID, metaX, curY,
+                        heroHidden ? "CURRENTLY  READING  ·  HIDDEN" : "CURRENTLY  READING", true,
+                        EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, 1);
       curY += smallLH + (isDxg ? 12 : 7);
 
       // Title (wrapped up to 2 lines)
@@ -1210,8 +1306,10 @@ void HomeActivity::render(RenderLock&&) {
     }
 
     // ---- 5. In Progress Band (unified clean editorial list on both K3 and DXG) ----
+    const char* inProgressHeading =
+        kindle3::hidden_books::isRevealActive() ? "IN  PROGRESS  ·  SHOWING HIDDEN" : "IN  PROGRESS";
     if (bookCount > 1 && alsoLay.maxRows > 0) {
-      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, inProgressHeading, true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
 
       const int listTop = alsoLay.listTop;
@@ -1229,11 +1327,18 @@ void HomeActivity::render(RenderLock&&) {
           renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 2, true);
         }
 
-        // Right-aligned % complete
+        // Right-aligned % complete (plus Hidden badge when Shift+H reveal is active)
         int pct = (bookIdx < static_cast<int>(gCinderHome.recentProgress.size())) ? gCinderHome.recentProgress[bookIdx]
                                                                                  : -1;
-        char pctBuf[16] = "";
-        if (pct > 0) {
+        const bool rowHidden = kindle3::hidden_books::isHidden(recentBooks[bookIdx].path);
+        char pctBuf[28] = "";
+        if (rowHidden) {
+          if (pct > 0) {
+            std::snprintf(pctBuf, sizeof(pctBuf), "Hidden · %d%%", std::clamp(pct, 0, 100));
+          } else {
+            std::snprintf(pctBuf, sizeof(pctBuf), "Hidden");
+          }
+        } else if (pct > 0) {
           std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", std::clamp(pct, 0, 100));
         } else {
           std::snprintf(pctBuf, sizeof(pctBuf), "New");
@@ -1262,7 +1367,7 @@ void HomeActivity::render(RenderLock&&) {
         }
       }
     } else if (bookCount <= 1 && alsoLay.maxRows > 0) {
-      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, "IN  PROGRESS", true, EpdFontFamily::REGULAR,
+      renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.alsoTop, inProgressHeading, true, EpdFontFamily::REGULAR,
                         BidiUtils::BidiBaseDir::AUTO, 1);
       renderer.drawText(SMALL_FONT_ID, leftX, alsoLay.listTop + (isDxg ? 10 : 6),
                         "Recently opened books will show here", true, EpdFontFamily::ITALIC);

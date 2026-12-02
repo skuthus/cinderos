@@ -13,6 +13,8 @@ import struct
 import subprocess
 import tempfile
 import uuid
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 import zipfile
 import zlib
 
@@ -169,11 +171,12 @@ blockquote {
 
 
 def xhtml_page(title: str, body: str) -> str:
+    safe_title = xml_escape(title)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
 <head>
-  <title>{title}</title>
+  <title>{safe_title}</title>
   <link rel="stylesheet" type="text/css" href="style.css" />
 </head>
 <body>
@@ -215,7 +218,8 @@ CHAPTERS = [
   <li><strong>Next / Previous Page Keys:</strong> Turn pages while reading, or scroll pages in long lists.</li>
   <li><strong>5-Way D-Pad:</strong> Move between items, chapters, or words. Press the center <strong>Select</strong> button to open or confirm.</li>
   <li><strong>Back Key:</strong> Return to the previous screen, dismiss popups, or step out of a book to your Home screen.</li>
-  <li><strong>Menu Key:</strong> Open reader options, typography settings, and chapter navigation while reading.</li>
+  <li><strong>Aa Key:</strong> Open <strong>Text Settings</strong> directly from anywhere to adjust font, size, spacing, and contrast.</li>
+  <li><strong>Menu Key:</strong> Open reader options, chapter navigation, or book actions (including <strong>Hide Book</strong> on Home and Library).</li>
   <li><strong>Home Key:</strong> Return directly to the CinderOS Home screen from anywhere.</li>
   <li><strong>Power Slider:</strong> Slide and release to enter instant hardware sleep (suspend-to-RAM). Slide again to wake immediately to your page.</li>
 </ul>
@@ -226,6 +230,7 @@ CHAPTERS = [
   <li><strong>D — Dictionary Lookup:</strong> Highlight any word on the page and press <strong>Select</strong> to open a floating definition card without leaving your book.</li>
   <li><strong>H — Highlight Passage:</strong> Select start and end words to save a highlight directly on the page.</li>
   <li><strong>N — Highlight &amp; Add Note:</strong> Select a passage and immediately open the ruled editorial notepad to attach a thought.</li>
+  <li><strong>Shift + H — Show / Hide Hidden Books:</strong> Temporarily reveal or re-hide hidden books in Home and Library.</li>
   <li><strong>Alt + U — USB Drive Mode:</strong> Immediately connect to your computer over USB to copy books or export notes.</li>
   <li><strong>Alt + Q — Exit to Stock Kindle OS:</strong> Cleanly hand control back to Amazon's stock Kindle interface whenever you want.</li>
 </ul>
@@ -359,11 +364,12 @@ def build_epub() -> None:
     nav_points = []
 
     for idx, (cid, title, _) in enumerate(CHAPTERS, start=1):
+        safe_title = xml_escape(title)
         manifest_items.append(f'    <item id="{cid}" href="{cid}.xhtml" media-type="application/xhtml+xml"/>')
         spine_items.append(f'    <itemref idref="{cid}"/>')
         nav_points.append(
             f"""    <navPoint id="navPoint-{idx}" playOrder="{idx}">
-      <navLabel><text>{title}</text></navLabel>
+      <navLabel><text>{safe_title}</text></navLabel>
       <content src="{cid}.xhtml"/>
     </navPoint>"""
         )
@@ -427,7 +433,13 @@ def build_epub() -> None:
         for cid, title, body in CHAPTERS:
             zf.writestr(f"OEBPS/{cid}.xhtml", xhtml_page(title, body), compress_type=zipfile.ZIP_DEFLATED)
 
-    print(f"Generated {OUT_EPUB} ({os.path.getsize(OUT_EPUB)} bytes, cover={len(cover_bytes)} bytes)")
+    # Validate every XML/XHTML document inside the archive so malformed XML can never ship
+    with zipfile.ZipFile(OUT_EPUB, "r") as zf:
+        for info in zf.infolist():
+            if info.filename.endswith((".xml", ".opf", ".ncx", ".xhtml")):
+                ET.fromstring(zf.read(info.filename))
+
+    print(f"Generated {OUT_EPUB} ({os.path.getsize(OUT_EPUB)} bytes, cover={len(cover_bytes)} bytes, XML verified)")
 
 
 if __name__ == "__main__":

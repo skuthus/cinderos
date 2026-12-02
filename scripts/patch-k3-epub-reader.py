@@ -48,6 +48,7 @@ def main() -> None:
         '#include <unistd.h>\n'
         'namespace kindle3::input {\n'
         'void setBackgroundWorkPending(bool pending);\n'
+        'bool consumeTextSettingsRequest();\n'
         '}\n'
         'namespace kindle3::progress {\n'
         'void registerFlushCallback(void (*fn)());\n'
@@ -282,11 +283,33 @@ def main() -> None:
         "existing highlight actions in startClipSelection",
     )
 
-    # 1b2c. 1-key physical keyboard shortcuts while reading: H = Page Highlights / Highlight, N = Quick Note
+    # 1b2c. 1-key physical keyboard shortcuts while reading: Aa = Text Settings, H = Page Highlights / Highlight, N = Quick Note, D = Dictionary
     s = replace_once(
         s,
         '  const bool endOfBookMenuOpen = endOfBookMenuActive();\n',
         '  const bool endOfBookMenuOpen = endOfBookMenuActive();\n'
+        '  if (!endOfBookMenuOpen && overlay == Overlay::None && epub && kindle3::input::consumeTextSettingsRequest()) {\n'
+        '    gK3NextChapter.reset();\n'
+        '    sdFontSystem.refreshIfDirty();\n'
+        '    startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),\n'
+        '                                                                  TextSettingsActivity::Tab::Family),\n'
+        '                           [this](const ActivityResult&) {\n'
+        '                             {\n'
+        '                               RenderLock lock;\n'
+        '                               if (section) {\n'
+        '                                 rememberCurrentContentOffset();\n'
+        '                                 cachedSpineIndex = currentSpineIndex;\n'
+        '                                 cachedChapterTotalPageCount = section->pageCount;\n'
+        '                                 nextPageNumber = section->currentPage;\n'
+        '                               }\n'
+        '                               gK3NextChapter.reset();\n'
+        '                               section.reset();\n'
+        '                               kindle3::page_cache::invalidate();\n'
+        '                             }\n'
+        '                             requestUpdate();\n'
+        '                           });\n'
+        '    return;\n'
+        '  }\n'
         '  if (!endOfBookMenuOpen && overlay == Overlay::None && epub && section) {\n'
         '    const auto rKey = kindle3::clip_note_intent::consumeReaderKeyAction();\n'
         '    if (rKey != kindle3::clip_note_intent::ReaderKeyAction::None) {\n'

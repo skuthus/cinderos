@@ -81,6 +81,8 @@ bool symUsedAsChord = false;
 bool spaceSwallowedForScreenshot = false;
 std::atomic<bool> screenshotRequested{false};
 std::atomic<bool> onboardingRequested{false};
+std::atomic<bool> textSettingsRequested{false};
+std::atomic<bool> toggleRevealHiddenRequested{false};
 bool powerSliderDown = false;
 unsigned long powerSliderPressedAt = 0;
 bool sleepRequested = false;
@@ -360,6 +362,12 @@ void handleKindleKey(uint16_t code, int32_t value) {
     return;
   }
 
+  // Toggle showing/hiding hidden books: Shift+H outside text entry.
+  if (down && !textActive && shiftHeld && !altHeld && !symHeld && code == 35) {
+    toggleRevealHiddenRequested.store(true, std::memory_order_relaxed);
+    return;
+  }
+
   // Reader 1-key shortcuts outside text entry: H = Page Highlights / Highlight, N = Quick Note, D = Dictionary Lookup.
   if (down && !textActive && !altHeld && !shiftHeld && !symHeld) {
     if (code == 35) {  // H
@@ -514,10 +522,12 @@ void handleKindleKey(uint16_t code, int32_t value) {
       }
       break;
 
-    // Aa (190 / 90) -> CrossPoint BTN_POWER (short press = menu/action, hold = sleep)
+    // Aa (190 on K3 FW 3.x / 90 on DXG FW 2.x) -> open Text Settings directly from anywhere.
     case 190:
     case 90:
-      emitButtonEdge(HalGPIO::BTN_POWER, down);
+      if (down && !textActive) {
+        textSettingsRequested.store(true, std::memory_order_relaxed);
+      }
       break;
 
     // Physical Power slider (KEY_POWER = 116): quick flick enters real Kindle hardware sleep
@@ -583,6 +593,12 @@ bool consumeScreenshotRequest() { return screenshotRequested.exchange(false, std
 
 bool consumeOnboardingRequest() { return onboardingRequested.exchange(false, std::memory_order_relaxed); }
 
+bool consumeTextSettingsRequest() { return textSettingsRequested.exchange(false, std::memory_order_relaxed); }
+
+bool consumeToggleRevealHiddenRequest() {
+  return toggleRevealHiddenRequested.exchange(false, std::memory_order_relaxed);
+}
+
 void waitForEvents(int timeoutMs) {
   if (evdevFds.empty()) {
     usleep(static_cast<useconds_t>(timeoutMs > 0 ? timeoutMs : 10) * 1000u);
@@ -620,6 +636,8 @@ void drainEvents() {
   spaceSwallowedForScreenshot = false;
   screenshotRequested.store(false, std::memory_order_relaxed);
   onboardingRequested.store(false, std::memory_order_relaxed);
+  textSettingsRequested.store(false, std::memory_order_relaxed);
+  toggleRevealHiddenRequested.store(false, std::memory_order_relaxed);
   powerSliderDown = false;
   sleepRequested = false;
 }

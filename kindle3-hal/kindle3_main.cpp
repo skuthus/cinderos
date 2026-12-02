@@ -31,14 +31,17 @@
 #include "GfxRenderer.h"
 #include "HalDisplay.h"
 #include "HalGPIO.h"
+#include "Kindle3HiddenBooks.h"
 #include "Kindle3PageCache.h"
 #include "Kindle3Radio.h"
 #include "MappedInputManager.h"
 #include "Memory.h"
 #include "OnboardingActivity.h"
+#include "SdCardFontSystem.h"
 #include "SimulatorLifecycle.h"
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepActivity.h"
+#include "activities/settings/TextSettingsActivity.h"
 #include "util/ScreenshotUtil.h"
 
 extern void setup();
@@ -56,6 +59,8 @@ bool isBackgroundWorkPending();
 void drainEvents();
 bool consumeScreenshotRequest();
 bool consumeOnboardingRequest();
+bool consumeTextSettingsRequest();
+bool consumeToggleRevealHiddenRequest();
 }
 namespace kindle3::progress {
 void flushPending();
@@ -511,6 +516,21 @@ int main(int argc, char **argv) {
       if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInputManager)) {
         activityManager.replaceActivity(std::move(onboard));
       }
+      lastActiveMs = millis();
+    }
+    if (kindle3::input::consumeTextSettingsRequest()) {
+      sdFontSystem.refreshIfDirty();
+      if (auto ts = makeUniqueNoThrow<TextSettingsActivity>(renderer, mappedInputManager, &sdFontSystem.registry(),
+                                                            TextSettingsActivity::Tab::Family)) {
+        activityManager.pushActivity(std::move(ts));
+      }
+      lastActiveMs = millis();
+    }
+    if (kindle3::input::consumeToggleRevealHiddenRequest()) {
+      const bool revealed = kindle3::hidden_books::toggleReveal();
+      std::fprintf(stderr, "[K3-HIDDEN] reveal=%d (hidden=%zu)\n", revealed ? 1 : 0,
+                   kindle3::hidden_books::hiddenCount());
+      activityManager.requestUpdate();
       lastActiveMs = millis();
     }
     const unsigned long now = millis();

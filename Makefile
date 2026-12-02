@@ -368,7 +368,7 @@ $(K3_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py
+$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3HiddenBooks.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -393,12 +393,9 @@ $(K3_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/Libr
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(HAL)/Kindle3FileFilter.h
+$(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
 	@mkdir -p $(dir $@)
-	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "Kindle3FileFilter.h"@' \
-	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle3::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
-	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle3::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
-	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(K3_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h)
@@ -451,7 +448,7 @@ $(DX_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py
+$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3HiddenBooks.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -481,12 +478,9 @@ $(DX_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/Libr
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp $(HAL)/Kindle3FileFilter.h
+$(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
 	@mkdir -p $(dir $@)
-	sed -e 's@#include "FileBrowserActivity.h"@#include "FileBrowserActivity.h"\n#include "Kindle3FileFilter.h"@' \
-	    -e 's@files\.emplace_back(std::string(fileNameBuffer\.get()) + "/");@if (kindle3::file_filter::shouldShowDirectory(basepath, fileNameBuffer.get())) files.emplace_back(std::string(fileNameBuffer.get()) + "/");@' \
-	    -e 's@} else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@} else if (kindle3::file_filter::shouldShowFile(filename) \&\& (true || FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||@' \
-	    -e 's@FsHelpers::hasImageExtension(filename)) {@FsHelpers::hasImageExtension(filename))) {@' $< > $@.gen.cpp && \
+	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(DX_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h) $(wildcard $(DX_HAL)/*.h)

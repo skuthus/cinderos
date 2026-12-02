@@ -22,6 +22,7 @@
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
 #include "Kindle3FileFilter.h"
+#include "Kindle3HiddenBooks.h"
 #include "Kindle3PageCache.h"
 #include "Kindle3Radio.h"
 #include "Kindle3TextTone.h"
@@ -274,6 +275,8 @@ void SettingsActivity::rebuildSettings() {
 
   if (section == SettingsSection::Library) {
     addK3Action("k3ShowAllFiles");
+    addK3Action("k3ViewHiddenBooks");
+    addK3Action("k3UnhideAllBooks");
   }
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
 
@@ -339,6 +342,10 @@ void SettingsActivity::rebuildRowItems() {
       item.label = "Device Name";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3ShowAllFiles") == 0) {
       item.label = "Show All Files";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3ViewHiddenBooks") == 0) {
+      item.label = "View Hidden Books";
+    } else if (settings[i].key && std::strcmp(settings[i].key, "k3UnhideAllBooks") == 0) {
+      item.label = "Unhide All Books";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3ParallelBoot") == 0) {
       item.label = "Parallel Boot";
     } else if (settings[i].key && std::strcmp(settings[i].key, "k3UsbDriveMode") == 0) {
@@ -419,6 +426,64 @@ void SettingsActivity::toggleSelectedSetting() {
     const bool nextVal = !kindle3::file_filter::isShowAllFiles();
     kindle3::file_filter::setShowAllFiles(nextVal);
     library::markLibraryIndexDirty();
+    requestUpdate();
+    return;
+  }
+
+  // View hidden books list (select any hidden book to unhide it)
+  if (setting.key && std::strcmp(setting.key, "k3ViewHiddenBooks") == 0) {
+    const auto hidden = kindle3::hidden_books::listHidden();
+    if (hidden.empty()) {
+      static constexpr const char* kOk[] = {"OK"};
+      optionPopup.showMessage(
+          "Hidden Books",
+          "No hidden books. Press Menu or hold Select on any book in Home or Library to hide it, or Shift+H to reveal.",
+          kOk, 1, 0, nullptr);
+      requestUpdate();
+      return;
+    }
+    std::vector<std::string> labels;
+    labels.reserve(hidden.size() + 1);
+    for (const auto& p : hidden) {
+      labels.push_back(kindle3::hidden_books::displayTitleForPath(p));
+    }
+    if (hidden.size() > 1) {
+      labels.emplace_back("Unhide All");
+    }
+    std::vector<const char*> ptrs;
+    ptrs.reserve(labels.size());
+    for (const auto& l : labels) ptrs.push_back(l.c_str());
+    optionPopup.show("Hidden Books", "Select a book to unhide", ptrs.data(), static_cast<int>(ptrs.size()), 0,
+                     [this, hidden](int idx) {
+                       if (idx < 0) return;
+                       if (static_cast<size_t>(idx) < hidden.size()) {
+                         kindle3::hidden_books::unhide(hidden[static_cast<size_t>(idx)]);
+                       } else {
+                         kindle3::hidden_books::unhideAll();
+                       }
+                       requestUpdate();
+                     });
+    requestUpdate();
+    return;
+  }
+
+  // Unhide all hidden books at once
+  if (setting.key && std::strcmp(setting.key, "k3UnhideAllBooks") == 0) {
+    const size_t n = kindle3::hidden_books::hiddenCount();
+    if (n == 0) {
+      static constexpr const char* kOk[] = {"OK"};
+      optionPopup.showMessage("Hidden Books", "There are no hidden books.", kOk, 1, 0, nullptr);
+      requestUpdate();
+      return;
+    }
+    std::string title = "Unhide all " + std::to_string(n) + (n == 1 ? " book?" : " books?");
+    static constexpr const char* kOpts[] = {"Unhide All", "Cancel"};
+    optionPopup.show(title.c_str(), kOpts, 2, 0, [this](int idx) {
+      if (idx == 0) {
+        kindle3::hidden_books::unhideAll();
+        requestUpdate();
+      }
+    });
     requestUpdate();
     return;
   }
@@ -866,6 +931,14 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   }
   if (setting.key && std::strcmp(setting.key, "k3ShowAllFiles") == 0) {
     return kindle3::file_filter::isShowAllFiles() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
+  }
+  if (setting.key && std::strcmp(setting.key, "k3ViewHiddenBooks") == 0) {
+    const size_t n = kindle3::hidden_books::hiddenCount();
+    return n == 0 ? "None" : std::to_string(n);
+  }
+  if (setting.key && std::strcmp(setting.key, "k3UnhideAllBooks") == 0) {
+    const size_t n = kindle3::hidden_books::hiddenCount();
+    return n == 0 ? "None" : (std::to_string(n) + " hidden");
   }
   if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
     return (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0) ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
