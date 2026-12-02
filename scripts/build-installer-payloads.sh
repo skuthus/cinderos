@@ -235,7 +235,10 @@ PYEOF
 tar --format=ustar --owner=0 --group=0 -czf "${aio_stage}/linkjail.tgz.sig" -C "$lj_stage" src
 chmod 644 "${aio_stage}/linkjail.tgz.sig"
 
-# Combine NiLuJe 3.2.1-jb.sig + CinderOS ota-install.sh into one seamless script
+# Combine NiLuJe 3.2.1-jb.sig + CinderOS ota-install.sh into one seamless script.
+# If yifanlu's jailbreak is already installed (standard on the community DXG FW 3.2.1 port
+# and some legacy K3s), preserve it instead of aborting with U006 and proceed directly to
+# the CinderOS install stage.
 python3 - "${jb_extract}/3.2.1-jb.sig" "${ROOT}/kual-extension/crosspoint/bin/ota-install.sh" "${aio_stage}/3.2.1-jb.sig" << 'PYEOF'
 import sys
 jb_src = open(sys.argv[1], "r", encoding="utf-8").read()
@@ -246,6 +249,38 @@ marker = '\nreturn 0\n'
 idx = jb_src.rfind(marker)
 assert idx != -1, "trailing 'return 0' not found in 3.2.1-jb.sig"
 jb_body = jb_src[:idx]
+
+# Guard EIPS_MAXLINES against unset screen vars on non-standard ports
+old_eips = 'EIPS_MAXLINES="$((${SCREEN_Y_RES} / ${EIPS_Y_RES}))"'
+new_eips = 'EIPS_MAXLINES="$((${SCREEN_Y_RES:-800} / ${EIPS_Y_RES:-20}))"'
+assert old_eips in jb_body, "EIPS_MAXLINES anchor not found in 3.2.1-jb.sig"
+jb_body = jb_body.replace(old_eips, new_eips, 1)
+
+# Replace yifanlu-jailbreak abort block with a clean skip-linkjail branch
+yifanlu_old = '''# Check if another jailbreak isn't already installed
+if [ -f /etc/init.d/jailbreak -a -h /etc/rc5.d/S64jailbreak -a -h /etc/rc3.d/K09jailbreak -a -f /etc/uks/pubprodkey01.hack.pem ] ; then
+    # yifanlu's jailbreak seems to be fully installed, abort, log it, and then try to warn the user in a visible way, without having to go digging in the logs.
+    logmsg "E" "install" "" "Another jailbreak is already installed, aborting."
+
+    # Print a visible message, in place of the error code, for 10s
+    for jb_countdown in $(seq 1 10) ; do
+        eips 0 $((${EIPS_MAXLINES} - 2)) " Found another jailbreak, aborting${jb_spinner}"
+        jb_spinner="${jb_spinner}."
+        sleep 1
+    done
+
+    return 1
+fi'''
+
+yifanlu_new = '''# If yifanlu's jailbreak is already installed (e.g. DXG FW 3.2.1 community port or legacy K3),
+# preserve it instead of aborting with U006 and proceed directly to the CinderOS install stage.
+if [ -f /etc/init.d/jailbreak -a -h /etc/rc5.d/S64jailbreak -a -h /etc/rc3.d/K09jailbreak -a -f /etc/uks/pubprodkey01.hack.pem ] ; then
+    logmsg "I" "install" "" "Existing yifanlu jailbreak detected; preserving it and proceeding to CinderOS install."
+    rm -f ${HACKNAME}-init.sig ${HACKNAME}.tgz.sig 2>/dev/null || true
+else'''
+
+assert yifanlu_old in jb_body, "yifanlu abort block anchor not found in 3.2.1-jb.sig"
+jb_body = jb_body.replace(yifanlu_old, yifanlu_new, 1) + "\nfi\n"
 
 # Strip shebang from ota-install.sh before appending
 cinder_lines = cinder_src.splitlines(True)
