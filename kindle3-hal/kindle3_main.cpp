@@ -55,6 +55,7 @@ void waitForEvents(int timeoutMs);
 bool isBackgroundWorkPending();
 void drainEvents();
 bool consumeScreenshotRequest();
+bool consumeOnboardingRequest();
 }
 namespace kindle3::progress {
 void flushPending();
@@ -501,6 +502,13 @@ int main(int argc, char **argv) {
         kindle3::display::flashScreenshotBorder();
       } else {
         ScreenshotUtil::takeScreenshot(renderer);
+      }
+      lastActiveMs = millis();
+    }
+    if (kindle3::input::consumeOnboardingRequest()) {
+      kindle3::onboarding::ensureWelcomeGuideInstalled();
+      if (auto onboard = makeUniqueNoThrow<OnboardingActivity>(renderer, mappedInputManager)) {
+        activityManager.replaceActivity(std::move(onboard));
       }
       lastActiveMs = millis();
     }
