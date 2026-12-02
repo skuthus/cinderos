@@ -39,23 +39,37 @@ constexpr LicenseEntry kLicenses[] = {
     {"FreeInk SDK", "MIT License",
      "E-ink typography pipeline, tone mapping, progressive image decoding, and UI primitives."},
     {"FreeType", "FTL / GPLv2",
-     "TrueType and OpenType font rasterization, hinting, and anti-aliased glyph rendering."},
+     "TrueType and OpenType font rasterization, native hinting, and anti-aliased glyph rendering."},
+    {"stb (stb_truetype / stb_image)", "MIT / Public Domain",
+     "Single-header font and image helpers by Sean Barrett used inside FreeInk."},
+    {"MiniBidi & OtShaper", "MIT / BSD",
+     "Lightweight Unicode bidirectional text layout and OpenType shaping libraries."},
+    {"Literata Typeface", "SIL OFL 1.1",
+     "Default editorial book serif designed by TypeTogether (Burian, Scaglione, Evstafieva, Vlachou)."},
     {"Bitter Typeface", "SIL OFL 1.1",
-     "Editorial slab-serif UI typeface designed by Sol Matas (Huerta Tipografica)."},
+     "Editorial slab-serif UI and reading typeface designed by Sol Matas (Huerta Tipografica)."},
+    {"Source Serif 4", "SIL OFL 1.1",
+     "Transitional serif book typeface designed by Frank Griesshammer (Adobe)."},
+    {"Lexend Typeface", "SIL OFL 1.1",
+     "Reading-fluency sans-serif typeface designed by Bonnie Shaver-Troup & Thomas Jockin."},
+    {"Noto Sans", "SIL OFL 1.1",
+     "Built-in fallback UI typeface by Google."},
+    {"WordNet 3.1", "WordNet License",
+     "Princeton University lexical English dictionary (149,400 entries) powering offline lookup."},
     {"ArduinoJson", "MIT License",
-     "Compact JSON parser and serializer used for reading stats, bookmarks, notes, and state."},
+     "Compact JSON parser and serializer by Benoit Blanchon for stats, bookmarks, notes, and state."},
     {"Expat XML Parser", "MIT License",
      "Streaming XML and XHTML parser powering EPUB spine, metadata, and chapter parsing."},
     {"miniz & uzlib", "MIT / Zlib License",
      "ZIP container reader and deflate decompression for EPUB archives and compressed assets."},
-    {"AnimatedGIF", "Apache 2.0",
-     "Lightweight GIF image decoder for embedded book illustrations."},
+    {"AnimatedGIF & PNG/JPEG", "Apache 2.0 / PD",
+     "Larry Bank's AnimatedGIF and lightweight PNG/JPEG decoders for covers and illustrations."},
     {"musl libc & Zig Toolchain", "MIT License",
      "Static ARM Linux C library and cross-compilation toolchain for classic Kindles."},
-    {"WordNet 3.1", "WordNet License",
-     "Princeton University lexical English dictionary powering offline word lookup."},
-    {"Linux & MobileRead / KUAL", "GPLv2 / MIT",
-     "Linux kernel and the MobileRead community tooling that keep classic Kindles open."},
+    {"NiLuJe 0.13.N & KindleTool", "GPLv3 / MIT",
+     "Legacy Kindle jailbreak and OTA package tooling by NiLuJe and Yifan Lu."},
+    {"Linux & MobileRead Community", "GPLv2 / MIT",
+     "Linux kernel and the MobileRead community (KUAL, einkfb docs) keeping classic Kindles open."},
 };
 
 constexpr int kLicenseCount = static_cast<int>(sizeof(kLicenses) / sizeof(kLicenses[0]));
@@ -171,7 +185,7 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
-int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 11 : 8; }
+int licensesPerPage(int pageHeight) { return (pageHeight >= 1000) ? 9 : 6; }
 
 }  // namespace
 
