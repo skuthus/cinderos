@@ -185,6 +185,9 @@ uint32_t readBookCountFast() {
   return cnt;
 }
 
+constexpr const char* kLicenseIntro =
+    "CinderOS is built on these open-source projects, typefaces, and community tools:";
+
 struct LicensePageRange {
   int start = 0;
   int end = 0;
@@ -200,14 +203,15 @@ std::vector<LicensePageRange> computeLicensePages(const GfxRenderer& renderer, c
 
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
-  const int titleFontId = isLarge ? UI_10_FONT_ID : SMALL_FONT_ID;
-  const int titleLH = isLarge ? ui10LH : smallLH;
+  const int titleLH = ui10LH;
+  const int descLH = ui10LH;
 
-  const int baseTop = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 8);
+  const int baseTop = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 10);
   const int footH = smallLH + (isLarge ? 22 : 14);
   const int footTop = content.y + content.height - footH - (isLarge ? 8 : 4);
-  const int introH = smallLH + (isLarge ? 8 : 5) + (isLarge ? 10 : 6);
-  const int divStep = (isLarge ? 8 : 5) + (isLarge ? 9 : 6);
+  const auto introLines = renderer.wrappedText(UI_10_FONT_ID, kLicenseIntro, innerW, 3, EpdFontFamily::ITALIC);
+  const int introH = static_cast<int>(introLines.size()) * (ui10LH + 2) + (isLarge ? 10 : 7) + (isLarge ? 12 : 8);
+  const int divStep = (isLarge ? 10 : 7) + (isLarge ? 10 : 7);
 
   std::vector<LicensePageRange> pages;
   int idx = 0;
@@ -217,8 +221,8 @@ std::vector<LicensePageRange> computeLicensePages(const GfxRenderer& renderer, c
     const int pageStart = idx;
     while (idx < kLicenseCount) {
       const auto descLines =
-          renderer.wrappedText(SMALL_FONT_ID, kLicenses[idx].desc, innerW, 2, EpdFontFamily::REGULAR);
-      const int itemH = titleLH + (isLarge ? 3 : 2) + static_cast<int>(descLines.size()) * (smallLH + 1);
+          renderer.wrappedText(UI_10_FONT_ID, kLicenses[idx].desc, innerW, 3, EpdFontFamily::REGULAR);
+      const int itemH = titleLH + (isLarge ? 4 : 3) + static_cast<int>(descLines.size()) * (descLH + 2);
       const int needed = itemH + ((idx > pageStart) ? divStep : 0);
       if (idx > pageStart && y + needed > footTop - (isLarge ? 6 : 4)) {
         break;
@@ -458,42 +462,43 @@ void AboutActivity::renderLicenses(const Rect& content, int pageWidth, int pageH
   const int startIdx = pages[static_cast<size_t>(licensePage_)].start;
   const int endIdx = pages[static_cast<size_t>(licensePage_)].end;
 
-  int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 8);
+  int y = metrics.topPadding + metrics.headerHeight + (isLarge ? 14 : 10);
   const int footH = smallLH + (isLarge ? 22 : 14);
   const int footTop = content.y + content.height - footH - (isLarge ? 8 : 4);
 
   if (licensePage_ == 0) {
-    const char* intro = "CinderOS builds on the following open-source projects and community work:";
-    const auto introStr = renderer.truncatedText(SMALL_FONT_ID, intro, innerW, EpdFontFamily::ITALIC);
-    renderer.drawText(SMALL_FONT_ID, leftX, y, introStr.c_str(), true, EpdFontFamily::ITALIC);
-    y += smallLH + (isLarge ? 8 : 5);
+    const auto introLines = renderer.wrappedText(UI_10_FONT_ID, kLicenseIntro, innerW, 3, EpdFontFamily::ITALIC);
+    for (const auto& il : introLines) {
+      renderer.drawText(UI_10_FONT_ID, leftX, y, il.c_str(), true, EpdFontFamily::ITALIC);
+      y += ui10LH + 2;
+    }
+    y += isLarge ? 10 : 7;
     renderer.drawLine(leftX, y, rightX, y, true);
-    y += isLarge ? 10 : 6;
+    y += isLarge ? 12 : 8;
   }
-
-  const int titleFontId = isLarge ? UI_10_FONT_ID : SMALL_FONT_ID;
-  const int titleLH = isLarge ? ui10LH : smallLH;
 
   for (int i = startIdx; i < endIdx; ++i) {
     const auto& entry = kLicenses[i];
-    if (y + titleLH + smallLH > footTop) break;
+    if (y + ui10LH > footTop) break;
 
-    renderer.drawText(titleFontId, leftX, y, entry.name, true, EpdFontFamily::BOLD);
     const int licW = renderer.getTextWidth(SMALL_FONT_ID, entry.license, EpdFontFamily::REGULAR);
-    renderer.drawText(SMALL_FONT_ID, rightX - licW, y + std::max(0, (titleLH - smallLH) / 2), entry.license);
-    y += titleLH + (isLarge ? 3 : 2);
+    const int maxNameW = std::max(80, innerW - licW - 14);
+    const auto nameStr = renderer.truncatedText(UI_10_FONT_ID, entry.name, maxNameW, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, leftX, y, nameStr.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, rightX - licW, y + std::max(0, (ui10LH - smallLH) / 2), entry.license);
+    y += ui10LH + (isLarge ? 4 : 3);
 
-    const auto descLines = renderer.wrappedText(SMALL_FONT_ID, entry.desc, innerW, isLarge ? 2 : 2, EpdFontFamily::REGULAR);
+    const auto descLines = renderer.wrappedText(UI_10_FONT_ID, entry.desc, innerW, 3, EpdFontFamily::REGULAR);
     for (const auto& dl : descLines) {
-      if (y + smallLH > footTop) break;
-      renderer.drawText(SMALL_FONT_ID, leftX, y, dl.c_str());
-      y += smallLH + 1;
+      if (y + ui10LH > footTop) break;
+      renderer.drawText(UI_10_FONT_ID, leftX, y, dl.c_str());
+      y += ui10LH + 2;
     }
 
-    y += isLarge ? 8 : 5;
+    y += isLarge ? 10 : 7;
     if (i + 1 < endIdx && y < footTop - 6) {
       renderer.drawLine(leftX, y, rightX, y, true);
-      y += isLarge ? 9 : 6;
+      y += isLarge ? 10 : 7;
     }
   }
 
