@@ -17,7 +17,7 @@ CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~
 | **Kindle Keyboard (3rd Gen) — 3G (UK/EU)** | `B00A` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Beta *(uses identical K3 binary)* |
 | **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Stock FW 2.5.x *(or already jailbroken)* | **2-Step Stock** / **1-Step JB** | Hardware Verified *(JB)* · Beta *(Stock 2.5.x)* |
 
-*An experimental KUAL build target for **Kindle Voyage** (`make voyage`) is also maintained in this repository.*
+*More models being added soon!*
 
 ---
 
