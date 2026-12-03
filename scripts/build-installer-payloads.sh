@@ -15,20 +15,13 @@ trap 'rm -rf "$STAGE"' EXIT
 CINDER_VERSION="${CINDER_VERSION:-0.1.0}"
 GIT_REV="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 
-# 1. Ensure KindleTool and device binaries exist
+# 1. Ensure KindleTool and up-to-date device binaries exist (make handles incremental rebuilds)
 if [ ! -x "$KT" ]; then
   bash "${ROOT}/scripts/build-kindletool.sh"
 fi
 
-if [ ! -f "${ROOT}/build/crosspoint-kindle3" ]; then
-  echo "Building Kindle Keyboard 3 binary..."
-  make -C "$ROOT" kindle3
-fi
-
-if [ ! -f "${ROOT}/build/crosspoint-kindledx" ]; then
-  echo "Building Kindle DX Graphite binary..."
-  make -C "$ROOT" kindledx
-fi
+echo "Ensuring Kindle Keyboard 3 and Kindle DX Graphite binaries are up to date..."
+make -C "$ROOT" -j"$(nproc 2>/dev/null || echo 2)" kindle3 kindledx
 
 # 2. Prepare clean payload staging directories
 # Only publish the .bin packages actually served by the Web Installer in $OUT;
@@ -117,29 +110,50 @@ JB_BASE="https://raw.githubusercontent.com/KindleModding/kindlemodding.github.io
 fetch_jb() {
   local rel_url="$1"
   local dest_name="$2"
+  local expected_sha="$3"
   local cached="${JB_CACHE}/${dest_name}"
+
+  verify_jb_sha() {
+    local f="$1"
+    local actual_sha
+    actual_sha="$(sha256sum "$f" | awk '{print $1}')"
+    [ "$actual_sha" = "$expected_sha" ]
+  }
+
+  if [ -s "$cached" ]; then
+    if ! verify_jb_sha "$cached" || ! "$KT" convert -i "$cached" >/dev/null 2>&1; then
+      echo "WARNING: Cached ${dest_name} failed SHA-256 or header check; re-fetching..."
+      rm -f "$cached"
+    fi
+  fi
+
   if [ ! -s "$cached" ]; then
     echo "Fetching untouched NiLuJe 0.13.N jailbreak: ${dest_name}..."
     curl -fsSL "${JB_BASE}/${rel_url}" -o "${cached}.tmp"
+    if ! verify_jb_sha "${cached}.tmp"; then
+      local got_sha
+      got_sha="$(sha256sum "${cached}.tmp" | awk '{print $1}')"
+      rm -f "${cached}.tmp"
+      echo "ERROR: SHA-256 mismatch for ${dest_name}: expected ${expected_sha}, got ${got_sha}" >&2
+      exit 1
+    fi
     "$KT" convert -i "${cached}.tmp" >/dev/null
     mv "${cached}.tmp" "$cached"
-  else
-    "$KT" convert -i "$cached" >/dev/null
   fi
   cp -f "$cached" "${OUT}/jailbreak/${dest_name}"
 }
 
-fetch_jb "Update_jailbreak_0.13.N_k3w_install.bin"             "Update_jailbreak_k3w_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3g_install.bin"             "Update_jailbreak_k3g_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3gb_install.bin"            "Update_jailbreak_k3gb_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3w-3.0-to-3.2_install.bin"  "Update_jailbreak_k3w_3.0-to-3.2_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3g-3.0-to-3.2_install.bin"  "Update_jailbreak_k3g_3.0-to-3.2_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3gb-3.0-to-3.2_install.bin" "Update_jailbreak_k3gb_3.0-to-3.2_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3w_uninstall.bin"           "Update_jailbreak_k3w_uninstall.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3g_uninstall.bin"           "Update_jailbreak_k3g_uninstall.bin"
-fetch_jb "Update_jailbreak_0.13.N_k3gb_uninstall.bin"          "Update_jailbreak_k3gb_uninstall.bin"
-fetch_jb "Update_jailbreak_0.13.N_dxg_install.bin"             "Update_jailbreak_dxg_install.bin"
-fetch_jb "Update_jailbreak_0.13.N_dxg_uninstall.bin"           "Update_jailbreak_dxg_uninstall.bin"
+fetch_jb "Update_jailbreak_0.13.N_k3w_install.bin"             "Update_jailbreak_k3w_install.bin"             "58f97fdf1783dbafd69cfbbf7cfb58dbc1cb43f912764fb7264988735841b678"
+fetch_jb "Update_jailbreak_0.13.N_k3g_install.bin"             "Update_jailbreak_k3g_install.bin"             "d151fdb9f15b3b8dd29d70df2eb015ffb026214242e757c6dd1259442c81e3d2"
+fetch_jb "Update_jailbreak_0.13.N_k3gb_install.bin"            "Update_jailbreak_k3gb_install.bin"            "897de8996e78e1dc8283abfd35152baba1d6d4c51d98d68e9f3fcdbcc5b05c17"
+fetch_jb "Update_jailbreak_0.13.N_k3w-3.0-to-3.2_install.bin"  "Update_jailbreak_k3w_3.0-to-3.2_install.bin"  "9be6e3753d3f214e75c3b94035894332ce98ac81c858bfc408490f9998ffbdd9"
+fetch_jb "Update_jailbreak_0.13.N_k3g-3.0-to-3.2_install.bin"  "Update_jailbreak_k3g_3.0-to-3.2_install.bin"  "fe0b8f69a3ce7ec10138d63844f6cafd9b107b4d2a6c8b71e69f1a0adf50717a"
+fetch_jb "Update_jailbreak_0.13.N_k3gb-3.0-to-3.2_install.bin" "Update_jailbreak_k3gb_3.0-to-3.2_install.bin" "4d90daa2c597b1252ce872749cdbe8e8d22931076324ea07aeb18682c0e75d5c"
+fetch_jb "Update_jailbreak_0.13.N_k3w_uninstall.bin"           "Update_jailbreak_k3w_uninstall.bin"           "37b88b2d07c5060b7e334a7fd6cac79e1d603930e69ae9b69486b983340bfa3d"
+fetch_jb "Update_jailbreak_0.13.N_k3g_uninstall.bin"           "Update_jailbreak_k3g_uninstall.bin"           "65203e9a2cab7f7ae2f989605f19ad6de17504ad3f9e2fee85f3cd6499a0a8a9"
+fetch_jb "Update_jailbreak_0.13.N_k3gb_uninstall.bin"          "Update_jailbreak_k3gb_uninstall.bin"          "94ca6eee34a86714ffce32e09c345583d223475eba837afbab733735a0896ba3"
+fetch_jb "Update_jailbreak_0.13.N_dxg_install.bin"             "Update_jailbreak_dxg_install.bin"             "a9cb83f1163c5cbe12287b318fe7eaede65ae681ce5688c5e8acab22f5ed8b3d"
+fetch_jb "Update_jailbreak_0.13.N_dxg_uninstall.bin"           "Update_jailbreak_dxg_uninstall.bin"           "a8f38798b8ddf7c26873363e6e3d10596137841700ed9a5264ba1901f3a53d61"
 
 # 5b. Build self-contained all-in-one OTA v1 .bin packages for Guided Download Mode
 # Each bundles extensions/crosspoint + Bitter-TTF + WordNet-English + device binary + run.sh
@@ -170,11 +184,22 @@ build_allinone_tar() {
     cp -f "${STAGE}/shared/extension/sleep/cinder-default-k3.bmp" "${tstage}/extensions/crosspoint/sleep/"
   fi
   cp -f "${STAGE}/binaries/${bin_name}" "${tstage}/extensions/crosspoint/bin/${bin_name}"
-  cp -f "${STAGE}/binaries/${bin_name}.md5" "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
   for ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
     cp -f "${STAGE}/shared/fonts/${ff}/"*.ttf "${tstage}/fonts/${ff}/"
   done
   cp -f "${STAGE}/shared/dictionaries/WordNet-English/"* "${tstage}/dictionaries/WordNet-English/"
+
+  # Emit full-payload MD5 manifest (paths relative to /mnt/us) verified by ota-install.sh
+  # so any truncated binary, script, font, or dictionary (e.g. full disk) fails cleanly.
+  # Write outside $tstage first so cinder-payload.md5 never hashes itself.
+  rm -f "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
+  (
+    cd "$tstage"
+    find extensions fonts dictionaries -type f | LC_ALL=C sort | while IFS= read -r rel; do
+      md5sum "$rel"
+    done
+  ) > "${STAGE}/cinder-payload-${bin_name}.md5"
+  mv -f "${STAGE}/cinder-payload-${bin_name}.md5" "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
 
   # BusyBox 1.7.2 compatible ustar tar.gz with root:root ownership
   tar --format=ustar --owner=0 --group=0 -czf "$out_tgz" -C "$tstage" extensions fonts dictionaries
@@ -246,6 +271,9 @@ out_path = sys.argv[3]
 marker = '\nreturn 0\n'
 idx = jb_src.rfind(marker)
 assert idx != -1, "trailing 'return 0' not found in 3.2.1-jb.sig"
+# Ensure no upstream code follows the final 'return 0' before splicing in CinderOS
+trailing = jb_src[idx + len(marker):].strip()
+assert trailing == "", f"unexpected trailing code after final 'return 0' in 3.2.1-jb.sig: {trailing!r}"
 jb_body = jb_src[:idx]
 
 # Guard EIPS_MAXLINES against unset screen vars on non-standard ports
@@ -254,7 +282,9 @@ new_eips = 'EIPS_MAXLINES="$((${SCREEN_Y_RES:-800} / ${EIPS_Y_RES:-20}))"'
 assert old_eips in jb_body, "EIPS_MAXLINES anchor not found in 3.2.1-jb.sig"
 jb_body = jb_body.replace(old_eips, new_eips, 1)
 
-# Replace yifanlu-jailbreak abort block with a clean skip-linkjail branch
+# Replace yifanlu-jailbreak abort block with a clean skip-linkjail branch.
+# Invariant: HACKNAME is defined prior to this block, and the remainder of jb_body
+# contains only NiLuJe's linkjail installation steps (closing cleanly with '\nfi\n').
 yifanlu_old = '''# Check if another jailbreak isn't already installed
 if [ -f /etc/init.d/jailbreak -a -h /etc/rc5.d/S64jailbreak -a -h /etc/rc3.d/K09jailbreak -a -f /etc/uks/pubprodkey01.hack.pem ] ; then
     # yifanlu's jailbreak seems to be fully installed, abort, log it, and then try to warn the user in a visible way, without having to go digging in the logs.
@@ -274,10 +304,13 @@ yifanlu_new = '''# If yifanlu's jailbreak is already installed (e.g. DXG FW 3.2.
 # preserve it instead of aborting with U006 and proceed directly to the CinderOS install stage.
 if [ -f /etc/init.d/jailbreak -a -h /etc/rc5.d/S64jailbreak -a -h /etc/rc3.d/K09jailbreak -a -f /etc/uks/pubprodkey01.hack.pem ] ; then
     logmsg "I" "install" "" "Existing yifanlu jailbreak detected; preserving it and proceeding to CinderOS install."
-    rm -f ${HACKNAME}-init.sig ${HACKNAME}.tgz.sig 2>/dev/null || true
+    rm -f "${HACKNAME}-init.sig" "${HACKNAME}.tgz.sig" 2>/dev/null || true
 else'''
 
 assert yifanlu_old in jb_body, "yifanlu abort block anchor not found in 3.2.1-jb.sig"
+yifanlu_pos = jb_body.index(yifanlu_old)
+hackname_pos = jb_body.find("HACKNAME=")
+assert hackname_pos != -1 and hackname_pos < yifanlu_pos, "HACKNAME= not defined before yifanlu check in 3.2.1-jb.sig"
 jb_body = jb_body.replace(yifanlu_old, yifanlu_new, 1) + "\nfi\n"
 
 # Strip shebang from ota-install.sh before appending
@@ -325,23 +358,6 @@ for dev in k3w k3g k3gb; do
   cmp -s "${jb_extract}/updatedat.sig" "${verify_dir}/updatedat.sig"
   echo "Built 1-step Stock->CinderOS OTA: ${aio_bin} ($(du -h "$aio_bin" | awk '{print $1}'))"
 done
-
-# 5d. Also build 1-step All-in-One OTA for Kindle DX Graphite running the community FW 3.2.1+ port
-cp -f "${STAGE}/payload-dx.tar.gz" "${aio_stage}/cinderos-payload.tar.gz.sig"
-chmod 644 "${aio_stage}/cinderos-payload.tar.gz.sig"
-dx_aio_tgz="${STAGE}/dxg-321-allinone.tar.gz"
-tar --format=ustar --owner=0 --group=0 -czf "$dx_aio_tgz" -C "$aio_stage" \
-  updatedat updatedat.sig 'update\dat' 3.2.1-jb.sig linkjail.tgz.sig linkjail-init.sig cinderos-payload.tar.gz.sig
-dx_aio_bin="${OUT}/bundles/Update_cinderos_dxg_321_allinone.bin"
-"$KT" create ota -d dxg -b FC02 -s 0 -t max "$dx_aio_tgz" "$dx_aio_bin"
-"$KT" convert -i "$dx_aio_bin" >/dev/null
-verify_dir="${STAGE}/verify-dxg-321"
-rm -rf "$verify_dir"
-mkdir -p "$verify_dir"
-"$KT" extract "$dx_aio_bin" "$verify_dir" >/dev/null
-cmp -s "${jb_extract}/updatedat" "${verify_dir}/updatedat"
-cmp -s "${jb_extract}/updatedat.sig" "${verify_dir}/updatedat.sig"
-echo "Built 1-step DXG FW 3.2.1+ OTA: ${dx_aio_bin} ($(du -h "$dx_aio_bin" | awk '{print $1}'))"
 
 # 6. Emit manifest.json with SHA-256, MD5, and exact byte sizes
 python3 - "$OUT" "$CINDER_VERSION" "$GIT_REV" << 'PYEOF'

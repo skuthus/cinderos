@@ -1,6 +1,6 @@
 // CinderOS Web Installer — Streamlined Guided Download State Machine
 // Works on Linux, macOS, and Windows in any modern browser.
-// Generates SHA-256 verified single-file OTA .bin packages tailored to each Kindle model.
+// Delivers single-file OTA .bin packages tailored to each Kindle model with client-side SHA-256 checksum checks.
 
 async function sha256Hex(buffer) {
   const hashBuf = await crypto.subtle.digest('SHA-256', buffer);
@@ -25,7 +25,6 @@ const state = {
   selectedDeviceId: null,
   jailbreakStatus: 'stock', // 'stock' | 'jailbroken'
   k3FwBranch: '3.2.1+',     // '3.2.1+' | '3.0-3.2'
-  dxgFwBranch: '2.5.x',     // '2.5.x' | '3.2.1+'
   mode: 'install',          // 'install' | 'uninstall'
   returningFromStage1: false,
   lastStage1DeviceId: null,
@@ -75,7 +74,6 @@ function getSelectedDevice() {
 
 function supportsOneStepStock(dev) {
   if (!dev || !dev.cinderAllInOneBundle) return false;
-  if (dev.jailbreak.needsDxgFirmwareBranch) return state.dxgFwBranch === '3.2.1+';
   return state.k3FwBranch === '3.2.1+';
 }
 
@@ -95,7 +93,7 @@ async function loadMetadata() {
     state.manifest = await manRes.json();
 
     $('manifest-meta').textContent =
-      `v${state.manifest.version} (${state.manifest.gitRev}) · ${Object.keys(state.manifest.files).length} verified files`;
+      `v${state.manifest.version} (${state.manifest.gitRev}) · ${Object.keys(state.manifest.files).length} packages`;
   } catch (err) {
     $('manifest-meta').textContent = 'Payloads unavailable';
     const box = $('manifest-error');
@@ -152,9 +150,7 @@ function renderDeviceGrid() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'device-option' + (state.selectedDeviceId === dev.id ? ' selected' : '');
-    const stepTag = dev.jailbreak.needsDxgFirmwareBranch
-      ? '2-step (2.5.x) · 1-step (3.2.1+)'
-      : '1-step stock install';
+    const stepTag = dev.cinderAllInOneBundle ? '1-step stock install' : '2-step stock install';
     btn.innerHTML = `
       <div class="device-prefix">${escapeHtml(dev.serialPrefix)}</div>
       <div class="device-name">${escapeHtml(dev.shortName)}</div>
@@ -259,11 +255,6 @@ function updateActionPanel() {
   $('fw-321').checked = state.k3FwBranch === '3.2.1+';
   $('fw-30').checked = state.k3FwBranch === '3.0-3.2';
 
-  const showDxgFw = Boolean(dev && dev.jailbreak.needsDxgFirmwareBranch && state.jailbreakStatus === 'stock');
-  $('dxg-fw-section').classList.toggle('hidden', !showDxgFw);
-  $('dxg-fw-25').checked = state.dxgFwBranch === '2.5.x';
-  $('dxg-fw-321').checked = state.dxgFwBranch === '3.2.1+';
-
   const isInstall = state.mode === 'install';
   $('tab-install').classList.toggle('active', isInstall);
   $('tab-install').setAttribute('aria-selected', String(isInstall));
@@ -283,29 +274,50 @@ function updateActionPanel() {
   } else if (state.jailbreakStatus === 'stock' && supportsOneStepStock(dev)) {
     const item = getDownloadItem('cinder-allinone', dev);
     $('install-heading').textContent = `1-Step Stock Install: CinderOS (${dev.shortName})`;
-    $('install-desc').innerHTML =
-      `Downloads a single all-in-one installer (<code>${escapeHtml(item.filename)}</code>) that installs the jailbreak, unpacks CinderOS + 4 editorial fonts + WordNet dictionary, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong> in one shot.`;
-    $('install-size-note').textContent =
-      `Installer size: ${formatBytes(item.meta.size)} (1 file · ensure ≥ ${state.config.minFreeMB} MB free on Kindle · SHA-256 verified)`;
-    btnInstall.textContent = `Download 1-Step Installer (${item.filename})`;
-    btnInstall.disabled = !canOperate;
+    if (!item.meta) {
+      $('install-desc').textContent = `Package ${item.filename} is missing from manifest.json. Rebuild payloads or select another option.`;
+      $('install-size-note').textContent = '';
+      btnInstall.textContent = 'Package Unavailable';
+      btnInstall.disabled = true;
+    } else {
+      $('install-desc').innerHTML =
+        `Downloads a single all-in-one installer (<code>${escapeHtml(item.filename)}</code>) that installs the jailbreak, unpacks CinderOS + 4 editorial fonts + WordNet dictionary, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong> in one shot.`;
+      $('install-size-note').textContent =
+        `Installer size: ${formatBytes(item.meta.size)} (1 file · ensure ≥ ${state.config.minFreeMB} MB free on Kindle · SHA-256 checked on download)`;
+      btnInstall.textContent = `Download 1-Step Installer (${item.filename})`;
+      btnInstall.disabled = !canOperate;
+    }
   } else if (state.jailbreakStatus === 'stock') {
     const item = getDownloadItem('jailbreak', dev);
     $('install-heading').textContent = `Step 1 of 2: Install Jailbreak Key (${dev.shortName})`;
-    $('install-desc').innerHTML =
-      `Step 1 downloads the official untouched <strong>NiLuJe 0.13.N</strong> jailbreak package (<code>${escapeHtml(item.filename)}</code>) so Amazon's updater accepts CinderOS. After your Kindle reboots, continue to Step 2 (CinderOS + Parallel Boot).`;
-    $('install-size-note').textContent = `Package size: ${formatBytes(item.meta.size)} (1 file · SHA-256 verified)`;
-    btnInstall.textContent = `Step 1: Download ${item.filename}`;
-    btnInstall.disabled = !canOperate;
+    if (!item.meta) {
+      $('install-desc').textContent = `Package ${item.filename} is missing from manifest.json.`;
+      $('install-size-note').textContent = '';
+      btnInstall.textContent = 'Package Unavailable';
+      btnInstall.disabled = true;
+    } else {
+      $('install-desc').innerHTML =
+        `Step 1 downloads the official untouched <strong>NiLuJe 0.13.N</strong> jailbreak package (<code>${escapeHtml(item.filename)}</code>) so Amazon's updater accepts CinderOS. After your Kindle reboots, continue to Step 2 (CinderOS + Parallel Boot).`;
+      $('install-size-note').textContent = `Package size: ${formatBytes(item.meta.size)} (1 file · SHA-256 checked on download)`;
+      btnInstall.textContent = `Step 1: Download ${item.filename}`;
+      btnInstall.disabled = !canOperate;
+    }
   } else {
     const item = getDownloadItem('cinder-install', dev);
     $('install-heading').textContent = `Install / Update CinderOS (${dev.shortName})`;
-    $('install-desc').innerHTML =
-      `Downloads one self-contained signed installer (<code>${escapeHtml(item.filename)}</code>) bundling CinderOS, 4 editorial font families, WordNet English dictionary, and Parallel Boot. Just drag that single file onto your Kindle drive root — no unzipping needed!`;
-    $('install-size-note').textContent =
-      `Installer size: ${formatBytes(item.meta.size)} (1 file · ensure ≥ ${state.config.minFreeMB} MB free on Kindle · SHA-256 verified)`;
-    btnInstall.textContent = `Download ${item.filename}`;
-    btnInstall.disabled = !canOperate;
+    if (!item.meta) {
+      $('install-desc').textContent = `Package ${item.filename} is missing from manifest.json.`;
+      $('install-size-note').textContent = '';
+      btnInstall.textContent = 'Package Unavailable';
+      btnInstall.disabled = true;
+    } else {
+      $('install-desc').innerHTML =
+        `Downloads one self-contained signed installer (<code>${escapeHtml(item.filename)}</code>) bundling CinderOS, 4 editorial font families, WordNet English dictionary, and Parallel Boot. Just drag that single file onto your Kindle drive root — no unzipping needed!`;
+      $('install-size-note').textContent =
+        `Installer size: ${formatBytes(item.meta.size)} (1 file · ensure ≥ ${state.config.minFreeMB} MB free on Kindle · SHA-256 checked on download)`;
+      btnInstall.textContent = `Download ${item.filename}`;
+      btnInstall.disabled = !canOperate;
+    }
   }
 
   $('btn-run-uninstall').disabled = !canOperate;
@@ -327,9 +339,9 @@ async function executeDownload(stage, device) {
   $('progress-block').classList.remove('hidden');
   $('progress-fill').style.width = '15%';
   $('progress-pct').textContent = '15%';
-  $('progress-label').textContent = `Fetching & SHA-256 verifying ${item.filename}…`;
-  $('finish-title').textContent = 'Preparing Verified Package…';
-  $('finish-subtitle').textContent = 'Verifying SHA-256 checksum in your browser before download.';
+  $('progress-label').textContent = `Fetching & checking ${item.filename}…`;
+  $('finish-title').textContent = 'Preparing Package…';
+  $('finish-subtitle').textContent = 'Checking download integrity (SHA-256) in your browser before saving.';
 
   try {
     if (!item.meta) throw new Error(`Missing manifest entry for ${item.payloadRel}`);
@@ -399,7 +411,7 @@ function renderFinishInstructions(item, device) {
   if (item.stage === 'cinder-allinone') {
     state.returningFromStage1 = false;
     $('finish-title').textContent = '1-Step Installer Downloaded — Copy to Kindle';
-    $('finish-subtitle').textContent = `SHA-256 verified ${item.filename} for ${device.shortName}.`;
+    $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
     callout.innerHTML =
       `<strong>One File, One Reboot!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, eject, and tap <em>Update Your Kindle</em> — it installs the jailbreak, unpacks CinderOS, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong>!`;
 
@@ -411,7 +423,7 @@ function renderFinishInstructions(item, device) {
   } else if (item.stage === 'jailbreak') {
     state.lastStage1DeviceId = device.id;
     $('finish-title').textContent = 'Step 1 Downloaded — Apply Jailbreak on Kindle';
-    $('finish-subtitle').textContent = `SHA-256 verified ${item.filename} for ${device.shortName}.`;
+    $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
     callout.innerHTML =
       `<strong>Step 1 Ready!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, apply it on the Kindle, then continue to <strong>Step 2 (CinderOS + Parallel Boot)</strong>.`;
 
@@ -429,7 +441,7 @@ function renderFinishInstructions(item, device) {
   } else if (item.stage === 'cinder-install') {
     state.returningFromStage1 = false;
     $('finish-title').textContent = 'CinderOS Installer Downloaded — Copy to Kindle';
-    $('finish-subtitle').textContent = `SHA-256 verified ${item.filename} for ${device.shortName}.`;
+    $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
     callout.innerHTML =
       `<strong>Almost Done!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, eject, and tap <em>Update Your Kindle</em> — it unpacks CinderOS, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong>.`;
 
@@ -441,7 +453,7 @@ function renderFinishInstructions(item, device) {
   } else if (item.stage === 'cinder-uninstall') {
     state.returningFromStage1 = false;
     $('finish-title').textContent = 'Stock Restore Package Downloaded';
-    $('finish-subtitle').textContent = `SHA-256 verified ${item.filename} for ${device.shortName}.`;
+    $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
     callout.innerHTML =
       `<strong>Stock Restore Ready!</strong> ${item.removeExtensionFiles ? 'This package removes all CinderOS rootfs hooks AND <code>/extensions/crosspoint/</code>.' : 'This package removes all CinderOS rootfs boot hooks.'} Your books (<code>/documents/</code>) and notes (<code>/notes/</code>) are never touched.`;
 
@@ -452,7 +464,7 @@ function renderFinishInstructions(item, device) {
     addStep('Your Kindle will reboot into 100% Stock Amazon Kindle OS.');
   } else if (item.stage === 'jailbreak-uninstall') {
     $('finish-title').textContent = 'Jailbreak Removal Package Downloaded';
-    $('finish-subtitle').textContent = `SHA-256 verified ${item.filename} for ${device.shortName}.`;
+    $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
     callout.innerHTML =
       `<strong>Jailbreak Uninstaller Ready!</strong> Removes the NiLuJe 0.13.N developer key from your Kindle root partition.`;
 
@@ -507,14 +519,6 @@ function wireEvents() {
   });
   $('fw-30').addEventListener('change', () => {
     state.k3FwBranch = '3.0-3.2';
-    updateActionPanel();
-  });
-  $('dxg-fw-25').addEventListener('change', () => {
-    state.dxgFwBranch = '2.5.x';
-    updateActionPanel();
-  });
-  $('dxg-fw-321').addEventListener('change', () => {
-    state.dxgFwBranch = '3.2.1+';
     updateActionPanel();
   });
 

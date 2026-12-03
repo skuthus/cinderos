@@ -7,6 +7,10 @@
 
 #include "fontIds.h"
 
+#ifndef CINDEROS_VERSION
+#define CINDEROS_VERSION "0.1.0"
+#endif
+
 void BootActivity::onEnter() {
   Activity::onEnter();
 
@@ -21,6 +25,6 @@ void BootActivity::onEnter() {
   renderer.clearScreen();
   renderer.drawCenteredText(UI_12_FONT_ID, pageHeight / 2 - 20, "CinderOS", true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 18, tr(STR_BOOTING));
-  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight - 30, "v0.1.0");
+  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight - 30, "v" CINDEROS_VERSION);
   renderer.displayBuffer();
 }

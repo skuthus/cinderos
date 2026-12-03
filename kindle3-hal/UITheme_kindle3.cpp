@@ -434,15 +434,35 @@ void UITheme::drawCenteredWrappedText(const GfxRenderer& renderer, Rect bounds, 
     }
   };
 
-  if (renderer.getTextWidth(fontId, text, style) <= bounds.width) {
-    drawCenteredText(renderer, bounds, fontId, alignedTop(lineHeight), text, black, style);
-    return;
+  // Respect explicit '\n' line breaks before wrapping each paragraph so callers
+  // like "No bookmarks saved yet.\nPress B..." never collapse across the newline.
+  std::vector<std::string> lines;
+  const char* p = text;
+  while (true) {
+    const char* nl = std::strchr(p, '\n');
+    const std::string para = nl ? std::string(p, static_cast<size_t>(nl - p)) : std::string(p);
+    if (para.empty()) {
+      lines.emplace_back();
+    } else if (renderer.getTextWidth(fontId, para.c_str(), style) <= bounds.width) {
+      lines.push_back(para);
+    } else {
+      const int remaining = lineLimit - static_cast<int>(lines.size());
+      if (remaining <= 0) break;
+      auto wrapped = renderer.wrappedText(fontId, para.c_str(), bounds.width, remaining, style);
+      for (auto& w : wrapped) lines.push_back(std::move(w));
+    }
+    if (!nl || static_cast<int>(lines.size()) >= lineLimit) break;
+    p = nl + 1;
   }
 
-  const auto lines = renderer.wrappedText(fontId, text, bounds.width, lineLimit, style);
+  if (static_cast<int>(lines.size()) > lineLimit) {
+    lines.resize(static_cast<size_t>(lineLimit));
+  }
   int y = alignedTop(static_cast<int>(lines.size()) * lineHeight);
   for (const auto& line : lines) {
-    drawCenteredText(renderer, bounds, fontId, y, line.c_str(), black, style);
+    if (!line.empty()) {
+      drawCenteredText(renderer, bounds, fontId, y, line.c_str(), black, style);
+    }
     y += lineHeight;
   }
 }

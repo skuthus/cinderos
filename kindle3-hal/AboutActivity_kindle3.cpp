@@ -23,9 +23,13 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 
+#ifndef CINDEROS_VERSION
+#define CINDEROS_VERSION "0.1.0"
+#endif
+
 namespace {
 
-constexpr const char* kCinderOsVersion = "v0.1.0";
+constexpr const char* kCinderOsVersion = "v" CINDEROS_VERSION;
 
 struct LicenseEntry {
   const char* name;

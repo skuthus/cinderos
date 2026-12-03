@@ -15,3 +15,5 @@ deps/*.tar.*
 .vscode/
 .idea/
 crosspoint.log
+__pycache__/
+*.pyc

@@ -15,10 +15,7 @@ CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~
 | **Kindle Keyboard (3rd Gen) — Wi-Fi** | `B008` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Hardware Verified |
 | **Kindle Keyboard (3rd Gen) — 3G (US)** | `B006` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Beta *(uses identical K3 binary)* |
 | **Kindle Keyboard (3rd Gen) — 3G (UK/EU)** | `B00A` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Beta *(uses identical K3 binary)* |
-| **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Community FW 3.2.1+ | **1-Step `.bin`** | Hardware Verified* |
-| **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Stock FW 2.5.x | **2-Step `.bin`** | Beta |
-
-\* *Verified on a DX Graphite running the community FW 3.2.1 ROM, which ships with yifanlu's jailbreak preinstalled (the installer detects and keeps it). A DXG on FW 3.2.1+ **without** yifanlu's jailbreak has not been tested yet.*
+| **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Stock FW 2.5.x *(or already jailbroken)* | **2-Step Stock** / **1-Step JB** | Hardware Verified *(JB)* · Beta *(Stock 2.5.x)* |
 
 *An experimental KUAL build target for **Kindle Voyage** (`make voyage`) is also maintained in this repository.*
 
@@ -26,7 +23,7 @@ CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~
 
 ## Highlights
 
-- **1-Step Stock Install & Web Installer:** Pick your serial prefix in the [CinderOS Web Installer](https://skuthus.github.io/cinderos/install/), download a single SHA-256 verified `.bin`, drop it on your Kindle drive root, and run **Update Your Kindle**. No unzipping, no KUAL setup, and no manual folder juggling.
+- **1-Step Stock Install & Web Installer:** Pick your serial prefix in the [CinderOS Web Installer](https://skuthus.github.io/cinderos/install/), download a single checksummed `.bin`, drop it on your Kindle drive root, and run **Update Your Kindle**. No unzipping, no KUAL setup, and no manual folder juggling.
 - **Fast Parallel Boot (~15 s Cold Boot):** Launches natively at `/etc/rc5.d/S01` while stock Linux services (`powerd` sleep, `volumd` USB) initialize quietly in the background — never modifying `/etc/init.d/framework`.
 - **Editorial Typography & Offline Dictionary Out of the Box:** Ships with **Literata**, **Bitter**, **Source Serif 4**, and **Lexend** (native FreeType hinting, live Font Weight `0..+5`, and Text Contrast tuning) plus the full **WordNet 3.1** offline English dictionary (149,400 entries).
 - **Hardware-Tuned E-Ink Engine:** Hardware VFPv2 FPU builds, 4-slot bidirectional 4bpp page cache (`N-1`..`N+2`), adaptive fast-skim waveform on rapid page flips, tight dirty-rect UI updates, background next-chapter pre-indexing, and instant ~0.5 s in-RAM suspend/resume via the physical Power slider.
