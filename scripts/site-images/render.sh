@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the website's generated images with headless Chromium:
 #   website/assets/social.png          1200x630 link preview (og:image)
-#   website/assets/kindle-library.png  Kindle Keyboard showing the Library (README)
+#   website/assets/kindle-home.png     Kindle Keyboard showing the Home screen (README)
 # Run from anywhere after changing the screenshots in website/assets/screens/.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -17,4 +17,4 @@ shot() { # <page> <width> <height> <scale> <out> [extra flags]
 }
 
 shot social.html 1200 630 1 "$root/website/assets/social.png"
-shot kindle-library.html 360 560 2 "$root/website/assets/kindle-library.png" --default-background-color=00000000
+shot kindle-home.html 360 560 2 "$root/website/assets/kindle-home.png" --default-background-color=00000000
