@@ -109,7 +109,7 @@ jobs:
           ### Supported Devices
           - **Kindle Keyboard 3 Wi-Fi (\`B008\`)** — Hardware verified (1-step stock install on FW 3.2.1–3.4.3; 2-step on FW 3.0–3.2)
           - **Kindle Keyboard 3 3G (\`B006\` / \`B00A\`)** — Beta (uses identical K3 binary)
-          - **Kindle DX Graphite (\`B009\`)** — Hardware verified on Community FW 3.2.1+ (1-step); Beta on Stock FW 2.5.x (2-step)
+          - **Kindle DX Graphite (\`B009\`)** — Hardware verified on Community FW 3.2.1+ with its preinstalled yifanlu jailbreak (1-step); Beta on Stock FW 2.5.x (2-step)
 
           ### Highlights
           - Fast ~15s Parallel Boot (\`S01\`) without altering Amazon's \`/etc/init.d/framework\`
