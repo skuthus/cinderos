@@ -4,7 +4,7 @@
 
 CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~15-second cold boot, bundled editorial typography, an offline English dictionary, full physical-keyboard navigation, and a single-file Web Installer — without touching the bootloader, kernel, or your books, and **100% reversible back to stock Kindle OS**.
 
-> **[Launch the CinderOS Web Installer →](https://skuthus.github.io/cinderos/)**
+> **[Launch the CinderOS Web Installer →](https://skuthus.github.io/cinderos/install/)**
 
 ---
 
@@ -24,7 +24,7 @@ CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~
 
 ## Highlights
 
-- **1-Step Stock Install & Web Installer:** Pick your serial prefix in the [CinderOS Web Installer](https://skuthus.github.io/cinderos/), download a single SHA-256 verified `.bin`, drop it on your Kindle drive root, and run **Update Your Kindle**. No unzipping, no KUAL setup, and no manual folder juggling.
+- **1-Step Stock Install & Web Installer:** Pick your serial prefix in the [CinderOS Web Installer](https://skuthus.github.io/cinderos/install/), download a single SHA-256 verified `.bin`, drop it on your Kindle drive root, and run **Update Your Kindle**. No unzipping, no KUAL setup, and no manual folder juggling.
 - **Fast Parallel Boot (~15 s Cold Boot):** Launches natively at `/etc/rc5.d/S01` while stock Linux services (`powerd` sleep, `volumd` USB) initialize quietly in the background — never modifying `/etc/init.d/framework`.
 - **Editorial Typography & Offline Dictionary Out of the Box:** Ships with **Literata**, **Bitter**, **Source Serif 4**, and **Lexend** (native FreeType hinting, live Font Weight `0..+5`, and Text Contrast tuning) plus the full **WordNet 3.1** offline English dictionary (149,400 entries).
 - **Hardware-Tuned E-Ink Engine:** Hardware VFPv2 FPU builds, 4-slot bidirectional 4bpp page cache (`N-1`..`N+2`), adaptive fast-skim waveform on rapid page flips, tight dirty-rect UI updates, background next-chapter pre-indexing, and instant ~0.5 s in-RAM suspend/resume via the physical Power slider.

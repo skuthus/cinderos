@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: CinderOS Web Installer
-    url: https://skuthus.github.io/cinderos/
+    url: https://skuthus.github.io/cinderos/install/
     about: Download verified single-file OTA packages for Kindle Keyboard 3 and Kindle DX Graphite.
