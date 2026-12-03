@@ -79,6 +79,7 @@ p { margin: 0; }
 .feat { padding: 20px 24px 24px 0; border-bottom: 1px solid var(--hair); }
 .feat:not(:nth-child(3n+1)) { padding-left: 24px; border-left: 1px solid var(--hair); }
 .feat p { margin-top: 8px; color: var(--soft); }
+code { font: 700 0.95em "Bitter", Georgia, serif; }
 kbd { font: 700 14px/1 "Bitter", Georgia, serif; border: 1px solid var(--rule); border-bottom-width: 2px; padding: 2px 6px; white-space: nowrap; }
 
 /* Devices */
