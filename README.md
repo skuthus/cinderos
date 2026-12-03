@@ -79,7 +79,6 @@ Requires Linux/macOS with `make`, `python3`, `curl`, and `tar`. `./scripts/setup
 # 2. Build static ARM musl binaries
 make -j$(nproc) kindle3    # Kindle Keyboard 3 (B008 / B006 / B00A)
 make -j$(nproc) kindledx   # Kindle DX Graphite (B009)
-make -j$(nproc) voyage     # Kindle Voyage (experimental KUAL target)
 
 # 3. Build Web Installer OTA .bin bundles + SHA-256 manifest
 make installer

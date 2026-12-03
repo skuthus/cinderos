@@ -11,7 +11,6 @@ body:
         - Kindle Keyboard 3 3G US (B006)
         - Kindle Keyboard 3 3G UK/EU (B00A)
         - Kindle DX Graphite (B009)
-        - Kindle Voyage
         - Other
     validations:
       required: true

@@ -58,10 +58,10 @@ jobs:
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Build K3/DXG release binaries & compile-check Voyage
+      - name: Build K3/DXG release binaries
         env:
           CINDEROS_VERSION: ${{ steps.meta.outputs.version }}
-        run: make -j"$(nproc)" kindle3 kindledx voyage
+        run: make -j"$(nproc)" kindle3 kindledx
 
       - name: Build Web Installer OTA bundles & SHA-256 manifest
         env:
