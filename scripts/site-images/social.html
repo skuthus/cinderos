@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Social preview card (1200x630)</title>
+  <style>
+    @font-face { font-family: "Bitter"; src: url("../../website/fonts/Bitter-Regular.ttf"); font-weight: 400; }
+    @font-face { font-family: "Bitter"; src: url("../../website/fonts/Bitter-Italic.ttf"); font-weight: 400; font-style: italic; }
+    @font-face { font-family: "Bitter"; src: url("../../website/fonts/Bitter-Bold.ttf"); font-weight: 700; }
+    html, body { margin: 0; }
+    body { width: 1200px; height: 630px; background: #fff; color: #111; font-family: "Bitter", Georgia, serif; overflow: hidden; }
+    .card { position: relative; height: 100%; box-sizing: border-box; padding: 0 72px; display: grid; grid-template-columns: 1fr 360px; column-gap: 64px; }
+    .bar { position: absolute; left: 72px; right: 72px; top: 0; height: 64px; border-bottom: 2px solid #111; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-weight: 700; font-size: 26px; }
+    .brand i { font-weight: 400; font-size: 18px; margin-left: 10px; color: #55575b; }
+    .label { font-weight: 700; font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .copy { align-self: center; padding-top: 40px; }
+    h1 { font-size: 60px; line-height: 1.08; margin: 0 0 24px; letter-spacing: -0.01em; }
+    h1 span { color: #b8441c; }
+    p { font-size: 25px; line-height: 1.45; margin: 0 0 32px; color: #55575b; max-width: 30ch; }
+    .url { font-weight: 700; font-size: 20px; padding-top: 18px; border-top: 1px solid #d9d9d6; }
+    .device-col { align-self: end; }
+    svg { display: block; width: 360px; height: 560px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="bar"><span class="brand">CinderOS<i>v0.1.0</i></span><span class="label">Kindle Keyboard · Kindle DX Graphite</span></div>
+    <div class="copy">
+      <h1>A better reading system for your <span>old Kindle</span></h1>
+      <p>Free, open source and fully reversible. Installs with one file.</p>
+      <div class="url">skuthus.github.io/cinderos</div>
+    </div>
+    <div class="device-col">
+      <svg class="device" data-screen="../../website/assets/screens/reading.png" role="img" aria-label="A Kindle Keyboard showing a page of Alice's Adventures in Wonderland"></svg>
+    </div>
+  </div>
+  <script src="device.js"></script>
+</body>
+</html>

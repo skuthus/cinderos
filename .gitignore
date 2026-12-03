@@ -17,3 +17,9 @@ deps/*.tar.*
 crosspoint.log
 __pycache__/
 *.pyc
+
+# Kindle Voyage port: kept local-only for now (not ready to publish)
+kindle-voyage-hal/
+kual-extension/crosspoint-voyage/
+docs/VOYAGE_ROADMAP.md
+scripts/build-dropbear-voyage.sh

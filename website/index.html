@@ -9,8 +9,11 @@
   <meta property="og:description" content="A free, open-source reading system for classic keyboard Kindles. Fully reversible." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://skuthus.github.io/cinderos/" />
-  <meta property="og:image" content="https://skuthus.github.io/cinderos/assets/screens/reading.png" />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:image" content="https://skuthus.github.io/cinderos/assets/social.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="CinderOS: a better reading system for your old Kindle. A Kindle Keyboard showing a page of The Time Machine." />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111111'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='38' fill='%23ffffff'%3EC%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <script>
@@ -84,7 +87,7 @@
           <p class="meta">Free and open source · MIT License · Fully reversible</p>
           <div class="note" aria-live="polite">
             <h3 id="note-title">Reading</h3>
-            <p id="note-text" class="muted">Books are set in Bitter by default. Switch between four typefaces and adjust weight and contrast until the page looks right on your screen.</p>
+            <p id="note-text" class="muted">Clean, justified pages that keep the book’s own styling, like small caps and italics, with your highlights shaded right where you made them.</p>
           </div>
         </div>
       </div>
@@ -124,7 +127,7 @@
             <tbody id="device-rows"></tbody>
           </table>
         </div>
-        <p class="foot-note">The 3G Kindle Keyboards use the same CinderOS build as the Wi-Fi model, so they should behave the same, though only the Wi-Fi model has been tested on hardware. Kindle DX Graphite has been tested on hardware when already jailbroken (one file); stock 2.5.x uses the standard two-step jailbreak flow. An experimental build for the Kindle Voyage lives in the repository.</p>
+        <p class="foot-note">The 3G Kindle Keyboards use the same CinderOS build as the Wi-Fi model, so they should behave the same, though only the Wi-Fi model has been tested on hardware. Kindle DX Graphite has been tested on hardware when already jailbroken (one file); stock 2.5.x uses the standard two-step jailbreak flow. More models being added soon!</p>
       </div>
     </section>
 
@@ -175,10 +178,13 @@
   <script>
   {
     const screens = [
-      { id: "reading", name: "Reading", text: "Books are set in Bitter by default. Switch between four typefaces and adjust weight and contrast until the page looks right on your screen." },
+      { id: "reading", name: "Reading", text: "Clean, justified pages that keep the book’s own styling, like small caps and italics, with your highlights shaded right where you made them." },
+      { id: "dictionary", name: "Dictionary", text: "Pick any word on the page to look it up. The full WordNet dictionary lives on the Kindle, so it works without Wi-Fi." },
       { id: "notebook", name: "Notebook", text: "Bookmarks, highlights and notes from every book, gathered in one place. Filter by book, sort them, and export each book's notes to Markdown." },
+      { id: "typefaces", name: "Typefaces", text: "Books are set in Literata by default. Switch to Bitter, Source Serif 4 or Lexend and adjust size, layout and style with a live preview." },
       { id: "home", name: "Home", text: "Pick up where you left off. The ledger keeps count of pages read, time spent, notes taken and your reading streak." },
       { id: "library", name: "Library", text: "Every book on your Kindle, sorted by recent, title or author. Start typing on the keyboard to search." },
+      { id: "shortcuts", name: "Shortcuts", text: "Press Shift and the full stop key for a card of every keyboard shortcut. It's also in Settings, under Controls." },
     ];
     const feats = [
       ["Starts in about 15 seconds", "CinderOS starts early in the Kindle's boot, while the stock system finishes loading in the background. Waking from sleep takes about half a second."],
@@ -203,7 +209,7 @@
       ["Can I still read books from the Kindle Store?", "CinderOS reads EPUB books. Books bought from the Kindle Store stay readable in the stock Kindle software, which you can switch back to whenever you like."],
       ["Is it safe?", "Any change to a device's software carries some risk, so read the installer's instructions before you start. CinderOS installs through the Kindle's own Update Your Kindle feature and doesn't touch the bootloader, the kernel or Amazon's startup script."],
       ["Why does installing involve a jailbreak?", "Amazon's updater only accepts packages it trusts. The installer includes the long-standing community jailbreak by NiLuJe so the Kindle will accept CinderOS. The Web Installer also has a package to remove it."],
-      ["Does it work on newer Kindles?", "Not yet. CinderOS supports the Kindle Keyboard and Kindle DX Graphite. There's an experimental Kindle Voyage build in the repository."],
+      ["Does it work on newer Kindles?", "Not yet. CinderOS supports the Kindle Keyboard and Kindle DX Graphite. More models being added soon!"],
       ["How much does it cost?", "Nothing. CinderOS is free and open source under the MIT License."],
     ];
     const acks = [
