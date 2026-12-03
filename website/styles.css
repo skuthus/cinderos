@@ -9,9 +9,10 @@
 @font-face { font-family: "Bitter"; src: url("fonts/Bitter-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
 @font-face { font-family: "Bitter"; src: url("fonts/Bitter-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
 
-:root { color-scheme: light dark; --bg: light-dark(#ffffff, #111111); --ink: light-dark(#111111, #ececea); --soft: light-dark(#55575b, #a3a5a8); --rule: light-dark(#111111, #ececea); --hair: light-dark(#d9d9d6, #2e2f31); --tint: light-dark(#f4f4f2, #1a1a1b); --ember: light-dark(#b8441c, #ff7a45); --on-ember: light-dark(#ffffff, #111111); }
-:root[data-theme=light] { color-scheme: light; }
-:root[data-theme=dark] { color-scheme: dark; }
+/* Theme: white by default. data-mode="dark" is set by the page's script only when the visitor
+   turns on dark mode, so a host page's or the system's theme never changes it. */
+:root { color-scheme: light; --bg: #ffffff; --ink: #111111; --soft: #55575b; --rule: #111111; --hair: #d9d9d6; --tint: #f4f4f2; --ember: #b8441c; --on-ember: #ffffff; }
+:root[data-mode=dark] { color-scheme: dark; --bg: #111111; --ink: #ececea; --soft: #a3a5a8; --rule: #ececea; --hair: #2e2f31; --tint: #1a1a1b; --ember: #ff7a45; --on-ember: #111111; }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 72px; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 "Bitter", Georgia, "Times New Roman", serif; overflow-x: clip; }
@@ -38,6 +39,8 @@ p { margin: 0; }
 .tabs a:hover, .toggle:hover { background: var(--tint); }
 .tabs a.on { background: var(--ink); color: var(--bg); }
 .toggle { border: 1px solid var(--rule); gap: 8px; }
+.toggle[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+.toggle[aria-pressed=true]:hover { background: var(--ink); }
 .toggle svg { width: 16px; height: 16px; }
 
 /* Hero */
@@ -121,8 +124,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
 
 /* Dark theme: CinderOS's inverted e-ink mode */
-:root[data-theme=dark] .ink-screen { filter: invert(1); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .ink-screen { filter: invert(1); } }
+:root[data-mode=dark] .ink-screen { filter: invert(1); }
 
 @media (max-width: 960px) {
   .feats, .acks { grid-template-columns: repeat(2, minmax(0, 1fr)); }

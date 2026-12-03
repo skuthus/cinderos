@@ -14,7 +14,12 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111111'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='38' fill='%23ffffff'%3EC%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <script>
-    try { const t = localStorage.getItem("cinder-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
+    // The site is white by default; dark mode is only on when the visitor turns it on.
+    window.cinderMode = () => {
+      try { if (localStorage.getItem("cinder-theme") === "dark") return "dark"; } catch (e) {}
+      return "light";
+    };
+    document.documentElement.dataset.mode = window.cinderMode();
   </script>
 </head>
 <body>
@@ -28,9 +33,9 @@
         <a href="#faq">FAQ</a>
         <a href="https://github.com/skuthus/cinderos">GitHub</a>
       </nav>
-      <button class="toggle" id="theme" type="button" aria-label="Switch to dark mode">
+      <button class="toggle" id="theme" type="button" aria-pressed="false">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
-        <span id="theme-label">Dark</span>
+        Dark mode
       </button>
     </div>
   </header>
@@ -262,14 +267,13 @@
 
     // Theme toggle: flips CinderOS between light and its inverted night mode, remembered per browser.
     const root = document.documentElement, btn = $("theme");
-    const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    const label = () => { const d = isDark(); $("theme-label").textContent = d ? "Light" : "Dark"; btn.setAttribute("aria-label", d ? "Switch to light mode" : "Switch to dark mode"); };
+    const label = () => btn.setAttribute("aria-pressed", String(root.dataset.mode === "dark"));
     btn.addEventListener("click", () => {
-      root.dataset.theme = isDark() ? "light" : "dark";
-      try { localStorage.setItem("cinder-theme", root.dataset.theme); } catch (e) {}
+      const next = root.dataset.mode === "dark" ? "light" : "dark";
+      try { localStorage.setItem("cinder-theme", next); } catch (e) {}
+      root.dataset.mode = next;
       label();
     });
-    new MutationObserver(label).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     label();
 
     // Highlight the tab for the section in view.
