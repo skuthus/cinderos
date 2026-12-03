@@ -206,7 +206,9 @@ SIM_HAL_CPP := \
 	$(SIM)/src/HalDisplay.cpp \
 	$(SIM)/src/HalGPIO.cpp \
 	$(SIM)/src/HalPowerManager.cpp \
-	$(SIM)/src/simulator_main.cpp
+	$(SIM)/src/simulator_main.cpp \
+	$(HAL)/OnboardingActivity_kindle3.cpp \
+	$(HAL)/SimStubs_kindle3.cpp
 
 K3_APP_CPP := $(filter-out $(CP)/src/activities/home/HomeActivity.cpp,$(CP_APP_CPP))
 SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/AboutActivity_kindle3.cpp $(HAL)/NoteEditorActivity_kindle3.cpp $(HAL)/NotebookActivity_kindle3.cpp $(HAL)/ShortcutsActivity_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/ClockSettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp
