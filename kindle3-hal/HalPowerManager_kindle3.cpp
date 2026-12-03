@@ -22,7 +22,7 @@ void HalPowerManager::begin() {
 }
 
 void HalPowerManager::startDeepSleep(HalGPIO &gpio, bool /*wakeOnHeldButton*/) const {
-  // On Kindle Keyboard 3, entering "sleep" from CrossPoint exits cleanly back
+  // On Kindle Keyboard 3, entering "sleep" from CinderOS exits cleanly back
   // to KUAL / Kindle OS (where the launcher restores framework and screensaver).
   gpio.startDeepSleep();
 }

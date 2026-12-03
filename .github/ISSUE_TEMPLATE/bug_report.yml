@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a crash, rendering issue, or installer error on CinderOS
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: device
+    attributes:
+      label: Kindle Model (Serial Prefix)
+      options:
+        - Kindle Keyboard 3 Wi-Fi (B008)
+        - Kindle Keyboard 3 3G US (B006)
+        - Kindle Keyboard 3 3G UK/EU (B00A)
+        - Kindle DX Graphite (B009)
+        - Kindle Voyage
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Kindle Firmware Version
+      placeholder: e.g., 3.4.3, 3.2.1, 2.5.8
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: CinderOS Version
+      placeholder: e.g., v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and exact steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error code or log output (optional)
+      description: If this happened during installation, include the error code (e.g., U006 / U007) and the contents of /mnt/us/cinderos-ota-error.log if present.
+      render: text

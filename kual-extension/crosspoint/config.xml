@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <extension>
   <information>
-    <name>CrossPoint Reader</name>
-    <version>2.0.0-kindle3</version>
-    <author>CrossPoint Kindle 3 Port</author>
+    <name>CinderOS</name>
+    <version>0.1.0</version>
+    <author>CinderOS</author>
     <id>crosspoint</id>
   </information>
   <menus>

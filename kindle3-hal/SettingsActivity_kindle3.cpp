@@ -552,7 +552,7 @@ void SettingsActivity::toggleSelectedSetting() {
     return;
   }
 
-  // Toggle Early Parallel Boot (launches CrossPoint at S01 while stock rc5.d boots in background)
+  // Toggle Early Parallel Boot (launches CinderOS at S01 while stock rc5.d boots in background)
   if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
     const bool currentlyOn = (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0);
     if (currentlyOn) {

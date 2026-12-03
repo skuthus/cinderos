@@ -1,0 +1,133 @@
+name: Build, Web Installer & Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_pages:
+        description: "Deploy Web Installer to GitHub Pages"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "cinderos-pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository & submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install KindleTool build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libarchive-dev nettle-dev xz-utils curl
+
+      - name: Cache Zig 0.14.0 toolchain & jailbreak packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/zig-linux-x86_64-0.14.0
+            build/cache/jailbreak-0.13.N
+          key: cinderos-tools-${{ runner.os }}-zig-0.14.0-jb-0.13.N
+
+      - name: Setup toolchain and generated headers
+        run: ./scripts/setup.sh
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="0.1.0"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Kindle Keyboard 3, Kindle DX Graphite, and Kindle Voyage
+        run: make -j"$(nproc)" kindle3 kindledx voyage
+
+      - name: Build Web Installer OTA bundles & SHA-256 manifest
+        env:
+          CINDER_VERSION: ${{ steps.meta.outputs.version }}
+        run: make installer
+
+      - name: Generate SHA256SUMS.txt for release assets
+        run: |
+          mkdir -p release-assets
+          cp -f installer/payloads/bundles/*.bin release-assets/
+          cp -f installer/payloads/ota/*.bin release-assets/
+          cp -f installer/payloads/jailbreak/*.bin release-assets/
+          cp -f installer/payloads/manifest.json release-assets/
+          (cd release-assets && sha256sum *.bin manifest.json > SHA256SUMS.txt)
+          ls -lh release-assets/
+
+      - name: Setup GitHub Pages
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: installer
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          sed 's/^          //' > /tmp/release-notes.md <<EOF
+          ## CinderOS ${TAG}
+
+          **Install in 1 step from your browser:** [CinderOS Web Installer](https://skuthus.github.io/cinderos/)
+
+          ### Supported Devices
+          - **Kindle Keyboard 3 Wi-Fi (\`B008\`)** — Hardware verified (1-step stock install on FW 3.2.1–3.4.3; 2-step on FW 3.0–3.2)
+          - **Kindle Keyboard 3 3G (\`B006\` / \`B00A\`)** — Beta (uses identical K3 binary)
+          - **Kindle DX Graphite (\`B009\`)** — Hardware verified on Community FW 3.2.1+ (1-step); Beta on Stock FW 2.5.x (2-step)
+
+          ### Highlights
+          - Fast ~15s Parallel Boot (\`S01\`) without altering Amazon's \`/etc/init.d/framework\`
+          - Bundled editorial typography (**Literata**, **Bitter**, **Source Serif 4**, **Lexend**) + offline **WordNet 3.1** English dictionary
+          - Live type-to-search in Library, single-key Bookmark (\`B\`), Quick Keyboard Shortcuts card (\`Shift+.\` / \`Sym+.\` / \`Alt+.\`), Mark as Finished, Bookmarks sort/filter, Markdown (\`.md\`) export, and Custom Sleep Screen selector
+          - Local Wi-Fi **Book Beam** transfer & Calibre EPUB compatibility
+          - 100% reversible directly on-device (*Settings → System → Reset & Uninstall*), via the Web Installer, or via the USB escape hatch
+
+          See \`SHA256SUMS.txt\` and \`manifest.json\` for checksum verification.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "CinderOS ${TAG}" \
+              --notes-file /tmp/release-notes.md
+          fi
+
+  deploy-pages:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Web Installer to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

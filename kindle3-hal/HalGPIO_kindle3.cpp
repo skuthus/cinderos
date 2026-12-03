@@ -284,7 +284,7 @@ char mapKindleQwertyChar(uint16_t code, bool shift, bool alt) {
 }
 
 // Map Kindle Keyboard 3 (FW 3.x & FW 2.x fallback) Linux evdev keycodes
-// to CrossPoint's 7 buttons + Home key + physical QWERTY typing + clean exit chords.
+// to CinderOS's 7 buttons + Home key + physical QWERTY typing + clean exit chords.
 void handleKindleKey(uint16_t code, int32_t value) {
   const bool textActive = kindle3::keyboard::isTextInputActive();
   // value: 0 = release, 1 = press, 2 = autorepeat
@@ -341,7 +341,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
   if (down && (((!textActive) && altHeld && code == 16) ||
                ((shiftHeld || symHeld) && (isBackKey || (!textActive && isDelKey))))) {
     if (symHeld) symUsedAsChord = true;
-    std::fprintf(stderr, "[K3-INPUT] exit chord pressed, exiting CrossPoint\n");
+    std::fprintf(stderr, "[K3-INPUT] exit chord pressed, exiting CinderOS\n");
     quitRequested.store(true);
     return;
   }
@@ -524,7 +524,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
       }
       break;
 
-    // Menu (139): short press -> CrossPoint BTN_POWER (opens menu);
+    // Menu (139): short press -> CinderOS BTN_POWER (opens menu);
     // hold (~850 ms) -> direct USB Drive Mode (exit code 43) on both K3 and DXG.
     case 139:
       if (down) {
@@ -536,7 +536,7 @@ void handleKindleKey(uint16_t code, int32_t value) {
       } else {
         if (menuKeyDown && !menuUsbFired) {
           // Emit a clean short BTN_POWER tap (pressed this frame, released next frame)
-          // so holding Menu never accidentally triggers CrossPoint's long-press sleep.
+          // so holding Menu never accidentally triggers CinderOS's long-press sleep.
           emitButtonEdge(HalGPIO::BTN_POWER, true);
           menuShortTapReleasePending = true;
         }
@@ -851,8 +851,8 @@ void HalGPIO::startDeepSleep() {
   // Ensure any in-flight async e-ink sleep-screen waveform finishes before suspend.
   display.waitRefreshComplete();
   // Exit with code 42 so launch.sh puts the Kindle Keyboard 3 into real
-  // hardware suspend-to-RAM via powerd (preserving CrossPoint's sleep screen)
-  // and relaunches CrossPoint instantly on wake.
+  // hardware suspend-to-RAM via powerd (preserving CinderOS's sleep screen)
+  // and relaunches CinderOS instantly on wake.
   std::fprintf(stderr, "[K3-POWER] entering real hardware sleep (exit 42)\n");
   std::fflush(stderr);
   sync();

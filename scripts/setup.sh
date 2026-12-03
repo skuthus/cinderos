@@ -23,7 +23,7 @@ else
   echo "==> Zig ${ZIG_VERSION} already present at $ZIG_DIR"
 fi
 
-echo "==> Generating CrossPoint i18n and embedded HTML headers..."
+echo "==> Generating CinderOS i18n and embedded HTML headers..."
 (
   cd "$ROOT/crosspoint-reader"
   python3 scripts/gen_i18n.py

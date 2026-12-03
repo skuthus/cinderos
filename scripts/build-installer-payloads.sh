@@ -31,81 +31,79 @@ if [ ! -f "${ROOT}/build/crosspoint-kindledx" ]; then
 fi
 
 # 2. Prepare clean payload staging directories
+# Only publish the .bin packages actually served by the Web Installer in $OUT;
+# keep intermediate runtime files & raw binaries inside temporary $STAGE.
 rm -rf "$OUT"
 mkdir -p \
-  "${OUT}/shared/extension/bin" \
-  "${OUT}/shared/extension/books" \
-  "${OUT}/shared/extension/sleep" \
-  "${OUT}/shared/fonts/Bitter-TTF" \
-  "${OUT}/shared/fonts/Literata-TTF" \
-  "${OUT}/shared/fonts/SourceSerif4-TTF" \
-  "${OUT}/shared/fonts/Lexend-TTF" \
-  "${OUT}/shared/dictionaries/WordNet-English" \
-  "${OUT}/binaries" \
+  "${STAGE}/shared/extension/bin" \
+  "${STAGE}/shared/extension/books" \
+  "${STAGE}/shared/extension/sleep" \
+  "${STAGE}/shared/fonts/Bitter-TTF" \
+  "${STAGE}/shared/fonts/Literata-TTF" \
+  "${STAGE}/shared/fonts/SourceSerif4-TTF" \
+  "${STAGE}/shared/fonts/Lexend-TTF" \
+  "${STAGE}/shared/dictionaries/WordNet-English" \
+  "${STAGE}/binaries" \
   "${OUT}/ota" \
   "${OUT}/jailbreak" \
   "${OUT}/bundles" \
   "$JB_CACHE"
 
-# 3. Copy runtime extension files, fonts, sleep artwork, dictionary, and binaries
+# 3. Stage runtime extension files, fonts, sleep artwork, dictionary, and binaries
 cp -f \
   "${ROOT}/kual-extension/crosspoint/config.xml" \
   "${ROOT}/kual-extension/crosspoint/menu.json" \
-  "${OUT}/shared/extension/"
+  "${STAGE}/shared/extension/"
 
 cp -f \
   "${ROOT}/kual-extension/crosspoint/bin/launch.sh" \
   "${ROOT}/kual-extension/crosspoint/bin/native-boot.sh" \
   "${ROOT}/kual-extension/crosspoint/bin/autostart-ctl.sh" \
-  "${OUT}/shared/extension/bin/"
+  "${STAGE}/shared/extension/bin/"
 
 if [ ! -f "${ROOT}/kual-extension/crosspoint/books/Welcome to CinderOS.epub" ]; then
   python3 "${ROOT}/scripts/build-welcome-epub.py"
 fi
 cp -f "${ROOT}/kual-extension/crosspoint/books/Welcome to CinderOS.epub" \
-  "${OUT}/shared/extension/books/Welcome to CinderOS.epub"
+  "${STAGE}/shared/extension/books/Welcome to CinderOS.epub"
 
 cp -f "${ROOT}/kual-extension/crosspoint/sleep/"*.bmp \
-  "${OUT}/shared/extension/sleep/"
+  "${STAGE}/shared/extension/sleep/"
 
 for ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
   cp -f "${ROOT}/kual-extension/crosspoint/fonts/${ff}/"*.ttf \
-    "${OUT}/shared/fonts/${ff}/"
+    "${STAGE}/shared/fonts/${ff}/"
 done
 
 cp -f "${ROOT}/kual-extension/crosspoint/dictionaries/WordNet-English/"* \
-  "${OUT}/shared/dictionaries/WordNet-English/"
+  "${STAGE}/shared/dictionaries/WordNet-English/"
 
-cp -f "${ROOT}/build/crosspoint-kindle3" "${OUT}/binaries/crosspoint-kindle3"
-cp -f "${ROOT}/build/crosspoint-kindledx" "${OUT}/binaries/crosspoint-kindledx"
+cp -f "${ROOT}/build/crosspoint-kindle3" "${STAGE}/binaries/crosspoint-kindle3"
+cp -f "${ROOT}/build/crosspoint-kindledx" "${STAGE}/binaries/crosspoint-kindledx"
 
 # Emit MD5 files read by on-device ota-install.sh precheck rail
-(cd "${OUT}/binaries" && md5sum crosspoint-kindle3 > crosspoint-kindle3.md5)
-(cd "${OUT}/binaries" && md5sum crosspoint-kindledx > crosspoint-kindledx.md5)
+(cd "${STAGE}/binaries" && md5sum crosspoint-kindle3 > crosspoint-kindle3.md5)
+(cd "${STAGE}/binaries" && md5sum crosspoint-kindledx > crosspoint-kindledx.md5)
 
-# 4. Build & sign CinderOS OTA v1 install & uninstall .bin packages via KindleTool
-mkdir -p "${STAGE}/install" "${STAGE}/uninstall" "${STAGE}/full-uninstall"
-cp -f "${ROOT}/kual-extension/crosspoint/bin/ota-install.sh" "${STAGE}/install/run.sh"
+# 4. Build & sign CinderOS OTA v1 uninstall .bin packages via KindleTool
+mkdir -p "${STAGE}/uninstall" "${STAGE}/full-uninstall"
 cp -f "${ROOT}/kual-extension/crosspoint/bin/ota-uninstall.sh" "${STAGE}/uninstall/run.sh"
 {
   echo '#!/bin/sh'
   echo '_cinder_remove_ext=1'
   tail -n +2 "${ROOT}/kual-extension/crosspoint/bin/ota-uninstall.sh"
 } > "${STAGE}/full-uninstall/run.sh"
-chmod 755 "${STAGE}/install/run.sh" "${STAGE}/uninstall/run.sh" "${STAGE}/full-uninstall/run.sh"
+chmod 755 "${STAGE}/uninstall/run.sh" "${STAGE}/full-uninstall/run.sh"
 
-echo "Signing CinderOS OTA v1 install/uninstall packages..."
+echo "Signing CinderOS OTA v1 uninstall packages..."
 for dev in k3w k3g k3gb dxg; do
-  inst_bin="${OUT}/ota/Update_cinderos_${dev}_install.bin"
   uninst_bin="${OUT}/ota/Update_cinderos_${dev}_uninstall.bin"
   full_uninst_bin="${OUT}/ota/Update_cinderos_${dev}_full_uninstall.bin"
 
-  "$KT" create ota -d "$dev" -b FC02 -s 0 -t max -C "${STAGE}/install" "$inst_bin"
   "$KT" create ota -d "$dev" -b FC02 -s 0 -t max -C "${STAGE}/uninstall" "$uninst_bin"
   "$KT" create ota -d "$dev" -b FC02 -s 0 -t max -C "${STAGE}/full-uninstall" "$full_uninst_bin"
 
   # Verify generated OTA headers immediately
-  "$KT" convert -i "$inst_bin" >/dev/null
   "$KT" convert -i "$uninst_bin" >/dev/null
   "$KT" convert -i "$full_uninst_bin" >/dev/null
 done
@@ -163,20 +161,20 @@ build_allinone_tar() {
     "${tstage}/fonts/Lexend-TTF" \
     "${tstage}/dictionaries/WordNet-English"
 
-  cp -f "${OUT}/shared/extension/config.xml" "${OUT}/shared/extension/menu.json" "${tstage}/extensions/crosspoint/"
-  cp -f "${OUT}/shared/extension/bin/"*.sh "${tstage}/extensions/crosspoint/bin/"
-  cp -f "${OUT}/shared/extension/books/Welcome to CinderOS.epub" "${tstage}/extensions/crosspoint/books/"
+  cp -f "${STAGE}/shared/extension/config.xml" "${STAGE}/shared/extension/menu.json" "${tstage}/extensions/crosspoint/"
+  cp -f "${STAGE}/shared/extension/bin/"*.sh "${tstage}/extensions/crosspoint/bin/"
+  cp -f "${STAGE}/shared/extension/books/Welcome to CinderOS.epub" "${tstage}/extensions/crosspoint/books/"
   if [ "$bin_name" = "crosspoint-kindledx" ]; then
-    cp -f "${OUT}/shared/extension/sleep/cinder-default-dxg.bmp" "${tstage}/extensions/crosspoint/sleep/"
+    cp -f "${STAGE}/shared/extension/sleep/cinder-default-dxg.bmp" "${tstage}/extensions/crosspoint/sleep/"
   else
-    cp -f "${OUT}/shared/extension/sleep/cinder-default-k3.bmp" "${tstage}/extensions/crosspoint/sleep/"
+    cp -f "${STAGE}/shared/extension/sleep/cinder-default-k3.bmp" "${tstage}/extensions/crosspoint/sleep/"
   fi
-  cp -f "${OUT}/binaries/${bin_name}" "${tstage}/extensions/crosspoint/bin/${bin_name}"
-  cp -f "${OUT}/binaries/${bin_name}.md5" "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
+  cp -f "${STAGE}/binaries/${bin_name}" "${tstage}/extensions/crosspoint/bin/${bin_name}"
+  cp -f "${STAGE}/binaries/${bin_name}.md5" "${tstage}/extensions/crosspoint/bin/cinder-payload.md5"
   for ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
-    cp -f "${OUT}/shared/fonts/${ff}/"*.ttf "${tstage}/fonts/${ff}/"
+    cp -f "${STAGE}/shared/fonts/${ff}/"*.ttf "${tstage}/fonts/${ff}/"
   done
-  cp -f "${OUT}/shared/dictionaries/WordNet-English/"* "${tstage}/dictionaries/WordNet-English/"
+  cp -f "${STAGE}/shared/dictionaries/WordNet-English/"* "${tstage}/dictionaries/WordNet-English/"
 
   # BusyBox 1.7.2 compatible ustar tar.gz with root:root ownership
   tar --format=ustar --owner=0 --group=0 -czf "$out_tgz" -C "$tstage" extensions fonts dictionaries

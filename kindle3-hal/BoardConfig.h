@@ -3,8 +3,8 @@
 #include <cstdint>
 
 // BoardConfig for the Kindle Keyboard (3rd Generation, codename "Luigi") port
-// of CrossPoint Reader. Keeps full compatibility with the FreeInk SDK surface
-// expected by CrossPoint firmware sources.
+// of CinderOS. Keeps full compatibility with the FreeInk SDK surface
+// expected by CinderOS firmware sources.
 
 #define FREEINK_LOG_TRANSPORT_HWCDC 0
 #define FREEINK_LOG_TRANSPORT_ROM_PRINTF 1
@@ -129,7 +129,7 @@ struct BoardProfile {
 };
 
 // Kindle Keyboard (3rd Gen): 6.0" 600x800 Pearl E-Ink panel (~167 ppi).
-// CrossPoint's internal framebuffer uses landscape orientation (800x600),
+// CinderOS's internal framebuffer uses landscape orientation (800x600),
 // which HalDisplay rotates 90 deg CW into Kindle's 600x800 /dev/fb0.
 inline constexpr BoardProfile KINDLE_KEYBOARD_3 = {
     .board = Board::KindleKeyboard3,

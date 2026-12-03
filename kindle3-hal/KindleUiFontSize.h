@@ -84,7 +84,7 @@ inline void setSize(uint8_t pt) {
   }
 }
 
-// Compute the target point size for each of CrossPoint's 3 UI font slots:
+// Compute the target point size for each of CinderOS's 3 UI font slots:
 //   slot 0 = SMALL_FONT_ID (default 8pt)
 //   slot 1 = UI_10_FONT_ID (default 10pt)
 //   slot 2 = UI_12_FONT_ID (default 12pt)

@@ -1,12 +1,12 @@
-# CrossPoint Reader — All-in-One Web Installer Plan
+# CinderOS — All-in-One Web Installer Plan
 
-A zero-download, statically hosted **Chrome / Edge Web Installer** (published via **GitHub Pages** on `skuthus/crosspoint-kindle`, with local `make serve-installer` for development) that turns installing CrossPoint Reader on a Kindle into a single-step flow — starting with **Kindle Keyboard 3** (`k3w` / `k3g` / `k3gb`) and architected via a pluggable device registry so **Kindle Voyage** and future models use the exact same one-click experience.
+A zero-download, statically hosted **Chrome / Edge Web Installer** (published via **GitHub Pages** on `skuthus/cinderos`, with local `make serve-installer` for development) that turns installing CinderOS on a Kindle into a single-step flow — starting with **Kindle Keyboard 3** (`k3w` / `k3g` / `k3gb`) and architected via a pluggable device registry so **Kindle Voyage** and future models use the exact same one-click experience.
 
 ---
 
 ## Core Design Principles
 
-1. **Single-Step User Flow:** Plug Kindle into USB → open Web Installer in Chrome/Edge → click **Connect Kindle** → automated **Software Precheck Rail** passes → click **Install CrossPoint** → eject & tap **Update Your Kindle** → Kindle reboots straight into CrossPoint Reader.
+1. **Single-Step User Flow:** Plug Kindle into USB → open Web Installer in Chrome/Edge → click **Connect Kindle** → automated **Software Precheck Rail** passes → click **Install CinderOS** → eject & tap **Update Your Kindle** → Kindle reboots straight into CinderOS.
 2. **Zero-Question Opinionated Defaults:** No setup wizards or post-install terminal steps. Installs with:
    - **Native Early Parallel Boot (`S01crosspoint-early`)** enabled (~15 s cold boot from power-off)
    - **Wi-Fi Off / Airplane Mode** by default (toggleable in Settings)
@@ -26,8 +26,8 @@ A zero-download, statically hosted **Chrome / Edge Web Installer** (published vi
 On a **stock (unjailbroken) Kindle 3**, Amazon's OTA updater (`otaup`) only accepts packages signed with Amazon's key until the MobileRead developer public key (`/etc/uks/pubdevkey01.pem`) is installed.
 
 - **Already Jailbroken K3 (detected automatically via `linkjail/`, `extensions/`, `MKK`, etc.):**
-  - Web Installer writes `/extensions/crosspoint/*`, starter fonts, default settings, and a signed `Update_crosspoint_k3*_install.bin` (built with `KindleTool`).
-  - User ejects and taps **Menu → Settings → Menu → Update Your Kindle** → installs Native Parallel Boot and reboots straight into CrossPoint.
+  - Web Installer writes `/extensions/crosspoint/*`, starter fonts, default settings, and a signed `Update_cinderos_k3*_install.bin` (built with `KindleTool`).
+  - User ejects and taps **Menu → Settings → Menu → Update Your Kindle** → installs Native Parallel Boot and reboots straight into CinderOS.
 - **Stock / Unjailbroken K3:**
   - **First task in Phase 1:** Verify whether a **single-pass stock K3 `.bin`** (combining the K3 jailbreak key install + our `autostart-ctl.sh enable-native` hook) works safely across FW 3.0–3.4.3.
   - If single-pass works safely: **1 USB plug-in, 1 Update Your Kindle** even from 100% stock!
@@ -65,11 +65,11 @@ scripts/
 ### Phase 1 — Stock Single-Pass Verification & On-Device Signed OTA `.bin` (Kindle 3)
 1. **Verify single-pass stock K3 feasibility** (inspect how K3's `otaup` handles the stock K3 jailbreak across FW 3.0–3.4.3 and whether a single `.bin` can both install `/etc/uks/pubdevkey01.pem` and invoke `autostart-ctl.sh enable-native`).
 2. Add `scripts/build-kindletool.sh` and `scripts/build-installer-payloads.sh` (plus `make installer` target).
-3. Create `kual-extension/crosspoint/bin/ota-install.sh` packaged into `Update_crosspoint_k3w_install.bin`, `Update_crosspoint_k3g_install.bin`, and `Update_crosspoint_k3gb_install.bin`:
+3. Create `kual-extension/crosspoint/bin/ota-install.sh` packaged into `Update_cinderos_k3w_install.bin`, `Update_cinderos_k3g_install.bin`, and `Update_cinderos_k3gb_install.bin`:
    - Runs the **on-device precheck rail** (board ID, `crosspoint-kindle3` checksum, `/etc/init.d/framework` check).
    - Applies opinionated defaults (`wifi_enabled.txt = 0`, `native_boot` flag).
    - Calls `autostart-ctl.sh enable-native` (installs `S01crosspoint-early` + `S95framework` wrapper safely without modifying `/etc/init.d/framework`).
-   - Displays clear `eips` progress messages and reboots cleanly straight into CrossPoint Reader.
+   - Displays clear `eips` progress messages and reboots cleanly straight into CinderOS.
 
 ### Phase 2 — Web Installer Core & Software Precheck Rail
 1. Build `installer/` static web app (`index.html`, `styles.css`, `app.js`, `fs-client.js`, `adapters/registry.js`, `adapters/kindle3.js`, `devices.json`).
@@ -79,10 +79,10 @@ scripts/
    - Model & firmware detection (`system/version.txt`, variant `B008`/`B006`/`B00A` with upfront inline selector only if unreadable from USB)
    - Jailbreak state detection (jailbroken vs. stock)
    - Root cleanliness & writeability check (auto-cleans stale `update.bin.tmp.partial`)
-   - Existing CrossPoint detection (fresh install vs. non-destructive upgrade preserving books & progress)
-3. Implement single-click **Install CrossPoint** with WebCrypto SHA-256 verification, live progress bar, and visual eject + **Update Your Kindle** completion instructions.
+   - Existing CinderOS detection (fresh install vs. non-destructive upgrade preserving books & progress)
+3. Implement single-click **Install CinderOS** with WebCrypto SHA-256 verification, live progress bar, and visual eject + **Update Your Kindle** completion instructions.
 
 ### Phase 3 — Local Testing, Real K3 Hardware Verification & GitHub Pages CI
 1. Add `make serve-installer` and test end-to-end in Chrome against real **Kindle Keyboard 3 (`B008`)** via USB.
-2. Verify automated mock-volume precheck tests (stock K3, jailbroken K3, non-Kindle folder, stale `.partial` root) and real-hardware **Update Your Kindle** → ~15 s reboot straight into CrossPoint.
+2. Verify automated mock-volume precheck tests (stock K3, jailbroken K3, non-Kindle folder, stale `.partial` root) and real-hardware **Update Your Kindle** → ~15 s reboot straight into CinderOS.
 3. Add `.github/workflows/deploy-installer.yml` to publish the static web installer + signed payloads to **GitHub Pages**.

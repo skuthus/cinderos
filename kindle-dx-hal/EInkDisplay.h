@@ -23,7 +23,7 @@
 class EInkDisplay {
  public:
   // Kindle DX / DX Graphite: 824x1200 portrait Pearl E-Ink panel (150 PPI).
-  // Represented as 1200x824 landscape internal panel buffer in CrossPoint.
+  // Represented as 1200x824 landscape internal panel buffer in CinderOS.
   static constexpr uint16_t DISPLAY_WIDTH = 1200;
   static constexpr uint16_t DISPLAY_HEIGHT = 824;
 

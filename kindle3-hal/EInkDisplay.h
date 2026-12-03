@@ -23,7 +23,7 @@
 class EInkDisplay {
  public:
   // Kindle Keyboard 3: 600x800 portrait Pearl E-Ink panel
-  // Represented as 800x600 landscape internal panel buffer in CrossPoint.
+  // Represented as 800x600 landscape internal panel buffer in CinderOS.
   static constexpr uint16_t DISPLAY_WIDTH = 800;
   static constexpr uint16_t DISPLAY_HEIGHT = 600;
 

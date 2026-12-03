@@ -3,7 +3,7 @@
 #include <cstdint>
 
 // BoardConfig for the Amazon Kindle DX / DX Graphite ("Nell" / "Mario", B004/B005/B009)
-// port of CrossPoint Reader (9.7" 824x1200 @ 150 PPI 4bpp Pearl/Vizplex E-Ink panel).
+// port of CinderOS (9.7" 824x1200 @ 150 PPI 4bpp Pearl/Vizplex E-Ink panel).
 
 #define FREEINK_LOG_TRANSPORT_HWCDC 0
 #define FREEINK_LOG_TRANSPORT_ROM_PRINTF 1
@@ -131,7 +131,7 @@ struct BoardProfile {
 };
 
 // Kindle DX / DX Graphite: 9.7" 824x1200 portrait Pearl/Vizplex E-Ink panel (~150 ppi).
-// CrossPoint's internal framebuffer uses landscape orientation (1200x824),
+// CinderOS's internal framebuffer uses landscape orientation (1200x824),
 // which HalDisplay rotates 90 deg CW into Kindle DX's 824x1200 4bpp /dev/fb0.
 inline constexpr BoardProfile KINDLE_DX = {
     .board = Board::KindleDX,

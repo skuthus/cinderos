@@ -1,4 +1,4 @@
-# CrossPoint Reader port for Amazon Kindle Keyboard 3 ("Luigi"), Kindle DX ("Nell"/"Mario"), & Kindle Voyage ("Icewine"/"Wario")
+# CinderOS build system for Amazon Kindle Keyboard 3 ("Luigi"), Kindle DX ("Nell"/"Mario"), & Kindle Voyage ("Icewine"/"Wario")
 #
 # Targets:
 #   make kindle3         -> build/crosspoint-kindle3       (static ARMv5TE+VFPv2 ELF binary for Kindle Keyboard 3, 600x800)

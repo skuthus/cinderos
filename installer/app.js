@@ -2,7 +2,21 @@
 // Works on Linux, macOS, and Windows in any modern browser.
 // Generates SHA-256 verified single-file OTA .bin packages tailored to each Kindle model.
 
-import { formatBytes, sha256Hex } from './fs-client.js';
+async function sha256Hex(buffer) {
+  const hashBuf = await crypto.subtle.digest('SHA-256', buffer);
+  const bytes = new Uint8Array(hashBuf);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 const state = {
   step: 1,

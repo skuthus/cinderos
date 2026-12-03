@@ -1,11 +1,11 @@
 {
   "items": [
     {
-      "name": "CrossPoint Reader",
+      "name": "CinderOS",
       "priority": 1,
       "items": [
         {
-          "name": "Start CrossPoint Reader",
+          "name": "Start CinderOS",
           "priority": 1,
           "action": "./bin/launch.sh",
           "exitmenu": false,
@@ -13,7 +13,7 @@
           "status": false
         },
         {
-          "name": "Start CrossPoint (No Framework)",
+          "name": "Start CinderOS (No Framework)",
           "priority": 2,
           "action": "./bin/launch.sh",
           "params": "--framework-stop",
@@ -22,7 +22,7 @@
           "status": false
         },
         {
-          "name": "Start CrossPoint (Debug Log)",
+          "name": "Start CinderOS (Debug Log)",
           "priority": 3,
           "action": "./bin/launch.sh",
           "params": "--debug",
@@ -49,7 +49,7 @@
           "status": false
         },
         {
-          "name": "Start CrossPoint (Inverted Polarity)",
+          "name": "Start CinderOS (Inverted Polarity)",
           "priority": 6,
           "action": "./bin/launch.sh",
           "params": "--normal-polarity",

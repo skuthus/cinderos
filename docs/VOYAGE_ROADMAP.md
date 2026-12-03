@@ -1,6 +1,6 @@
 # Kindle Voyage — Planned Feature Roadmap
 
-Follow-up enhancements queued for future work on the Amazon Kindle Voyage (`icewine` / `wario`, 1072×1448 @ 300 PPI) port of CrossPoint Reader:
+Follow-up enhancements queued for future work on the Amazon Kindle Voyage (`icewine` / `wario`, 1072×1448 @ 300 PPI) port of CinderOS:
 
 ---
 
@@ -21,5 +21,5 @@ Follow-up enhancements queued for future work on the Amazon Kindle Voyage (`icew
 - **Goal:** Track Euclidean distance change between two simultaneous touch points in `HalGPIO_voyage.cpp` (distinguishing pinch-in / pinch-out from a stationary 2-finger full-screen refresh tap) to step `SETTINGS.fontPointSize` down/up on the fly while reading.
 
 ## 5. Offline Dictionaries
-- **Support:** CrossPoint already supports offline dictionaries in `/mnt/us/dictionaries/`.
-- **Goal:** Verify CrossPoint's dictionary format/lookup flow on Kindle Voyage, install a clean offline English dictionary (e.g., WordNet / Wiktionary) into `/mnt/us/dictionaries/`, and verify long-press word lookup renders cleanly at 300 PPI.
+- **Support:** CinderOS already supports offline dictionaries in `/mnt/us/dictionaries/`.
+- **Goal:** Verify CinderOS's dictionary format/lookup flow on Kindle Voyage, install a clean offline English dictionary (e.g., WordNet / Wiktionary) into `/mnt/us/dictionaries/`, and verify long-press word lookup renders cleanly at 300 PPI.

@@ -1,11 +1,11 @@
 {
   "items": [
     {
-      "name": "CrossPoint Reader",
+      "name": "CinderOS",
       "priority": 1,
       "items": [
         {
-          "name": "Launch CrossPoint",
+          "name": "Launch CinderOS",
           "priority": 1,
           "action": "./bin/launch.sh",
           "params": "",
@@ -13,7 +13,7 @@
           "status": false
         },
         {
-          "name": "Launch CrossPoint (Debug Log)",
+          "name": "Launch CinderOS (Debug Log)",
           "priority": 2,
           "action": "./bin/launch.sh",
           "params": "--debug",

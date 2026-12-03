@@ -1,13 +1,13 @@
 #!/bin/sh
-# Enable or disable CrossPoint Reader Native Boot & Early Parallel Boot on Kindle Keyboard 3.
-# Run from KUAL -> CrossPoint Reader, or from CrossPoint Settings -> General -> Parallel Boot.
+# Enable or disable CinderOS Native Boot & Early Parallel Boot on Kindle Keyboard 3.
+# Run from KUAL -> CinderOS, or from CinderOS Settings -> General -> Parallel Boot.
 #
 # Design principles:
 #   - NEVER modifies /etc/init.d/framework or disables any stock /etc/rc5.d/ service
 #     (so powerd sleep and volumd USB remain 100% stock & rock-solid).
 #   - Native Boot swaps /etc/rc5.d/S<NN>framework -> /etc/init.d/crosspoint-boot.
 #   - Early Parallel Boot adds /etc/rc5.d/S01crosspoint-early -> /etc/init.d/crosspoint-early
-#     so CrossPoint launches at the very start of rc5.d (~15-18s earlier) while 100% stock
+#     so CinderOS launches at the very start of rc5.d (~15-18s earlier) while 100% stock
 #     S02..S94 services (dbus, powerd, cmd, volumd) finish booting quietly in the background.
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -56,7 +56,7 @@ detect_framework_link() {
 install_wrapper_script() {
   cat > "$WRAPPER_SCRIPT" << 'EOF'
 #!/bin/sh
-# Native boot wrapper for CrossPoint Reader on Kindle Keyboard 3.
+# Native boot wrapper for CinderOS on Kindle Keyboard 3.
 # Replaces /etc/rc5.d/S<NN>framework symlink; /etc/init.d/framework stays untouched.
 case "$1" in
   start)
@@ -66,7 +66,7 @@ case "$1" in
        && { [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindledx ] || [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; }; then
       # Signal early-boot launch.sh that stock rc5.d (dbus, powerd, cmd, volumd) is ready
       touch /var/tmp/crosspoint-rc5-ready 2>/dev/null || true
-      # If S01crosspoint-early already launched CrossPoint, avoid touching einkfb/progressbar
+      # If S01crosspoint-early already launched CinderOS, avoid touching einkfb/progressbar
       _pid="$(cat /var/tmp/crosspoint.pid 2>/dev/null || true)"
       if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
         exit 0
@@ -92,16 +92,16 @@ EOF
 install_early_script() {
   cat > "$EARLY_SCRIPT" << 'EOF'
 #!/bin/sh
-# Early Parallel Boot hook for CrossPoint Reader on Kindle Keyboard 3.
+# Early Parallel Boot hook for CinderOS on Kindle Keyboard 3.
 # Runs at /etc/rc5.d/S01crosspoint-early right after rcS.d mounts /mnt/us & /dev/fb0,
-# launching CrossPoint in parallel while 100% stock rc5.d services boot in the background.
+# launching CinderOS in parallel while 100% stock rc5.d services boot in the background.
 case "$1" in
   start)
     if [ -f /mnt/us/extensions/crosspoint/native_boot ] \
        && [ ! -f /mnt/us/extensions/crosspoint/disable_autostart ] \
        && [ -f /mnt/us/extensions/crosspoint/bin/native-boot.sh ] \
        && { [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindledx ] || [ -f /mnt/us/extensions/crosspoint/bin/crosspoint-kindle3 ]; }; then
-      # Suppress Kindle boot progressbar immediately so S02..S98 never paint over CrossPoint
+      # Suppress Kindle boot progressbar immediately so S02..S98 never paint over CinderOS
       [ -f /etc/rc.d/functions ] && . /etc/rc.d/functions
       platform_startup_end >/dev/null 2>&1 || true
       [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
@@ -139,7 +139,7 @@ case "$1" in
       exit 1
     fi
     if [ ! -f "$EXTDIR/bin/native-boot.sh" ] || { [ ! -f "$EXTDIR/bin/crosspoint-kindledx" ] && [ ! -f "$EXTDIR/bin/crosspoint-kindle3" ]; }; then
-      show_msg "Error: CrossPoint files missing"
+      show_msg "Error: CinderOS files missing"
       exit 1
     fi
 
@@ -168,7 +168,7 @@ case "$1" in
     rm -f "$EXTDIR/disable_autostart" "$EXTDIR/autostart"
     touch "$EXTDIR/native_boot"
     sync
-    show_msg "CrossPoint Native + Parallel Boot: ENABLED"
+    show_msg "CinderOS Native + Parallel Boot: ENABLED"
     ;;
 
   enable-early)

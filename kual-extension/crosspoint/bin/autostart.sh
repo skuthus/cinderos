@@ -1,11 +1,11 @@
 #!/bin/sh
-# Safe background auto-start script for CrossPoint Reader on Kindle Keyboard 3.
+# Safe background auto-start script for CinderOS on Kindle Keyboard 3.
 # Invoked by /etc/init.d/crosspoint (via /etc/rc5.d/S99crosspoint).
 #
 # Escape hatches (guaranteed unbrickable):
 #   1. Remove /mnt/us/extensions/crosspoint/autostart  OR
 #   2. Create /mnt/us/extensions/crosspoint/disable_autostart  OR
-#   3. Tap Alt+Q / Sym+Back / Shift+Back inside CrossPoint to return to stock Kindle OS.
+#   3. Tap Alt+Q / Sym+Back / Shift+Back inside CinderOS to return to stock Kindle OS.
 
 EXTDIR="/mnt/us/extensions/crosspoint"
 
@@ -28,6 +28,6 @@ done
 # Brief settle so powerd/lipc and S95framework finish initializing
 sleep 2
 
-# Launch CrossPoint immediately with Amazon's framework stopped (fast boot, max RAM,
-# real powerd suspend-to-RAM; exiting CrossPoint restarts Kindle OS cleanly).
+# Launch CinderOS immediately with Amazon's framework stopped (fast boot, max RAM,
+# real powerd suspend-to-RAM; exiting CinderOS restarts Kindle OS cleanly).
 exec /bin/sh "$EXTDIR/bin/launch.sh" --framework-stop --boot

@@ -75,7 +75,7 @@ struct EinkFbDevice {
 EinkFbDevice fbDev;
 
 // Dedicated 1-slot worker thread for blocking FBIO_EINK_UPDATE_DISPLAY_AREA ioctls.
-// Lets CrossPoint save progress.bin, run chapter prewarm, and poll page-turn buttons
+// Lets CinderOS save progress.bin, run chapter prewarm, and poll page-turn buttons
 // in parallel while the Broadsheet controller drives the e-ink glass (~400-500 ms).
 struct AsyncRefreshWorker {
   std::mutex mtx;
@@ -227,7 +227,7 @@ void copyPlane(std::array<uint8_t, HalDisplay::BUFFER_SIZE> &dst, const uint8_t 
 }
 
 // Fast L1-cache-tiled B/W blitter into cached 4bpp RAM buffer.
-// CrossPoint stores Portrait rotated 90 deg CCW (phyX = fbY, phyY = (W - 1) - fbX).
+// CinderOS stores Portrait rotated 90 deg CCW (phyX = fbY, phyY = (W - 1) - fbX).
 // Tiling byteCol in 4-byte chunks (32 output rows = ~13 KB on DX / ~9.6 KB on K3)
 // keeps every vertical write 100% inside ARM1136's 16 KB L1 D-cache.
 void packBwToFb4(const uint8_t *fb, bool invert, uint8_t *dstBase, int stride, int maxX, int copyH) {

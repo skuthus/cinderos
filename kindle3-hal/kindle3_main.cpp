@@ -215,7 +215,7 @@ bool containsCaseInsensitive(const std::string &haystack, const char *needle) {
 }
 
 // Instant In-RAM Suspend/Resume (~0.4s wake, zero process restart):
-// Keeps CrossPoint, loaded RAM fonts, open EPUB, and the 4-slot page cache hot in RAM
+// Keeps CinderOS, loaded RAM fonts, open EPUB, and the 4-slot page cache hot in RAM
 // while powerd puts the Kindle 3 into real micro-watt hardware suspend-to-RAM.
 // Falls back to exit-42 enterDeepSleep() if lipc/powerd is unavailable (e.g. QEMU).
 bool performInRamSleep() {

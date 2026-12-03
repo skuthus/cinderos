@@ -1,11 +1,11 @@
 #!/bin/sh
-# CrossPoint Reader launcher for Amazon Kindle Keyboard (3rd Generation)
+# CinderOS launcher for Amazon Kindle Keyboard (3rd Generation)
 # Supports:
 #   - KUAL launch (pauses cvm or stops framework with --framework-stop)
 #   - True Native Boot (--native-boot: framework never started; starts stock OS on exit)
 #   - Real hardware suspend-to-RAM via Kindle 3 powerd (exit code 42)
 #     triggered by BOTH physical Power slider (goingToScreenSaver -> SIGUSR1)
-#     and CrossPoint Menu hold / auto-sleep
+#     and CinderOS Menu hold / auto-sleep
 #   - Direct USB Drive Mode via volumd (Alt+U -> exit code 43)
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -89,7 +89,7 @@ logmsg() {
 }
 
 if [ ! -f "$BIN" ]; then
-  echo "CrossPoint binary not found: $BIN" >&2
+  echo "CinderOS binary not found: $BIN" >&2
   rm -f "$PIDFILE" /var/tmp/crosspoint-launch.sh 2>/dev/null || true
   if [ "$NATIVE_BOOT" -eq 1 ] && [ -x /etc/init.d/framework ]; then
     cd / && /etc/init.d/framework start </dev/null >/dev/null 2>&1 || true
@@ -250,7 +250,7 @@ apply_saved_wifi_pref() {
   fi
   export CROSSPOINT_K3_RADIO_APPLIED=1
   if has_cmd lipc-set-prop && [ "$_want_wifi" -eq 0 ]; then
-    # Run in background so D-Bus never stalls CrossPoint startup; com.lab126.cmd
+    # Run in background so D-Bus never stalls CinderOS startup; com.lab126.cmd
     # wirelessEnable=0 disables Wi-Fi (and 3G WAN if present) in a single clean call.
     (
       lipc-set-prop -i com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1 || true
@@ -314,7 +314,7 @@ start_sleep_watcher() {
   _target_pid="$1"
   rm -f "$LWE_PIDFILE"
   # Physical Power slider on Kindle 3 is a PMIC event handled by powerd (not evdev).
-  # Listen for powerd's goingToScreenSaver event and signal CrossPoint (SIGUSR1) so it
+  # Listen for powerd's goingToScreenSaver event and signal CinderOS (SIGUSR1) so it
   # draws its book-cover sleep screen and exits with code 42 into real hardware suspend.
   # Retry loop handles early Slim Boot launches where powerd/dbus may still be settling.
   if has_cmd lipc-wait-event; then
@@ -338,12 +338,12 @@ start_sleep_watcher() {
           sleep 1
           continue
         fi
-        logmsg "powerd goingToScreenSaver detected; signaling CrossPoint pid=$_target_pid"
+        logmsg "powerd goingToScreenSaver detected; signaling CinderOS pid=$_target_pid"
         if has_cmd lipc-set-prop; then
           lipc-set-prop -i com.lab126.powerd deferSuspend 8 >/dev/null 2>&1 || true
         fi
         kill -USR1 "$_target_pid" 2>/dev/null || true
-        # CrossPoint stays alive in RAM across suspend-to-RAM; wait for wake before
+        # CinderOS stays alive in RAM across suspend-to-RAM; wait for wake before
         # re-arming goingToScreenSaver so subsequent Power slider flicks work seamlessly!
         lipc-wait-event com.lab126.powerd outOfScreenSaver </dev/null >/dev/null 2>&1 &
         _lwepid=$!
@@ -443,7 +443,7 @@ fi
 
 # Keep powerd screensaver enabled (preventScreenSaver=0) so flicking the physical
 # Power slider fires goingToScreenSaver immediately (our sleep watcher catches it
-# and signals CrossPoint via SIGUSR1 to draw the book cover before suspend-to-RAM).
+# and signals CinderOS via SIGUSR1 to draw the book cover before suspend-to-RAM).
 if has_cmd lipc-set-prop && pidof powerd >/dev/null 2>&1; then
   lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
   SCREENSAVER_HELD=0
@@ -465,7 +465,7 @@ if [ "$NATIVE_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Pause volumd so plugging in USB does not unmount /mnt/us while CrossPoint is open
+# Pause volumd so plugging in USB does not unmount /mnt/us while CinderOS is open
 if pidof volumd >/dev/null 2>&1; then
   killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1 && touch "$VOLUMD_FLAG" 2>/dev/null || true
 fi
@@ -473,7 +473,7 @@ fi
 if [ "$EARLY_BOOT" -eq 1 ]; then
   # Boost CPU & Broadsheet immediately on early boot (re-applied after S98governor too)
   boost_cpu_governor
-  # Early Parallel Boot: CrossPoint is launching at S01 while stock S02..S94 boot in
+  # Early Parallel Boot: CinderOS is launching at S01 while stock S02..S94 boot in
   # the background. Wait for S95framework (RC5_READY_FLAG) + S98governor in a background
   # subshell, then apply powerd wakeUp, Wi-Fi default-off, crond/volumd pause, and tuned ondemand.
   export CROSSPOINT_K3_RADIO_APPLIED=1
@@ -504,7 +504,7 @@ fi
 
 cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
 
-# Enter real Kindle 3 hardware suspend-to-RAM via powerd, preserving CrossPoint's
+# Enter real Kindle 3 hardware suspend-to-RAM via powerd, preserving CinderOS's
 # rendered book-cover sleep screen on /dev/fb0, and block until hardware wake.
 do_hardware_sleep() {
   restore_cpu_governor
@@ -561,7 +561,7 @@ do_hardware_sleep() {
 
 # Enter direct USB Drive Mode via volumd without starting Amazon's Java UI.
 # Releases all references to /mnt/us, signals volumd userstoreReadyToUnMount=1,
-# waits for safe ejection & remount, then returns to relaunch CrossPoint.
+# waits for safe ejection & remount, then returns to relaunch CinderOS.
 do_usb_drive_mode() {
   sync
   cd / || true
@@ -666,7 +666,7 @@ do_usb_drive_mode() {
     sleep 1
   fi
 
-  # Pause volumd again before returning to CrossPoint
+  # Pause volumd again before returning to CinderOS
   if pidof volumd >/dev/null 2>&1; then
     killall -STOP volumd 2>/dev/null && VOLUMD_STOPPED=1 && touch "$VOLUMD_FLAG" 2>/dev/null || true
   fi
@@ -689,7 +689,7 @@ do_usb_drive_mode() {
 # Main run / sleep-wake / USB / restart / reboot loop:
 #   exit 42 -> real hardware suspend-to-RAM via powerd, then relaunch straight back
 #   exit 43 -> direct USB Drive Mode via volumd, then relaunch straight back
-#   exit 44 -> restart CrossPoint cleanly
+#   exit 44 -> restart CinderOS cleanly
 #   exit 45 -> reboot Kindle cleanly
 #   exit 0  -> clean quit back to Kindle OS / KUAL
 #   other   -> crash/error -> exit cleanly back to Kindle OS (never bootloop!)
@@ -707,7 +707,7 @@ while true; do
   CP_PID=""
   stop_sleep_watcher
 
-  logmsg "crosspoint exited with rc=$RC"
+  logmsg "CinderOS exited with rc=$RC"
 
   if [ "$RC" -eq 42 ]; then
     do_hardware_sleep

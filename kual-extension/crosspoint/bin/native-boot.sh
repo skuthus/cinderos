@@ -1,5 +1,5 @@
 #!/bin/sh
-# True Native Boot handoff script for CrossPoint Reader on Kindle Keyboard 3.
+# True Native Boot handoff script for CinderOS on Kindle Keyboard 3.
 # Spawned in background by /etc/init.d/crosspoint-early (S01) or /etc/init.d/crosspoint-boot (S95)
 # so SysV init never blocks and Amazon's Java UI (cvm / framework) never starts.
 #
@@ -7,7 +7,7 @@
 #   - Missing native_boot flag, present disable_autostart flag, or missing binary
 #     -> transparently execs stock /etc/init.d/framework start (when invoked from S95)
 #   - Boot-loop guard (/var/tmp/crosspoint-boot-attempts) prevents retry loops
-#   - Exiting CrossPoint (Alt+Q / Sym+Back / Shift+Back) or any crash starts
+#   - Exiting CinderOS (Alt+Q / Sym+Back / Shift+Back) or any crash starts
 #     stock /etc/init.d/framework cleanly
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -66,7 +66,7 @@ if [ -f /etc/rc.d/functions ]; then
   . /etc/rc.d/functions
   # Clear RCS_FLAGS_SYSTEM_STARTUP in /proc/bd/rcs_flags (without calling mntroot_ro)
   # so BOTH update_boot_progress() and set_boot_progress() in /etc/rc.d/functions become
-  # silent no-ops for all remaining S02..S98 services (never painting over CrossPoint).
+  # silent no-ops for all remaining S02..S98 services (never painting over CinderOS).
   platform_startup_end >/dev/null 2>&1 || true
   [ -n "${FRAMEWORK_STARTED:-}" ] && echo 1 > "${FRAMEWORK_STARTED}" 2>/dev/null || true
   clear_progressbar >/dev/null 2>&1 || true
@@ -89,7 +89,7 @@ if [ "$EARLY" -eq 0 ]; then
   ) &
 fi
 
-# Step 5: Launch CrossPoint natively (never started framework; starts it on exit/crash)
+# Step 5: Launch CinderOS natively (never started framework; starts it on exit/crash)
 EARLY_FLAG=""
 [ "$EARLY" -eq 1 ] && EARLY_FLAG="--early"
 if [ -f "$EXTDIR/native_boot_debug" ]; then

@@ -1,0 +1,48 @@
+name: Device Compatibility Report
+description: Share install and hardware test results for B006, B00A, DXG 2.5.x, or other firmware versions
+labels: ["compatibility"]
+body:
+  - type: dropdown
+    id: device
+    attributes:
+      label: Kindle Model (Serial Prefix)
+      options:
+        - Kindle Keyboard 3 Wi-Fi (B008)
+        - Kindle Keyboard 3 3G US (B006)
+        - Kindle Keyboard 3 3G UK/EU (B00A)
+        - Kindle DX Graphite (B009) — FW 2.5.x
+        - Kindle DX Graphite (B009) — FW 3.2.1+
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Exact Firmware Version (from Settings)
+      placeholder: e.g., 3.4.3 or 2.5.8
+    validations:
+      required: true
+  - type: dropdown
+    id: install_result
+    attributes:
+      label: Installation Result
+      options:
+        - Installed & booted cleanly on first try
+        - Installed with minor issue (details below)
+        - Failed (details below)
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Verified Features
+      options:
+        - label: Parallel Boot (~15s cold boot into CinderOS)
+        - label: Page turns, D-pad, and QWERTY typing
+        - label: Power slider sleep & instant wake
+        - label: USB Drive Mode (Shift+U / Sym+U)
+        - label: On-device Restore Stock / Uninstall
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Any quirks, firmware notes, or feedback.

@@ -1,5 +1,5 @@
 // Real ISO/IEC 18004 QR Code encoder for CinderOS (Kindle 3, DXG, Voyage).
-// Implements the CrossPoint qrcode.h C interface (Versions 1..20, ECC Level L,
+// Implements the CinderOS qrcode.h C interface (Versions 1..20, ECC Level L,
 // UTF-8 Byte mode, Reed-Solomon GF(256), automatic version & optimal mask selection).
 
 #include "qrcode.h"

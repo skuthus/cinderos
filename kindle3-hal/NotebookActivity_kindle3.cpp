@@ -413,7 +413,7 @@ void NotebookActivity::loadQuotes() {
   quotes_.clear();
   std::set<std::string> dedupeKeys;
 
-  // 1. Read all CrossPoint binary clipping stores (/.crosspoint/clippings/*.bin).
+  // 1. Read all CinderOS binary clipping stores (/.crosspoint/clippings/*.bin).
   const std::string clipDir = sdRoot() + "/.crosspoint/clippings";
   if (DIR* d = opendir(clipDir.c_str())) {
     while (struct dirent* ent = readdir(d)) {
