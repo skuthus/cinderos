@@ -122,6 +122,8 @@ details p { padding: 0 0 18px; max-width: 46em; color: var(--soft); }
 /* Footer */
 footer { border-top: 1px solid var(--rule); }
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; font-size: 14px; color: var(--soft); }
+footer .wrap > p:first-child { flex-basis: 100%; }
+footer .credit { color: var(--ink); }
 footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
 
 /* Dark theme: CinderOS's inverted e-ink mode */
