@@ -1,12 +1,12 @@
 # CinderOS
 
-**A fast, editorial, parallel-boot e-reader OS for classic Amazon Kindles.**
+**A fast e-reader OS for Kindles.**
 
 <p align="center">
   <img src="website/assets/kindle-home.png" width="300" alt="A Kindle Keyboard running CinderOS, showing the Home screen with The Time Machine currently reading and the reading ledger" />
 </p>
 
-CinderOS turns classic keyboard Kindles into crisp, modern EPUB readers with a ~15-second cold boot, bundled editorial typography, an offline English dictionary, full physical-keyboard navigation, and a single-file Web Installer — without touching the bootloader, kernel, or your books, and **100% reversible back to stock Kindle OS**.
+CinderOS turns Amazon Kindles into crisp, modern EPUB readers with a ~15-second cold boot, bundled editorial typography, an offline English dictionary, and a single-file Web Installer — without touching the bootloader, kernel, or your books, and **100% reversible back to stock Kindle OS**.
 
 > **[Launch the CinderOS Web Installer →](https://skuthus.github.io/cinderos/install/)**
 
