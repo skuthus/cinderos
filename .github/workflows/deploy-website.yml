@@ -11,17 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  deploy-website:
+  assemble:
     runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: cinderos-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository (no submodules)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -46,7 +37,6 @@ jobs:
           import json
           import os
           import posixpath
-          import sys
           import urllib.request
 
           base = (os.environ.get("PAGES_BASE_URL") or "https://skuthus.github.io/cinderos").rstrip("/")
@@ -135,6 +125,19 @@ jobs:
         with:
           path: _site
 
+  deploy:
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: cinderos-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy website to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
