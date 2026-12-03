@@ -1,0 +1,162 @@
+/* VOICE   occasion: a calm, editorial product page for people with an old Kindle in a drawer
+   IDEA    the CinderOS interface itself: Bitter, hairline rules, a status bar, inverted tabs, the reading ledger
+   PICTURE a drawn Kindle Keyboard whose screen shows real CinderOS screens, turned like e-ink pages
+   COLOUR  paper white, e-ink black, graphite for the device, one ember accent for the installer
+   TYPE    Bitter throughout (the CinderOS UI face), bold for titles, italic for asides
+   LAYOUT  laptop: device left, title and screen notes right; phone: title, device, buttons */
+
+@font-face { font-family: "Bitter"; src: url("fonts/Bitter-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Bitter"; src: url("fonts/Bitter-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Bitter"; src: url("fonts/Bitter-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+
+:root { color-scheme: light dark; --bg: light-dark(#ffffff, #111111); --ink: light-dark(#111111, #ececea); --soft: light-dark(#55575b, #a3a5a8); --rule: light-dark(#111111, #ececea); --hair: light-dark(#d9d9d6, #2e2f31); --tint: light-dark(#f4f4f2, #1a1a1b); --ember: light-dark(#b8441c, #ff7a45); --on-ember: light-dark(#ffffff, #111111); }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 72px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 "Bitter", Georgia, "Times New Roman", serif; overflow-x: clip; }
+img { max-width: 100%; }
+a { color: inherit; text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+h1, h2, h3 { line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(36px, 5vw, 52px); }
+h2 { font-size: clamp(28px, 3.4vw, 38px); }
+h3 { font-size: 19px; letter-spacing: 0; }
+p { margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; }
+.band { padding-block: clamp(36px, 5vw, 72px); padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px)); padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px)); }
+.label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+.muted { color: var(--soft); }
+
+/* Status bar, like the top line of every CinderOS screen */
+.bar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--rule); }
+.bar .wrap { display: flex; align-items: center; gap: 16px 24px; flex-wrap: wrap; padding: 10px max(5vw, 16px); max-width: none; }
+.brand { font-weight: 700; font-size: 20px; text-decoration: none; display: flex; align-items: baseline; gap: 10px; }
+.brand small { font-weight: 400; font-size: 14px; color: var(--soft); }
+.tabs { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+.tabs a, .toggle { font: 700 13px/1 "Bitter", Georgia, serif; text-transform: uppercase; letter-spacing: 0.08em; text-decoration: none; padding: 10px 12px; min-height: 44px; display: inline-flex; align-items: center; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.tabs a:hover, .toggle:hover { background: var(--tint); }
+.tabs a.on { background: var(--ink); color: var(--bg); }
+.toggle { border: 1px solid var(--rule); gap: 8px; }
+.toggle svg { width: 16px; height: 16px; }
+
+/* Hero */
+.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
+.device-col { display: grid; justify-items: center; gap: 14px; }
+.device { width: min(100%, 420px); height: auto; display: block; filter: drop-shadow(0 18px 22px rgba(0, 0, 0, 0.18)); }
+.device .scr { cursor: pointer; }
+.flash { opacity: 0; pointer-events: none; }
+.flash.go { animation: flash 260ms steps(2, jump-none); }
+@keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.pager { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.pager button { font: 700 13px/1 "Bitter", Georgia, serif; text-transform: uppercase; letter-spacing: 0.08em; min-height: 44px; padding: 10px 12px; border: 1px solid var(--hair); background: var(--bg); color: var(--ink); cursor: pointer; }
+.pager button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.lede { font-size: 19px; margin-top: 18px; max-width: 34em; }
+.cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+.btn { display: inline-flex; align-items: center; min-height: 48px; padding: 12px 20px; font-weight: 700; text-decoration: none; border: 1px solid var(--rule); }
+.btn.main { background: var(--ember); border-color: var(--ember); color: var(--on-ember); }
+.btn:hover { background: var(--tint); }
+.btn.main:hover { background: color-mix(in srgb, var(--ember) 86%, var(--ink)); }
+.meta { margin-top: 16px; font-size: 14px; color: var(--soft); }
+.note { margin-top: 32px; border-top: 1px solid var(--rule); padding-top: 14px; min-height: 7.5em; }
+.note h3 { margin-bottom: 6px; }
+
+/* Ledger: the four-figure strip from the CinderOS Home screen */
+.ledger { border-block: 1px solid var(--rule); }
+.ledger .head { display: flex; justify-content: space-between; padding: 12px 0 0; }
+.figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 10px 0 16px; }
+.figs div { text-align: center; padding: 6px 12px; border-left: 1px solid var(--rule); }
+.figs div:first-child { border-left: 0; }
+.figs b { display: block; font-size: clamp(28px, 4vw, 44px); line-height: 1.1; white-space: nowrap; }
+.figs span { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* Features */
+.sec-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 48px; align-items: end; margin-bottom: 28px; }
+.feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--rule); }
+.feat { padding: 20px 24px 24px 0; border-bottom: 1px solid var(--hair); }
+.feat:not(:nth-child(3n+1)) { padding-left: 24px; border-left: 1px solid var(--hair); }
+.feat p { margin-top: 8px; color: var(--soft); }
+kbd { font: 700 14px/1 "Bitter", Georgia, serif; border: 1px solid var(--rule); border-bottom-width: 2px; padding: 2px 6px; white-space: nowrap; }
+
+/* Devices */
+.alt { background: var(--tint); }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 16px; }
+th { text-align: left; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--rule); }
+td { padding: 14px 12px 14px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
+td code { font: 700 15px "Bitter", Georgia, serif; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 8px; border: 1px solid var(--rule); white-space: nowrap; }
+.tag.ok { background: var(--ink); color: var(--bg); }
+.foot-note { margin-top: 16px; font-size: 15px; color: var(--soft); }
+
+/* Install */
+.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--rule); counter-reset: s; }
+.steps li { padding: 20px 24px 0 0; counter-increment: s; }
+.steps li + li { padding-left: 24px; border-left: 1px solid var(--hair); }
+.steps li::before { content: counter(s); display: block; font-size: 44px; font-weight: 700; line-height: 1; margin-bottom: 12px; }
+.steps p { margin-top: 8px; color: var(--soft); }
+.back { margin-top: 40px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 48px; border: 1px solid var(--rule); padding: 24px; }
+.back p { margin-top: 8px; }
+
+/* FAQ */
+.faq { border-top: 1px solid var(--rule); }
+details { border-bottom: 1px solid var(--hair); }
+summary { cursor: pointer; font-weight: 700; font-size: 18px; padding: 16px 32px 16px 0; list-style: none; position: relative; min-height: 44px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; position: absolute; right: 4px; top: 12px; font-size: 24px; font-weight: 400; }
+details[open] summary::after { content: "\2212"; }
+details p { padding: 0 0 18px; max-width: 46em; color: var(--soft); }
+
+/* Acknowledgements */
+.acks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; border-top: 1px solid var(--rule); }
+.ack { padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.ack .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.ack b { font-size: 16px; }
+.ack i { font-size: 13px; color: var(--soft); white-space: nowrap; }
+.ack p { font-size: 14px; color: var(--soft); margin-top: 4px; }
+
+/* Footer */
+footer { border-top: 1px solid var(--rule); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; font-size: 14px; color: var(--soft); }
+footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
+
+/* Dark theme: CinderOS's inverted e-ink mode */
+:root[data-theme=dark] .ink-screen { filter: invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .ink-screen { filter: invert(1); } }
+
+@media (max-width: 960px) {
+  .feats, .acks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feat:not(:nth-child(3n+1)) { padding-left: 0; border-left: 0; }
+  .feat:nth-child(2n) { padding-left: 24px; border-left: 1px solid var(--hair); }
+}
+@media (max-width: 760px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero .copy { display: contents; }
+  .hero h1 { order: 1; }
+  .hero .lede { order: 2; margin-top: 0; }
+  .device-col { order: 3; }
+  .hero .cta { order: 4; margin-top: 0; }
+  .hero .meta { order: 5; margin-top: -8px; }
+  .hero .note { order: 6; margin-top: 0; }
+  .sec-head, .back { grid-template-columns: minmax(0, 1fr); }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .steps li + li { padding-left: 0; border-left: 0; border-top: 1px solid var(--hair); margin-top: 20px; }
+  .bar .wrap { gap: 4px 12px; padding-block: 6px 0; }
+  .toggle { margin-left: auto; }
+  .tabs { order: 3; margin-left: -12px; width: calc(100% + 24px); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs a { flex: none; }
+}
+@media (max-width: 600px) {
+  .feats, .acks { grid-template-columns: minmax(0, 1fr); }
+  .feat:nth-child(2n) { padding-left: 0; border-left: 0; }
+  .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figs div:nth-child(3) { border-left: 0; }
+  .figs div:nth-child(n+3) { border-top: 1px solid var(--hair); }
+  .stack thead { display: none; }
+  .stack tr { display: grid; padding-block: 10px; border-bottom: 1px solid var(--hair); }
+  .stack td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 3px 0; }
+  .stack td::before { content: attr(data-l); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--soft); }
+  .stack td:first-child { font-weight: 700; }
+  .stack td:first-child::before { content: none; }
+}
+@media (prefers-reduced-motion: reduce) { .flash.go { animation: none; } }

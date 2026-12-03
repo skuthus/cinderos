@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CinderOS</title>
+  <meta name="description" content="CinderOS is a free, open-source reading system for the Kindle Keyboard and Kindle DX Graphite: a 15-second boot, editorial typefaces, an offline dictionary, and a one-file installer. Fully reversible." />
+  <meta property="og:title" content="CinderOS" />
+  <meta property="og:description" content="A free, open-source reading system for classic keyboard Kindles. Fully reversible." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://skuthus.github.io/cinderos/" />
+  <meta property="og:image" content="https://skuthus.github.io/cinderos/assets/screens/reading.png" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111111'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='38' fill='%23ffffff'%3EC%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    try { const t = localStorage.getItem("cinder-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap">
+      <a class="brand" href="#top">CinderOS <small>v0.1.0</small></a>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#devices">Devices</a>
+        <a href="#install">Install</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/skuthus/cinderos">GitHub</a>
+      </nav>
+      <button class="toggle" id="theme" type="button" aria-label="Switch to dark mode">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+        <span id="theme-label">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="band">
+      <div class="wrap hero">
+        <div class="device-col">
+          <svg class="device" viewBox="0 0 360 560" role="img" aria-labelledby="dev-title">
+            <title id="dev-title">A Kindle Keyboard running CinderOS</title>
+            <defs>
+              <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#55585d" />
+                <stop offset="1" stop-color="#2c2e31" />
+              </linearGradient>
+              <clipPath id="screen-clip"><rect x="40" y="42" width="280" height="373" /></clipPath>
+            </defs>
+            <rect x="8" y="6" width="344" height="548" rx="24" fill="url(#body)" />
+            <rect x="8.5" y="6.5" width="343" height="547" rx="23.5" fill="none" stroke="rgba(255,255,255,0.16)" />
+            <rect x="9" y="120" width="5" height="96" rx="2" fill="#6a6d72" />
+            <rect x="9" y="236" width="5" height="96" rx="2" fill="#6a6d72" />
+            <rect x="346" y="120" width="5" height="96" rx="2" fill="#6a6d72" />
+            <rect x="346" y="236" width="5" height="96" rx="2" fill="#6a6d72" />
+            <rect x="36" y="38" width="288" height="381" rx="3" fill="#1e1f21" />
+            <g class="scr" clip-path="url(#screen-clip)">
+              <rect x="40" y="42" width="280" height="373" fill="#fff" />
+              <image id="screen" class="ink-screen" href="assets/screens/reading.png" x="40" y="42" width="280" height="373" preserveAspectRatio="xMidYMid slice" />
+              <rect id="flash" class="flash" x="40" y="42" width="280" height="373" fill="#111" />
+            </g>
+            <g id="keys"></g>
+            <rect x="288" y="452" width="40" height="40" rx="6" fill="#26282b" stroke="#5c5f64" />
+            <rect x="300" y="464" width="16" height="16" rx="3" fill="#3a3c40" />
+            <rect x="288" y="500" width="40" height="14" rx="3" fill="#26282b" stroke="#5c5f64" stroke-width="0.6" />
+            <rect x="288" y="434" width="40" height="12" rx="3" fill="#26282b" stroke="#5c5f64" stroke-width="0.6" />
+          </svg>
+          <div class="pager" id="pager" role="group" aria-label="Choose a screen"></div>
+        </div>
+
+        <div class="copy">
+          <h1>A better reading system for your old Kindle</h1>
+          <p class="lede">CinderOS gives the Kindle Keyboard and Kindle DX Graphite a faster, cleaner reader. It starts in about 15 seconds, sets your books in proper typefaces, looks up words offline, and puts the keyboard to work. Your books stay where they are, and the stock Kindle software is always one step away.</p>
+          <div class="cta">
+            <a class="btn main" href="install/">Open the Web Installer</a>
+            <a class="btn" href="https://github.com/skuthus/cinderos">Source on GitHub</a>
+          </div>
+          <p class="meta">Free and open source · MIT License · Fully reversible</p>
+          <div class="note" aria-live="polite">
+            <h3 id="note-title">Reading</h3>
+            <p id="note-text" class="muted">Books are set in Bitter by default. Switch between four typefaces and adjust weight and contrast until the page looks right on your screen.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" style="padding-block: 0">
+      <div class="wrap ledger">
+        <div class="head"><span class="label">Ledger</span><span class="label">CinderOS 0.1.0</span></div>
+        <div class="figs">
+          <div><b>~15 s</b><span>Cold boot</span></div>
+          <div><b>4</b><span>Typefaces</span></div>
+          <div><b>149,400</b><span>Dictionary entries</span></div>
+          <div><b>1</b><span>File to install</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="features">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Everything a reader needs, nothing it doesn't</h2>
+          <p class="muted">CinderOS runs alongside Amazon's software instead of replacing it. It takes over the reading, and hands the Kindle back whenever you ask.</p>
+        </div>
+        <div class="feats" id="feats"></div>
+      </div>
+    </section>
+
+    <section class="band alt" id="devices">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Supported Kindles</h2>
+          <p class="muted">Check the first four characters of your Kindle's serial number, shown on its Settings screen. That tells you which model you have.</p>
+        </div>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Kindle</th><th>Serial starts with</th><th>Screen</th><th>Firmware</th><th>Install</th><th>Status</th></tr></thead>
+            <tbody id="device-rows"></tbody>
+          </table>
+        </div>
+        <p class="foot-note">The 3G models use the same CinderOS build as the Wi-Fi model, so they should behave the same, but they haven't been tested on hardware yet. An experimental build for the Kindle Voyage lives in the repository.</p>
+      </div>
+    </section>
+
+    <section class="band" id="install">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Install in three steps</h2>
+          <p class="muted">No unzipping and no extra tools. The Web Installer picks the right file for your Kindle and checks it before you download it.</p>
+        </div>
+        <ol class="steps">
+          <li><h3>Choose your Kindle</h3><p>Open the Web Installer and pick your model by its serial prefix. Most Kindles running firmware 3.2.1 or later need just one file.</p></li>
+          <li><h3>Copy one file</h3><p>Plug in your Kindle and copy the downloaded <code>.bin</code> file to the top folder of its drive. Keep the filename exactly as it is, then eject.</p></li>
+          <li><h3>Update your Kindle</h3><p>On the Kindle, go to Menu, Settings, Menu, <i>Update Your Kindle</i>. It installs, restarts and opens CinderOS's welcome setup.</p></li>
+        </ol>
+        <div class="back">
+          <div><h3>Going back is built in</h3><p class="muted">Leave CinderOS for the stock Kindle software with a key chord at any time. To remove it completely, use <i>Settings, System, Reset &amp; Uninstall</i> on the Kindle, or download the uninstaller from the Web Installer.</p></div>
+          <div><h3>Your library is left alone</h3><p class="muted">CinderOS never modifies or deletes your books, your notes or <i>My Clippings.txt</i>. It doesn't touch the bootloader, the kernel or Amazon's own startup script.</p></div>
+        </div>
+        <div class="cta"><a class="btn main" href="install/">Open the Web Installer</a></div>
+      </div>
+    </section>
+
+    <section class="band alt" id="faq">
+      <div class="wrap">
+        <div class="sec-head"><h2>Questions</h2><p class="muted">If yours isn't here, open an issue on GitHub.</p></div>
+        <div class="faq" id="faq-list"></div>
+      </div>
+    </section>
+
+    <section class="band" id="acknowledgements">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Acknowledgements</h2>
+          <p class="muted">CinderOS is built on the work of many open-source projects and type designers. The same list appears on the Kindle under <i>About, Acknowledgements &amp; Licenses</i>.</p>
+        </div>
+        <div class="acks" id="acks"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="band">
+    <div class="wrap">
+      <p>CinderOS is free software under the MIT License. It isn't affiliated with or endorsed by Amazon. Kindle is a trademark of Amazon.com, Inc. Screens are from the CinderOS simulator; sample books from Standard Ebooks.</p>
+      <nav><a href="install/">Web Installer</a><a href="https://github.com/skuthus/cinderos">GitHub</a><a href="https://github.com/skuthus/cinderos/releases">Releases</a><a href="https://github.com/skuthus/cinderos/issues">Report a problem</a></nav>
+    </div>
+  </footer>
+
+  <script>
+  {
+    const screens = [
+      { id: "reading", name: "Reading", text: "Books are set in Bitter by default. Switch between four typefaces and adjust weight and contrast until the page looks right on your screen." },
+      { id: "home", name: "Home", text: "Pick up where you left off. The ledger keeps count of pages read, time spent, notes taken and your reading streak." },
+      { id: "library", name: "Library", text: "Every book on your Kindle, sorted by recent, title or author. Start typing on the keyboard to search." },
+      { id: "titlepage", name: "Title page", text: "Well-made books keep their typography, title pages included." },
+      { id: "sleep", name: "Sleep", text: "The Vortex sleep screen. You can also show the cover of your current book, your own picture, or nothing at all." },
+    ];
+    const feats = [
+      ["Starts in about 15 seconds", "CinderOS starts early in the Kindle's boot, while the stock system finishes loading in the background. Waking from sleep takes about half a second."],
+      ["Type worth reading", "Literata, Bitter, Source Serif 4 and Lexend come installed, with adjustable weight and text contrast for the Kindle's e-ink screen."],
+      ["A dictionary that works offline", "The full WordNet English dictionary is on the Kindle. Look up any word while you read, with no Wi-Fi needed."],
+      ["Made for the keyboard", "Type to search the Library, press <kbd>B</kbd> to bookmark a page, and open a card of every shortcut with <kbd>Shift</kbd> + <kbd>.</kbd>"],
+      ["Highlights and notes", "The Notebook gathers bookmarks, highlights and notes by book. Export them as Markdown files for Obsidian, Notion or Logseq."],
+      ["Send books over Wi-Fi", "Book Beam lets you send EPUBs from your phone or computer on the same network. No accounts, nothing in the cloud."],
+      ["Works with Calibre", "Switch to USB drive mode and Calibre sees your Kindle as usual. Turn on EPUB in Calibre's Kindle settings and send books across."],
+      ["Mark as finished", "Finished books leave Home so it shows only what you're reading, and every highlight and note is kept."],
+      ["Your sleep screen", "Choose the Vortex, the cover of the book you're reading, a picture of your own, or a blank screen."],
+    ];
+    const devices = [
+      ["Kindle Keyboard Wi-Fi", "B008", "6\" · 600×800", "3.2.1 to 3.4.3 (3.0 to 3.2: two steps)", "One file", "Tested on hardware", true],
+      ["Kindle Keyboard 3G (US)", "B006", "6\" · 600×800", "3.2.1 to 3.4.3 (3.0 to 3.2: two steps)", "One file", "Beta", false],
+      ["Kindle Keyboard 3G (UK/EU)", "B00A", "6\" · 600×800", "3.2.1 to 3.4.3 (3.0 to 3.2: two steps)", "One file", "Beta", false],
+      ["Kindle DX Graphite", "B009", "9.7\" · 824×1200", "Community 3.2.1+", "One file", "Tested on hardware", true],
+      ["Kindle DX Graphite", "B009", "9.7\" · 824×1200", "Stock 2.5.x", "Two files", "Beta", false],
+    ];
+    const faqs = [
+      ["Will I lose my books?", "No. CinderOS reads the books already on your Kindle and never modifies or deletes them, your notes, or My Clippings.txt."],
+      ["Can I go back to the normal Kindle software?", "Yes. A key chord takes you back to the stock Kindle software at any time, and you can remove CinderOS completely from its settings or with the uninstaller from the Web Installer."],
+      ["Can I still read books from the Kindle Store?", "CinderOS reads EPUB books. Books bought from the Kindle Store stay readable in the stock Kindle software, which you can switch back to whenever you like."],
+      ["Is it safe?", "Any change to a device's software carries some risk, so read the installer's instructions before you start. CinderOS installs through the Kindle's own Update Your Kindle feature and doesn't touch the bootloader, the kernel or Amazon's startup script."],
+      ["Why does installing involve a jailbreak?", "Amazon's updater only accepts packages it trusts. The installer includes the long-standing community jailbreak by NiLuJe so the Kindle will accept CinderOS. The Web Installer also has a package to remove it."],
+      ["Does it work on newer Kindles?", "Not yet. CinderOS supports the Kindle Keyboard and Kindle DX Graphite. There's an experimental Kindle Voyage build in the repository."],
+      ["How much does it cost?", "Nothing. CinderOS is free and open source under the MIT License."],
+    ];
+    const acks = [
+      ["CrossPoint Reader", "MIT License", "Core EPUB/XTC reading engine, activity framework, and e-reader UI foundation."],
+      ["FreeInk SDK", "MIT License", "E-ink typography pipeline, tone mapping, progressive image decoding, and UI primitives."],
+      ["FreeType", "FTL / GPLv2", "TrueType and OpenType font rasterization, native hinting, and anti-aliased glyph rendering."],
+      ["stb (stb_truetype / stb_image)", "MIT / Public Domain", "Single-header font and image helpers by Sean Barrett used inside FreeInk."],
+      ["MiniBidi & OtShaper", "MIT / BSD", "Lightweight Unicode bidirectional text layout and OpenType shaping libraries."],
+      ["Literata Typeface", "SIL OFL 1.1", "Default editorial book serif designed by TypeTogether (Burian, Scaglione, Evstafieva, Vlachou)."],
+      ["Bitter Typeface", "SIL OFL 1.1", "Editorial slab-serif UI and reading typeface designed by Sol Matas (Huerta Tipografica)."],
+      ["Source Serif 4", "SIL OFL 1.1", "Transitional serif book typeface designed by Frank Griesshammer (Adobe)."],
+      ["Lexend Typeface", "SIL OFL 1.1", "Reading-fluency sans-serif typeface designed by Bonnie Shaver-Troup & Thomas Jockin."],
+      ["Noto Sans", "SIL OFL 1.1", "Built-in fallback UI typeface by Google."],
+      ["WordNet 3.1", "WordNet License", "Princeton University lexical English dictionary (149,400 entries) powering offline lookup."],
+      ["ArduinoJson", "MIT License", "Compact JSON parser and serializer by Benoit Blanchon for stats, bookmarks, notes, and state."],
+      ["Expat XML Parser", "MIT License", "Streaming XML and XHTML parser powering EPUB spine, metadata, and chapter parsing."],
+      ["miniz & uzlib", "MIT / Zlib License", "ZIP container reader and deflate decompression for EPUB archives and compressed assets."],
+      ["AnimatedGIF & PNG/JPEG", "Apache 2.0 / PD", "Larry Bank's AnimatedGIF and lightweight PNG/JPEG decoders for covers and illustrations."],
+      ["musl libc & Zig Toolchain", "MIT License", "Static ARM Linux C library and cross-compilation toolchain for classic Kindles."],
+      ["NiLuJe 0.13.N & KindleTool", "GPLv3 / MIT", "Legacy Kindle jailbreak and OTA package tooling by NiLuJe and Yifan Lu."],
+      ["Linux & MobileRead Community", "GPLv2 / MIT", "Linux kernel and the MobileRead community (KUAL, einkfb docs) keeping classic Kindles open."],
+    ];
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const $ = (id) => document.getElementById(id);
+
+    // Feature copy is fixed text written here (it contains <kbd> markup), so it is inserted as HTML.
+    $("feats").innerHTML = feats.map(([t, d]) => `<div class="feat"><h3>${esc(t)}</h3><p>${d}</p></div>`).join("");
+    $("device-rows").innerHTML = devices.map(([n, p, s, f, i, st, ok]) =>
+      `<tr><td data-l="Kindle">${esc(n)}</td><td data-l="Serial"><code>${esc(p)}</code></td><td data-l="Screen">${esc(s)}</td><td data-l="Firmware">${esc(f)}</td><td data-l="Install">${esc(i)}</td><td data-l="Status"><span class="tag${ok ? " ok" : ""}">${esc(st)}</span></td></tr>`).join("");
+    $("faq-list").innerHTML = faqs.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join("");
+    $("acks").innerHTML = acks.map(([n, l, d]) => `<div class="ack"><div class="top"><b>${esc(n)}</b><i>${esc(l)}</i></div><p>${esc(d)}</p></div>`).join("");
+
+    // Keyboard: three rows of ten keys and a bottom row with a space bar, stamped in a loop.
+    let keys = "";
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 10; c++) {
+      const x = 34 + c * 24.4, y = 438 + r * 22;
+      keys += `<rect x="${x}" y="${y}" width="19.5" height="16" rx="3" fill="#26282b"/><rect x="${x + 2}" y="${y + 1}" width="15.5" height="1.2" rx="0.6" fill="#62656a"/>`;
+    }
+    const bottom = [[34, 19.5], [58.4, 19.5], [82.8, 19.5], [107.2, 117], [228.6, 19.5], [253, 19.5]];
+    for (const [x, w] of bottom) keys += `<rect x="${x}" y="504" width="${w}" height="16" rx="3" fill="#26282b"/><rect x="${x + 2}" y="505" width="${w - 4}" height="1.2" rx="0.6" fill="#62656a"/>`;
+    $("keys").innerHTML = keys;
+
+    // Screens: the pager and the device screen turn like an e-ink page (a brief black flash).
+    let cur = 0;
+    const img = $("screen"), flash = $("flash"), pager = $("pager");
+    pager.innerHTML = screens.map((s, i) => `<button type="button" data-i="${i}" aria-pressed="${i === 0}">${esc(s.name)}</button>`).join("");
+    for (const s of screens) { const pre = new Image(); pre.src = `assets/screens/${s.id}.png`; }
+    const show = (i) => {
+      cur = (i + screens.length) % screens.length;
+      const s = screens[cur];
+      flash.classList.remove("go"); void flash.getBoundingClientRect(); flash.classList.add("go");
+      img.setAttribute("href", `assets/screens/${s.id}.png`);
+      $("note-title").textContent = s.name;
+      $("note-text").textContent = s.text;
+      for (const b of pager.querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.i) === cur));
+    };
+    pager.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(Number(b.dataset.i)); });
+    document.querySelector(".device .scr").addEventListener("click", () => show(cur + 1));
+
+    // Theme toggle: flips CinderOS between light and its inverted night mode, remembered per browser.
+    const root = document.documentElement, btn = $("theme");
+    const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    const label = () => { const d = isDark(); $("theme-label").textContent = d ? "Light" : "Dark"; btn.setAttribute("aria-label", d ? "Switch to light mode" : "Switch to dark mode"); };
+    btn.addEventListener("click", () => {
+      root.dataset.theme = isDark() ? "light" : "dark";
+      try { localStorage.setItem("cinder-theme", root.dataset.theme); } catch (e) {}
+      label();
+    });
+    new MutationObserver(label).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    label();
+
+    // Highlight the tab for the section in view.
+    const tabs = [...document.querySelectorAll(".tabs a[href^='#']")];
+    const spy = new IntersectionObserver((entries) => {
+      for (const en of entries) if (en.isIntersecting) for (const t of tabs) t.classList.toggle("on", t.getAttribute("href") === `#${en.target.id}`);
+    }, { rootMargin: "-40% 0px -55% 0px" });
+    for (const t of tabs) { const sec = document.querySelector(t.getAttribute("href")); if (sec) spy.observe(sec); }
+  }
+  </script>
+</body>
+</html>
