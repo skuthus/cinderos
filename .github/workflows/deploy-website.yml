@@ -1,0 +1,140 @@
+name: Deploy Website Only
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-website:
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: cinderos-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository (no submodules)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: false
+
+      - name: Setup GitHub Pages
+        id: pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      - name: Assemble website + installer with verified live payloads
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          rm -rf _site
+          mkdir -p _site/install/payloads
+          cp -r website/. _site/
+          cp -r installer/. _site/install/
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import posixpath
+          import sys
+          import urllib.request
+
+          base = (os.environ.get("PAGES_BASE_URL") or "https://skuthus.github.io/cinderos").rstrip("/")
+          out_dir = os.path.realpath("_site/install/payloads")
+          allowed_prefixes = ("bundles/", "ota/", "jailbreak/")
+
+          def fetch_bytes(url: str) -> bytes:
+              req = urllib.request.Request(url, headers={"User-Agent": "CinderOS-Website-Deploy/1.0"})
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  if resp.status != 200:
+                      raise RuntimeError(f"HTTP {resp.status} fetching {url}")
+                  return resp.read()
+
+          manifest_url = f"{base}/install/payloads/manifest.json"
+          print(f"Fetching live manifest: {manifest_url}")
+          manifest_raw = fetch_bytes(manifest_url)
+          manifest = json.loads(manifest_raw.decode("utf-8"))
+
+          if manifest.get("product") != "CinderOS":
+              raise SystemExit(f"Unexpected manifest product: {manifest.get('product')!r}")
+          files = manifest.get("files")
+          if not isinstance(files, dict) or len(files) < 15:
+              raise SystemExit(f"Live manifest missing expected payload entries ({len(files) if isinstance(files, dict) else 'invalid'})")
+
+          # Ensure every non-null payload referenced by installer/devices.json exists in live manifest
+          with open("_site/install/devices.json", "r", encoding="utf-8") as f:
+              devices_cfg = json.load(f)
+          missing = []
+          for dev in devices_cfg.get("devices", []):
+              for key in ("cinderUninstallOta", "cinderFullUninstallOta", "cinderInstallBundle", "cinderAllInOneBundle"):
+                  rel = dev.get(key)
+                  if rel and rel not in files:
+                      missing.append(f"{dev.get('id')}.{key}={rel}")
+              jb = dev.get("jailbreak") or {}
+              for key in ("defaultInstallOta", "legacy30to32InstallOta", "uninstallOta"):
+                  rel = jb.get(key)
+                  if rel and rel not in files:
+                      missing.append(f"{dev.get('id')}.jailbreak.{key}={rel}")
+          if missing:
+              raise SystemExit(
+                  "installer/devices.json references payloads not in live manifest (run full release.yml workflow_dispatch instead): "
+                  + ", ".join(missing)
+              )
+
+          for rel, meta in sorted(files.items()):
+              norm = posixpath.normpath(rel)
+              if (
+                  norm != rel
+                  or rel.startswith("/")
+                  or "\\" in rel
+                  or not rel.startswith(allowed_prefixes)
+              ):
+                  raise SystemExit(f"Rejected unsafe payload path in manifest: {rel!r}")
+              dest = os.path.realpath(os.path.join(out_dir, rel))
+              if not dest.startswith(out_dir + os.sep):
+                  raise SystemExit(f"Path traversal blocked: {rel!r}")
+              os.makedirs(os.path.dirname(dest), exist_ok=True)
+
+              url = f"{base}/install/payloads/{rel}"
+              data = fetch_bytes(url)
+              expected_size = int(meta["size"])
+              expected_sha256 = str(meta["sha256"]).lower()
+              expected_md5 = str(meta["md5"]).lower()
+
+              actual_size = len(data)
+              actual_sha256 = hashlib.sha256(data).hexdigest()
+              actual_md5 = hashlib.md5(data).hexdigest()
+              if actual_size != expected_size or actual_sha256 != expected_sha256 or actual_md5 != expected_md5:
+                  raise SystemExit(
+                      f"Integrity mismatch for {rel}: "
+                      f"size={actual_size}/{expected_size} "
+                      f"sha256={actual_sha256}/{expected_sha256} "
+                      f"md5={actual_md5}/{expected_md5}"
+                  )
+              with open(dest, "wb") as f:
+                  f.write(data)
+              print(f"Verified {rel} ({actual_size} bytes)")
+
+          with open(os.path.join(out_dir, "manifest.json"), "wb") as f:
+              f.write(manifest_raw)
+          print(f"Preserved {len(files)} verified payload files (version {manifest.get('version')})")
+          PY
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: _site
+
+      - name: Deploy website to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
