@@ -1,38 +1,75 @@
-/* CinderOS Web Installer — Warm Archival Editorial Design System
- * Self-contained stylesheet designed to work standalone now and drop cleanly
- * into the larger CinderOS website later.
+/* CinderOS Web Installer: matches the CinderOS website (website/styles.css).
+ * White paper, e-ink black, Bitter throughout, hairline rules, square corners,
+ * ember for the main action. Bitter loads from the site's /fonts/ when deployed
+ * under /install/; served on its own it falls back to Georgia.
  */
 
-:root {
-  --paper: #f6f3ec;
-  --surface: #fffdf9;
-  --surface-subtle: #efeae0;
-  --ink: #1a1816;
-  --ink-secondary: #534d45;
-  --ink-muted: #787066;
-  --rule: #ddd6c8;
-  --rule-strong: #bfb5a4;
+@font-face { font-family: "Bitter"; src: url("../fonts/Bitter-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Bitter"; src: url("../fonts/Bitter-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Bitter"; src: url("../fonts/Bitter-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
 
-  --accent: #1a1816;
-  --accent-hover: #332f2b;
-  --accent-text: #fffdf9;
+:root {
+  color-scheme: light;
+  --paper: #ffffff;
+  --surface: #ffffff;
+  --surface-subtle: #f4f4f2;
+  --ink: #111111;
+  --ink-secondary: #55575b;
+  --ink-muted: #6b6d70;
+  --rule: #d9d9d6;
+  --rule-strong: #111111;
+
+  --accent: #b8441c;
+  --accent-hover: #9c3916;
+  --accent-text: #ffffff;
+  --on-ink: #ffffff;
 
   --ok: #1f5c3a;
-  --ok-bg: #ecf5ef;
-  --ok-border: #b8d8c4;
+  --ok-bg: #eef5f0;
+  --ok-border: #1f5c3a;
 
   --warn: #8c4a12;
-  --warn-bg: #fdf4e7;
-  --warn-border: #e6c69c;
+  --warn-bg: #fdf5ea;
+  --warn-border: #8c4a12;
 
   --danger: #982820;
-  --danger-bg: #fdefed;
-  --danger-border: #e7b5b0;
+  --danger-bg: #fdf0ee;
+  --danger-border: #982820;
 
-  --radius: 6px;
-  --font-serif: "Bitter", Georgia, "Iowan Old Style", "Palatino Linotype", serif;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --log-bg: #111111;
+  --log-ink: #ececea;
+
+  --radius: 0;
+  --font-serif: "Bitter", Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-serif);
+  --font-mono: var(--font-serif);
+}
+
+:root[data-mode=dark] {
+  color-scheme: dark;
+  --paper: #111111;
+  --surface: #111111;
+  --surface-subtle: #1a1a1b;
+  --ink: #ececea;
+  --ink-secondary: #a3a5a8;
+  --ink-muted: #8d8f92;
+  --rule: #2e2f31;
+  --rule-strong: #ececea;
+  --accent: #ff7a45;
+  --accent-hover: #ff9466;
+  --accent-text: #111111;
+  --on-ink: #111111;
+  --ok: #7fd1a0;
+  --ok-bg: #12211a;
+  --ok-border: #7fd1a0;
+  --warn: #f2b066;
+  --warn-bg: #241a0f;
+  --warn-border: #f2b066;
+  --danger: #ff8f84;
+  --danger-bg: #2a1311;
+  --danger-border: #ff8f84;
+  --log-bg: #000000;
+  --log-ink: #ececea;
 }
 
 *,
@@ -181,7 +218,7 @@ body {
 
 .step-item.active .step-num {
   background: var(--ink);
-  color: var(--accent-text);
+  color: var(--on-ink);
 }
 
 .step-item.done {
@@ -192,7 +229,7 @@ body {
 
 .step-item.done .step-num {
   background: var(--ok);
-  color: #fff;
+  color: var(--paper);
 }
 
 /* Cards & Callouts */
@@ -234,7 +271,7 @@ body {
 .callout-warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
-  color: #5c310b;
+  color: var(--ink);
 }
 
 .callout-warn strong {
@@ -244,7 +281,7 @@ body {
 .callout-danger {
   background: var(--danger-bg);
   border-color: var(--danger-border);
-  color: #6b1d17;
+  color: var(--ink);
 }
 
 .callout-danger strong {
@@ -254,7 +291,7 @@ body {
 .callout-ok {
   background: var(--ok-bg);
   border-color: var(--ok-border);
-  color: #16442a;
+  color: var(--ink);
 }
 
 .callout-ok strong {
@@ -278,7 +315,7 @@ body {
   font-size: 14px;
 }
 
-.warning-list li strong {
+.warning-list li > strong:first-child {
   display: block;
   margin-bottom: 2px;
   color: var(--ink);
@@ -360,11 +397,11 @@ body {
 .btn-danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--paper);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: #7c2019;
+  background: color-mix(in srgb, var(--danger) 85%, var(--ink));
 }
 
 .btn-sm {
@@ -480,7 +517,7 @@ body {
   font-size: 12px;
   font-weight: 700;
   background: var(--ink);
-  color: var(--accent-text);
+  color: var(--on-ink);
   padding: 1px 6px;
   border-radius: 4px;
   margin-bottom: 5px;
@@ -568,7 +605,7 @@ body {
 .mode-tab.active {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: none;
 }
 
 .action-panel {
@@ -638,10 +675,10 @@ body {
 .log-pre {
   margin: 8px 0 0;
   padding: 10px 12px;
-  background: #1b1a18;
-  color: #e8e3d9;
+  background: var(--log-bg);
+  color: var(--log-ink);
   border-radius: var(--radius);
-  font-family: var(--font-mono);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.45;
   max-height: 220px;
@@ -699,7 +736,7 @@ body {
   height: 24px;
   border-radius: 999px;
   background: var(--ink);
-  color: var(--accent-text);
+  color: var(--on-ink);
   font-size: 12px;
   font-weight: 700;
   display: inline-flex;
@@ -763,6 +800,32 @@ code {
   font-size: 12.5px;
   color: var(--ink-muted);
 }
+
+/* Site header bar (shared look with the CinderOS website) */
+.top-bar { position: sticky; top: 0; z-index: 5; background: var(--paper); border-bottom: 1px solid var(--rule-strong); }
+.top-bar-inner { max-width: 780px; margin: 0 auto; padding: 8px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.top-bar .brand-wordmark { font-size: 20px; text-decoration: none; color: var(--ink); }
+.top-bar .brand-tag { border-radius: 0; border-color: var(--rule-strong); color: var(--ink); }
+.top-links { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
+.top-links a, .theme-toggle { font: 700 13px/1 var(--font-serif); text-transform: uppercase; letter-spacing: 0.08em; text-decoration: none; color: var(--ink); padding: 10px 12px; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; cursor: pointer; }
+.top-links a:hover, .theme-toggle:hover { background: var(--surface-subtle); }
+.theme-toggle { border: 1px solid var(--rule-strong); }
+.theme-toggle[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.theme-toggle svg { width: 16px; height: 16px; }
+.site-header { border-bottom-width: 1px; }
+a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+a { color: inherit; text-underline-offset: 3px; }
+
+/* Model picker: app.js renders .device-option / .device-meta */
+.device-option { text-align: left; padding: 12px 14px; min-height: 44px; background: var(--surface); border: 1px solid var(--rule); color: var(--ink); cursor: pointer; font-family: var(--font-sans); }
+.device-option:hover { border-color: var(--rule-strong); }
+.device-option.selected { border: 2px solid var(--ink); background: var(--surface-subtle); padding: 11px 13px; }
+.device-meta { display: block; font-size: 12.5px; color: var(--ink-muted); margin-top: 2px; }
+
+/* Buttons: ember for the main action, outlined for the rest */
+.btn { min-height: 44px; border-color: var(--accent); }
+.btn-secondary { border-color: var(--rule-strong); }
+.mode-tab.active { background: var(--ink); color: var(--paper); }
 
 .hidden {
   display: none !important;
