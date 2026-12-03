@@ -53,7 +53,7 @@ cinder_ota_install() {
   cinder_ota_log "Starting CinderOS installer..."
   rm -f /mnt/us/cinderos-ota-error.log 2>/dev/null || true
 
-  # 0. Verify hardware board / serial prefix BEFORE unpacking anything
+  # 0. Verify hardware board / serial prefix BEFORE unpacking anything (fail closed)
   if [ -r /proc/usid ]; then
     _cinder_usid="$(cat /proc/usid 2>/dev/null || true)"
     _cinder_prefix="$(echo "${_cinder_usid}" | cut -c1-4)"
@@ -69,7 +69,8 @@ cinder_ota_install() {
       _cinder_bin="${_cinder_ext}/bin/crosspoint-kindledx"
       ;;
     "")
-      _cinder_family=""
+      cinder_ota_fail "Unable to read /proc/usid — cannot verify Kindle model"
+      return 1
       ;;
     *)
       cinder_ota_fail "Unsupported device prefix '${_cinder_prefix}'"
@@ -105,9 +106,20 @@ cinder_ota_install() {
       rm -f "${_cinder_ext}/bin/crosspoint-kindle3" 2>/dev/null || true
     fi
 
-    # Extract onto FAT32 /mnt/us (ignore harmless FAT32 chown/chmod warnings; integrity verified below)
-    tar -xzf "${_cinder_tar}" -C /mnt/us >/dev/null 2>&1 || true
-    rm -f "${_cinder_tar}" 2>/dev/null || true
+    # Extract onto FAT32 /mnt/us. BusyBox tar on vfat may return non-zero on harmless
+    # chown/utime warnings, so capture stderr and abort immediately on real I/O/space/archive errors;
+    # every single extracted file is also MD5-verified against cinder-payload.md5 below.
+    _cinder_tar_err="/tmp/cinder-tar.err"
+    rm -f "${_cinder_tar_err}" 2>/dev/null || true
+    if ! tar -xzf "${_cinder_tar}" -C /mnt/us >/dev/null 2>"${_cinder_tar_err}"; then
+      if grep -iE 'no space|short read|corrupt|invalid|write error|can.?t open|can.?t create|i/o error|gzip' "${_cinder_tar_err}" >/dev/null 2>&1; then
+        _cinder_tar_msg="$(head -n 1 "${_cinder_tar_err}" 2>/dev/null || echo 'tar extraction failed')"
+        rm -f "${_cinder_tar_err}" "${_cinder_tar}" 2>/dev/null || true
+        cinder_ota_fail "Archive extract failed: ${_cinder_tar_msg}"
+        return 1
+      fi
+    fi
+    rm -f "${_cinder_tar_err}" "${_cinder_tar}" 2>/dev/null || true
     sync
   fi
 
@@ -118,16 +130,6 @@ cinder_ota_install() {
   if [ ! -d "${_cinder_ext}/bin" ]; then
     cinder_ota_fail "Missing /mnt/us/extensions/crosspoint/bin"
     return 1
-  fi
-
-  if [ -z "${_cinder_bin}" ]; then
-    if [ -f "${_cinder_ext}/bin/crosspoint-kindledx" ]; then
-      _cinder_family="kindledx"
-      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindledx"
-    elif [ -f "${_cinder_ext}/bin/crosspoint-kindle3" ]; then
-      _cinder_family="kindle3"
-      _cinder_bin="${_cinder_ext}/bin/crosspoint-kindle3"
-    fi
   fi
 
   if [ -z "${_cinder_bin}" ] || [ ! -f "${_cinder_bin}" ]; then
@@ -152,16 +154,63 @@ cinder_ota_install() {
     return 1
   fi
 
-  # 4. Verify binary MD5 integrity before touching /etc/rc5.d/
-  if [ -f "${_cinder_ext}/bin/cinder-payload.md5" ] && [ -x /usr/bin/md5sum ]; then
-    cinder_ota_log "Checking binary MD5..."
-    _cinder_expected="$(awk 'NR==1 {print $1}' "${_cinder_ext}/bin/cinder-payload.md5" 2>/dev/null || true)"
-    _cinder_actual="$(/usr/bin/md5sum "${_cinder_bin}" 2>/dev/null | awk '{print $1}' || true)"
-    if [ -n "${_cinder_expected}" ] && [ -n "${_cinder_actual}" ] && [ "${_cinder_expected}" != "${_cinder_actual}" ]; then
-      cinder_ota_fail "Binary MD5 mismatch (expected ${_cinder_expected}, got ${_cinder_actual})"
-      return 1
-    fi
+  # 4. Verify full-payload MD5 manifest (binary, scripts, fonts, dictionary, sleep art)
+  #    before touching /etc/rc5.d/. Fail closed if manifest or md5sum is missing.
+  _cinder_md5_file="${_cinder_ext}/bin/cinder-payload.md5"
+  _cinder_md5_bin=""
+  if [ -x /usr/bin/md5sum ]; then
+    _cinder_md5_bin="/usr/bin/md5sum"
+  elif command -v md5sum >/dev/null 2>&1; then
+    _cinder_md5_bin="$(command -v md5sum)"
   fi
+
+  if [ ! -s "${_cinder_md5_file}" ]; then
+    cinder_ota_fail "Missing payload checksum manifest (${_cinder_md5_file})"
+    return 1
+  fi
+  if [ -z "${_cinder_md5_bin}" ]; then
+    cinder_ota_fail "md5sum utility not available — cannot verify payload integrity"
+    return 1
+  fi
+
+  cinder_ota_log "Verifying payload MD5 manifest..."
+  _cinder_checked=0
+  _cinder_md5_failed=""
+  while IFS= read -r _cinder_line || [ -n "${_cinder_line}" ]; do
+    [ -z "${_cinder_line}" ] && continue
+    _cinder_expected="$(echo "${_cinder_line}" | awk '{print $1}')"
+    # Strip leading "<32-hex><spaces>" preserving spaces in filenames (e.g. "Welcome to CinderOS.epub")
+    _cinder_rel="$(echo "${_cinder_line}" | sed 's/^[0-9a-fA-F]*[[:space:]]*//')"
+    # Backwards-compat if manifest contains bare binary filename
+    case "${_cinder_rel}" in
+      crosspoint-kindle3|crosspoint-kindledx)
+        _cinder_target="${_cinder_ext}/bin/${_cinder_rel}"
+        ;;
+      *)
+        _cinder_target="/mnt/us/${_cinder_rel}"
+        ;;
+    esac
+    if [ ! -f "${_cinder_target}" ]; then
+      _cinder_md5_failed="Missing file ${_cinder_rel}"
+      break
+    fi
+    _cinder_actual="$("${_cinder_md5_bin}" "${_cinder_target}" 2>/dev/null | awk '{print $1}' || true)"
+    if [ -z "${_cinder_expected}" ] || [ -z "${_cinder_actual}" ] || [ "${_cinder_expected}" != "${_cinder_actual}" ]; then
+      _cinder_md5_failed="MD5 mismatch for ${_cinder_rel}"
+      break
+    fi
+    _cinder_checked=$((_cinder_checked + 1))
+  done < "${_cinder_md5_file}"
+
+  if [ -n "${_cinder_md5_failed}" ]; then
+    cinder_ota_fail "${_cinder_md5_failed}"
+    return 1
+  fi
+  if [ "${_cinder_checked}" -eq 0 ]; then
+    cinder_ota_fail "Payload MD5 manifest was empty"
+    return 1
+  fi
+  cinder_ota_log "Verified ${_cinder_checked} payload files."
 
   cinder_ota_progress 55
 

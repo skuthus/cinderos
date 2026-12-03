@@ -37,5 +37,17 @@ CinderOS is made possible by the following open-source projects, typefaces, libr
 | Component | License | Description |
 |---|---|---|
 | **musl libc & Zig Toolchain** | MIT License | Static ARM Linux C library and cross-compilation toolchain for classic Kindles. |
-| **NiLuJe 0.13.N Legacy Jailbreak & KindleTool** | GPLv3 / MIT | Legacy Kindle jailbreak and OTA package signing/conversion tooling by NiLuJe and Yifan Lu. |
+| **NiLuJe 0.13.N Legacy Jailbreak (`linkjail`, `libotautils`, `3.2.1-jb.sig`)** | GPLv3 | Legacy Kindle 3 / DXG jailbreak scripts and developer signing key by NiLuJe (upstream snapshots via [MobileRead](https://www.mobileread.com/forums/showthread.php?t=225030) and [KindleModding](https://github.com/KindleModding/kindlemodding.github.io)). |
+| **KindleTool** | GPLv3 | OTA update package creation, signing, and inspection tooling by Yifan Lu and NiLuJe ([github.com/NiLuJe/KindleTool](https://github.com/NiLuJe/KindleTool)). |
 | **Linux & MobileRead Community** | GPLv2 / MIT | Linux kernel and the MobileRead community (KUAL, `einkfb` documentation, legacy Kindle research). |
+
+### Modifications to Third-Party Release Packages
+
+In CinderOS release artifacts and the Web Installer (`installer/payloads/` — built dynamically by CI and not committed to git):
+
+- **Untouched NiLuJe 0.13.N legacy jailbreak packages** (`Update_jailbreak_*.bin`) are mirrored verbatim (SHA-256 pinned in [scripts/build-installer-payloads.sh](scripts/build-installer-payloads.sh)) for 2-step stock installs and jailbreak removal.
+- **1-Step Kindle Keyboard 3 all-in-one packages** (`Update_cinderos_k3*_allinone.bin`) are built reproducibly from NiLuJe's 0.13.N K3 jailbreak by [scripts/build-installer-payloads.sh](scripts/build-installer-payloads.sh) with two documented modifications under GPLv3:
+  1. `src/linkjail/bin/linkjail`: quotes `"${us_binfile}"` when calling `kindletool convert` so filenames containing spaces (e.g., browser `(1)` suffixes) do not trigger `U007`.
+  2. `3.2.1-jb.sig`: preserves existing yifanlu jailbreaks instead of aborting with `U006`, guards `EIPS_MAXLINES` defaults, and appends CinderOS's `ota-install.sh` stage.
+- The standalone CinderOS install/uninstall packages (`Update_cinderos_*_install.bin` and `Update_cinderos_*_uninstall.bin`) contain only CinderOS binaries, scripts, open-licensed fonts, and WordNet 3.1.
+- Please report issues with CinderOS's 1-step all-in-one packages to the CinderOS repository rather than upstream NiLuJe / MobileRead threads.

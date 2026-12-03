@@ -10,6 +10,7 @@
 #   make package-voyage  -> dist/kual-extensions/crosspoint-voyage/ + dist/crosspoint-voyage-kual.tar.gz
 #   make clean           -> remove build artifacts
 
+CINDEROS_VERSION ?= 0.1.0
 ROOT        := $(CURDIR)
 CP          := crosspoint-reader
 SIM         := crosspoint-simulator
@@ -99,14 +100,16 @@ COMMON_DEFS := \
 	-DFREEINK_DEVICE_KINDLE3=1 \
 	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
 	-DFREEINK_FONT_ENABLE_CFF=1 \
-	-DCROSSPOINT_VERSION=\"2.0.0-kindle3\" \
+	-DCINDEROS_VERSION=\"$(CINDEROS_VERSION)\" \
+	-DCROSSPOINT_VERSION=\"$(CINDEROS_VERSION)-kindle3\" \
 	$(COMMON_BASE_DEFS)
 
 VOYAGE_DEFS := \
 	-DFREEINK_DEVICE_KINDLE_VOYAGE=1 \
 	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
 	-DFREEINK_FONT_ENABLE_CFF=1 \
-	-DCROSSPOINT_VERSION=\"2.0.0-voyage\" \
+	-DCINDEROS_VERSION=\"$(CINDEROS_VERSION)\" \
+	-DCROSSPOINT_VERSION=\"$(CINDEROS_VERSION)-voyage\" \
 	$(COMMON_BASE_DEFS)
 
 COMMON_WARN := -Wno-deprecated-declarations -Wno-narrowing -Wno-unused-parameter -Wno-sign-compare -Wno-date-time
@@ -244,7 +247,8 @@ DX_DEFS     := \
 	-DFREEINK_DEVICE_KINDLE_DX=1 \
 	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
 	-DFREEINK_FONT_ENABLE_CFF=1 \
-	-DCROSSPOINT_VERSION=\"2.0.0-kindledx\" \
+	-DCINDEROS_VERSION=\"$(CINDEROS_VERSION)\" \
+	-DCROSSPOINT_VERSION=\"$(CINDEROS_VERSION)-kindledx\" \
 	$(COMMON_BASE_DEFS)
 DX_CFLAGS   := -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
 DX_CXXFLAGS := -std=gnu++20 -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_DX_NATIVE=1 -include $(HAL)/KindleCompat.h $(DX_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(DX_INCLUDES) $(COMMON_WARN)
@@ -385,11 +389,10 @@ $(K3_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activitie
 	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-# Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
-$(K3_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
+# Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) + Unicode space/joiner fallback into TtfEpdFont
+$(K3_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
 	@mkdir -p $(dir $@)
-	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "Kindle3TextTone.h"@' \
-	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle3::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	python3 scripts/patch-ttf-epdfont.py kindle3 $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 # Inject Kindle Keyboard 3 ebook-only Library & File Browser filter (Show All Files toggle, default Off)
@@ -477,10 +480,9 @@ $(DX_BUILD)/$(CP)/src/activities/reader/EpubReaderChapterSelectionActivity.o: $(
 	    -e 's@props\.itemsWindowFirst = static_cast<uint16_t>(windowStart);@props.itemsWindowFirst = static_cast<uint16_t>(windowStart);\n  props.itemsWindowCount = static_cast<uint16_t>(windowCount);@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h
+$(DX_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
 	@mkdir -p $(dir $@)
-	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "Kindle3TextTone.h"@' \
-	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle3::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	python3 scripts/patch-ttf-epdfont.py kindle3 $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(DX_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
@@ -524,11 +526,10 @@ $(VOYAGE_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blo
 	@mkdir -p $(dir $@)
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -c $< -o $@
 
-# Inject Kindle Voyage reader Font Weight (embolden26_6) into TtfEpdFont without touching upstream submodule
-$(VOYAGE_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(VOYAGE_HAL)/VoyageTextTone.h
+# Inject Kindle Voyage reader Font Weight (embolden26_6) + Unicode space/joiner fallback into TtfEpdFont
+$(VOYAGE_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(VOYAGE_HAL)/VoyageTextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
 	@mkdir -p $(dir $@)
-	sed -e 's@#include "TtfEpdFont.h"@#include "TtfEpdFont.h"\n#include "VoyageTextTone.h"@' \
-	    -e 's@ro\.stemDarkening = true;@ro.stemDarkening = true; ro.embolden26_6 = kindle_voyage::text_tone::embolden26_6ForFont(this, f.sizePx);@' $< > $@.gen.cpp && \
+	python3 scripts/patch-ttf-epdfont.py voyage $< $@.gen.cpp && \
 	$(VOYAGE_CXX) $(VOYAGE_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 # Inject Kindle Voyage ebook-only Library & File Browser filter + cc.db Kindle book metadata & handoff
@@ -588,6 +589,16 @@ $(SIM_BIN): $(SIM_OBJS)
 	$(SIM_CXX) $(SIM_OBJS) -o $@ $(SIM_LDFLAGS)
 	@echo "Built desktop 600x800 simulator binary: $@"
 	@ls -lh $@
+
+$(SIM_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activities/boot_sleep/SleepActivity.cpp scripts/patch-k3-sleep-screen.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
+	$(SIM_CXX) $(SIM_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(SIM_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-ttf-epdfont.py kindle3 $< $@.gen.cpp && \
+	$(SIM_CXX) $(SIM_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(SIM_BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)

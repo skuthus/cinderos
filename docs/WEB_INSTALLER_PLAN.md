@@ -1,88 +1,43 @@
-# CinderOS — All-in-One Web Installer Plan
+# CinderOS — Web Installer Architecture
 
-A zero-download, statically hosted **Chrome / Edge Web Installer** (published via **GitHub Pages** on `skuthus/cinderos`, with local `make serve-installer` for development) that turns installing CinderOS on a Kindle into a single-step flow — starting with **Kindle Keyboard 3** (`k3w` / `k3g` / `k3gb`) and architected via a pluggable device registry so **Kindle Voyage** and future models use the exact same one-click experience.
+The CinderOS Web Installer is a statically hosted, single-page web application (published via **GitHub Pages** on `skuthus/cinderos`, with local `make serve-installer` for development) that delivers self-contained OTA `.bin` packages tailored to each supported Kindle model — working across Chrome, Firefox, Safari, and Edge on Linux, macOS, and Windows with no extra browser APIs required.
 
 ---
 
 ## Core Design Principles
 
-1. **Single-Step User Flow:** Plug Kindle into USB → open Web Installer in Chrome/Edge → click **Connect Kindle** → automated **Software Precheck Rail** passes → click **Install CinderOS** → eject & tap **Update Your Kindle** → Kindle reboots straight into CinderOS.
-2. **Zero-Question Opinionated Defaults:** No setup wizards or post-install terminal steps. Installs with:
-   - **Native Early Parallel Boot (`S01crosspoint-early`)** enabled (~15 s cold boot from power-off)
-   - **Wi-Fi Off / Airplane Mode** by default (toggleable in Settings)
-   - **Bundled starter fonts** (Noto Serif / Noto Sans)
+1. **Guided Single-File Download Flow:** Select your Kindle model (4-character serial prefix: `B008`, `B006`, `B00A`, `B009`) and current firmware/jailbreak state → browser fetches the exact `.bin` package, checks its download integrity against `manifest.json` (size + SHA-256) → copy that one `.bin` to the Kindle USB drive root, eject, and tap **Update Your Kindle**.
+2. **Opinionated Defaults:** Installs with:
+   - **Native Early Parallel Boot (`S01crosspoint-early`)** enabled (~15 s cold boot from power-off) without modifying `/etc/init.d/framework`
+   - **Wi-Fi Off / Airplane Mode** by default on K3 (toggleable in Settings)
+   - **4 editorial font families** (`Bitter`, `Literata`, `Source Serif 4`, `Lexend`) + offline **WordNet 3.1** English dictionary
    - **Ebook-only Library filter** enabled
-   - Preserves existing books, `.crosspoint/` reading progress, and user fonts on upgrades.
-3. **Software Precheck Rail (Dual-Layer):**
-   - **Browser-side rail** (before writing a single byte): verifies Chrome/Edge File System Access API (`showDirectoryPicker`), valid Kindle USB volume, model/firmware compatibility, jailbreak status, clean root (no stale `update*.bin` / `.partial` files), and write permissions.
-   - **On-device rail** (inside the `.bin` installer script): re-verifies exact hardware board ID (`luigi` / `B006` / `B008` / `B00A`), kernel (`2.6.26`), `/etc/init.d/framework` presence, and file checksums before touching `/etc/rc5.d/`.
-4. **Upfront Questions Only When Hardware Requires It:** If a stock Kindle 3's USB drive doesn't expose its 4-character serial prefix (`B008` / `B006` / `B00A`) in `/mnt/us/system/`, the precheck rail asks for those 4 characters *before* onboarding begins. Once Install starts, the entire deployment is unattended.
-5. **Multi-Kindle Extensible Architecture:** All device logic lives in a declarative `devices.json` manifest + per-family adapter modules (`adapters/kindle3.js`, future `adapters/voyage.js`, etc.). Adding a new Kindle never changes the user's workflow.
+   - Preserves existing books, `.crosspoint/` reading progress, notes, and user fonts on upgrades.
+3. **On-Device Integrity Rail (`ota-install.sh`):**
+   - Verifies `/proc/usid` hardware prefix (`B008` / `B006` / `B00A` / `B009`) before unpacking (fails closed if unreadable or mismatched).
+   - Unpacks the self-contained payload onto `/mnt/us`, checks for archive/disk errors, and verifies every extracted file against `cinder-payload.md5` before touching `/etc/rc5.d/`.
+4. **100% Reversible:** Dedicated signed uninstall `.bin` packages (plus on-device *Settings → System → Reset & Uninstall* and the USB escape hatch) remove all CinderOS rootfs hooks and restore stock Amazon Kindle OS without touching books or notes.
 
 ---
 
-## Stock / Unjailbroken Kindle 3 Strategy (Verify Single-Pass First)
-
-On a **stock (unjailbroken) Kindle 3**, Amazon's OTA updater (`otaup`) only accepts packages signed with Amazon's key until the MobileRead developer public key (`/etc/uks/pubdevkey01.pem`) is installed.
-
-- **Already Jailbroken K3 (detected automatically via `linkjail/`, `extensions/`, `MKK`, etc.):**
-  - Web Installer writes `/extensions/crosspoint/*`, starter fonts, default settings, and a signed `Update_cinderos_k3*_install.bin` (built with `KindleTool`).
-  - User ejects and taps **Menu → Settings → Menu → Update Your Kindle** → installs Native Parallel Boot and reboots straight into CinderOS.
-- **Stock / Unjailbroken K3:**
-  - **First task in Phase 1:** Verify whether a **single-pass stock K3 `.bin`** (combining the K3 jailbreak key install + our `autostart-ctl.sh enable-native` hook) works safely across FW 3.0–3.4.3.
-  - If single-pass works safely: **1 USB plug-in, 1 Update Your Kindle** even from 100% stock!
-  - If FW 3.4.x strictly requires rebooting after installing `/etc/uks/pubdevkey01.pem` before `otaup` executes custom-signed scripts: Web Installer stages everything in one USB session and guides the user cleanly through the minimal on-device step with zero extra downloads.
-
----
-
-## Proposed Repository Structure
+## Repository Structure
 
 ```text
 installer/
-├── index.html                  # Clean, responsive single-page Web Installer UI
-├── styles.css                  # Minimalist e-ink-inspired design system
-├── app.js                      # State machine: Connect -> Precheck Rail -> Install -> Done
-├── fs-client.js                # Chrome/Edge File System Access API wrapper + WebCrypto SHA-256
-├── devices.json                # Extensible device manifest (K3W, K3G, K3GB; ready for Voyage+)
-├── adapters/
-│   ├── registry.js             # Auto-detects device family from /mnt/us volume
-│   └── kindle3.js              # K3 precheck rail, jailbreak detection, & payload planner
+├── index.html                  # Single-page Web Installer UI
+├── styles.css                  # Editorial e-ink-inspired design system
+├── app.js                      # Model selector, manifest integrity check, & guided steps
+├── devices.json                # Declarative device registry (K3W, K3G, K3GB, DXG)
 └── payloads/                   # Generated by `make installer` (published to GitHub Pages)
-    └── manifest.json
+    ├── manifest.json           # Version, gitRev, exact byte sizes, SHA-256 & MD5 hashes
+    ├── bundles/                # Self-contained install & 1-step all-in-one OTA .bin files
+    ├── ota/                    # Signed CinderOS uninstall & full-uninstall OTA .bin files
+    └── jailbreak/              # Pinned untouched NiLuJe 0.13.N legacy jailbreak .bin files
 
 scripts/
-├── build-kindletool.sh         # Builds/fetches KindleTool for signing OTA v1 .bin packages
-└── build-installer-payloads.sh # Packages crosspoint-kindle3 + fonts + signed OTA .bin + SHA-256 manifest
+├── build-kindletool.sh         # Builds KindleTool for signing OTA v1 .bin packages
+└── build-installer-payloads.sh # Rebuilds binaries, signs OTA .bins, verifies pinned JB hashes, emits manifest.json
 
 .github/workflows/
-└── deploy-installer.yml        # Builds binaries + OTA .bins + publishes installer/ to GitHub Pages
+└── release.yml                 # Builds binaries & payloads, publishes GitHub Release + GitHub Pages
 ```
-
----
-
-## Phased Implementation Plan
-
-### Phase 1 — Stock Single-Pass Verification & On-Device Signed OTA `.bin` (Kindle 3)
-1. **Verify single-pass stock K3 feasibility** (inspect how K3's `otaup` handles the stock K3 jailbreak across FW 3.0–3.4.3 and whether a single `.bin` can both install `/etc/uks/pubdevkey01.pem` and invoke `autostart-ctl.sh enable-native`).
-2. Add `scripts/build-kindletool.sh` and `scripts/build-installer-payloads.sh` (plus `make installer` target).
-3. Create `kual-extension/crosspoint/bin/ota-install.sh` packaged into `Update_cinderos_k3w_install.bin`, `Update_cinderos_k3g_install.bin`, and `Update_cinderos_k3gb_install.bin`:
-   - Runs the **on-device precheck rail** (board ID, `crosspoint-kindle3` checksum, `/etc/init.d/framework` check).
-   - Applies opinionated defaults (`wifi_enabled.txt = 0`, `native_boot` flag).
-   - Calls `autostart-ctl.sh enable-native` (installs `S01crosspoint-early` + `S95framework` wrapper safely without modifying `/etc/init.d/framework`).
-   - Displays clear `eips` progress messages and reboots cleanly straight into CinderOS.
-
-### Phase 2 — Web Installer Core & Software Precheck Rail
-1. Build `installer/` static web app (`index.html`, `styles.css`, `app.js`, `fs-client.js`, `adapters/registry.js`, `adapters/kindle3.js`, `devices.json`).
-2. Implement the **Software Precheck Rail** UI with live pass/warn/fail checks:
-   - Browser support (`showDirectoryPicker`)
-   - Kindle USB volume validation (`system/`, `documents/`)
-   - Model & firmware detection (`system/version.txt`, variant `B008`/`B006`/`B00A` with upfront inline selector only if unreadable from USB)
-   - Jailbreak state detection (jailbroken vs. stock)
-   - Root cleanliness & writeability check (auto-cleans stale `update.bin.tmp.partial`)
-   - Existing CinderOS detection (fresh install vs. non-destructive upgrade preserving books & progress)
-3. Implement single-click **Install CinderOS** with WebCrypto SHA-256 verification, live progress bar, and visual eject + **Update Your Kindle** completion instructions.
-
-### Phase 3 — Local Testing, Real K3 Hardware Verification & GitHub Pages CI
-1. Add `make serve-installer` and test end-to-end in Chrome against real **Kindle Keyboard 3 (`B008`)** via USB.
-2. Verify automated mock-volume precheck tests (stock K3, jailbroken K3, non-Kindle folder, stale `.partial` root) and real-hardware **Update Your Kindle** → ~15 s reboot straight into CinderOS.
-3. Add `.github/workflows/deploy-installer.yml` to publish the static web installer + signed payloads to **GitHub Pages**.

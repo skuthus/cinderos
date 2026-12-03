@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CinderOS Web Installer — Fast Editorial E-Reader OS for Classic Kindles</title>
-  <meta name="description" content="Install CinderOS on Kindle Keyboard 3 (B008/B006/B00A) and Kindle DX Graphite (B009) with a single SHA-256 verified .bin package. Fast parallel boot, editorial typography, offline dictionary, and 100% reversible." />
+  <meta name="description" content="Install CinderOS on Kindle Keyboard 3 (B008/B006/B00A) and Kindle DX Graphite (B009) with a single ready-to-copy .bin package. Fast parallel boot, editorial typography, offline dictionary, and 100% reversible." />
   <meta property="og:title" content="CinderOS Web Installer" />
   <meta property="og:description" content="Turn a classic Kindle Keyboard 3 or Kindle DX Graphite into a fast, editorial e-reader OS in one reboot — 100% reversible." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://skuthus.github.io/cinderos/install/" />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="CinderOS Web Installer" />
-  <meta name="twitter:description" content="One-file verified installer for CinderOS on Kindle Keyboard 3 and Kindle DX Graphite." />
+  <meta name="twitter:description" content="One-file web installer for CinderOS on Kindle Keyboard 3 and Kindle DX Graphite." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111111'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='38' fill='%23ffffff'%3EC%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css?v=5" />
   <script>
@@ -111,7 +111,7 @@
         <button id="btn-back-safety" class="btn btn-secondary btn-sm">Back to Warnings</button>
       </div>
       <p class="card-subtitle">
-        Works on Linux, macOS, and Windows in any browser — generates a SHA-256 verified, ready-to-copy <code>.bin</code> package.
+        Works on Linux, macOS, and Windows in any browser — downloads a checksummed, ready-to-copy <code>.bin</code> package.
       </p>
 
       <div id="stage2-banner" class="callout callout-ok hidden">
@@ -153,21 +153,6 @@
           <label class="radio-pill">
             <input type="radio" name="k3-fw" value="3.0-3.2" id="fw-30" />
             <span>FW 3.0 – 3.2 (Older firmware · 2 steps)</span>
-          </label>
-        </div>
-      </div>
-
-      <!-- DXG firmware branch (only shown for Stock DXG) -->
-      <div id="dxg-fw-section" class="hidden">
-        <div class="section-label">3. Kindle DX Graphite Firmware Version</div>
-        <div class="inline-options">
-          <label class="radio-pill">
-            <input type="radio" name="dxg-fw" value="2.5.x" id="dxg-fw-25" checked />
-            <span>FW 2.5.x (Stock Amazon DXG · 2 steps)</span>
-          </label>
-          <label class="radio-pill">
-            <input type="radio" name="dxg-fw" value="3.2.1+" id="dxg-fw-321" />
-            <span>FW 3.2.1+ (Community 3.x DXG port · 1-Step!)</span>
           </label>
         </div>
       </div>
@@ -223,8 +208,8 @@
 
     <!-- STEP 3: PROGRESS & FINISH ON KINDLE -->
     <section id="panel-finish" class="card hidden">
-      <h2 class="card-title" id="finish-title">Preparing Verified Package…</h2>
-      <p class="card-subtitle" id="finish-subtitle">Verifying SHA-256 checksum in your browser before download.</p>
+      <h2 class="card-title" id="finish-title">Preparing Package…</h2>
+      <p class="card-subtitle" id="finish-subtitle">Checking download integrity (SHA-256) in your browser before saving.</p>
 
       <div id="progress-block" class="progress-wrap">
         <div class="progress-meta">
@@ -257,7 +242,7 @@
       </div>
 
       <details class="log-details" id="log-details">
-        <summary>Show SHA-256 verification log</summary>
+        <summary>Show download integrity log</summary>
         <pre id="transfer-log" class="log-pre"></pre>
       </details>
     </section>
