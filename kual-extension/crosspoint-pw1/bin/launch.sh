@@ -85,10 +85,10 @@ if [ -f "$PIDFILE" ]; then
 fi
 echo $$ > "$PIDFILE"
 
+# Launcher events (exit codes, sleep/wake, USB) are always logged: they are few, and without
+# them an unexpected exit leaves nothing to diagnose.
 logmsg() {
-  if [ "$DEBUG" -eq 1 ]; then
-    echo "[PW1-LAUNCH] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$TMPLOG"
-  fi
+  echo "[PW1-LAUNCH] $(date '+%H:%M:%S' 2>/dev/null) $1" >> "$TMPLOG"
 }
 
 if [ ! -f "$BIN" ]; then
@@ -286,7 +286,39 @@ stop_sleep_watcher() {
   fi
 }
 
+# Copy the RAM log to the userstore every 15 s while CinderOS runs, so an exit that skips
+# cleanup (launcher killed, device reset, /mnt/us already lent to USB) still leaves a recent log.
+FLUSH_PID=""
+start_log_flusher() {
+  (
+    while kill -0 "$LAUNCHER_PID" 2>/dev/null; do
+      sleep 15
+      if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
+        cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+      fi
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  FLUSH_PID=$!
+}
+
+stop_log_flusher() {
+  if [ -n "$FLUSH_PID" ]; then
+    kill "$FLUSH_PID" 2>/dev/null || true
+    wait "$FLUSH_PID" 2>/dev/null || true
+    FLUSH_PID=""
+  fi
+}
+
+# Kernel messages explain exits the app can't log itself (OOM killer, kernel oops).
+append_kernel_log() {
+  if has_cmd dmesg; then
+    echo "[PW1-LAUNCH] --- dmesg tail ---" >> "$TMPLOG"
+    dmesg 2>/dev/null | tail -n 40 >> "$TMPLOG" 2>/dev/null || true
+  fi
+}
+
 cleanup() {
+  stop_log_flusher
   stop_sleep_watcher
   stop_usb_watcher
 
@@ -294,6 +326,9 @@ cleanup() {
     kill "$CP_PID" 2>/dev/null || true
     CP_PID=""
   fi
+
+  logmsg "cleanup (rc=${RC:-none}, usb=$HANDOFF_USB, mnt_us=$(grep -q " /mnt/us " /proc/mounts 2>/dev/null && echo mounted || echo gone))"
+  case "${RC:-0}" in 0|42|43|44|45|46) ;; *) append_kernel_log ;; esac
 
   # Flush /var/tmp debug log back to /mnt/us BEFORE resuming volumd / GUI
   if [ -f "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
@@ -334,8 +369,17 @@ cleanup() {
 
 trap cleanup EXIT INT TERM
 
+# Keep the previous session's RAM log (plus the kernel log) before starting a new one: if that
+# session ended without saving it (launcher killed, /mnt/us already lent to USB), this is the
+# only copy left.
+if [ -s "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
+  append_kernel_log
+  cp -f "$TMPLOG" "$EXTDIR/crosspoint-pw1.prev.log" 2>/dev/null || true
+fi
 : > "$TMPLOG"
+LAUNCHER_PID=$$
 logmsg "starting PW1 launcher (native=$NATIVE_BOOT)"
+start_log_flusher
 
 suspend_kindle_gui
 pause_volumd
@@ -397,7 +441,6 @@ cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
 # Boot health: once CinderOS has stayed up for 30 s, clear the Upstart boot-loop counter and,
 # if this is a fresh install's one-shot trial boot, promote it to permanent Native Boot.
 STATE_DIR=/var/local/cinderos
-LAUNCHER_PID=$$
 (
   sleep 30
   if kill -0 "$LAUNCHER_PID" 2>/dev/null; then
