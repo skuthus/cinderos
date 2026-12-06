@@ -16,6 +16,7 @@ src = open(src_path, "r", encoding="utf-8").read()
 # kindle3-pw1: the Kindle Keyboard 3 interface on the 212-PPI Paperwhite. TrueType fonts are
 # rasterized at 190 DPI instead of 150 (150 * 212/167), so every UI and reading font comes out
 # the same physical size as on the 167-PPI Kindle Keyboard 3.
+pw1 = mode == "kindle3-pw1"
 if mode == "kindle3-pw1":
     dpi_anchor = "FONT_RASTER_DPI * 64u"
     assert src.count(dpi_anchor) == 2, "FONT_RASTER_DPI anchors not found in TtfEpdFont.cpp"
@@ -82,4 +83,47 @@ fallback_block = """  if (gid == 0 && cp != REPLACEMENT_GLYPH) {
   }"""
 
 src = src.replace(gid_anchor, fallback_block, 1)
+
+# kindle3-pw1: make the glyph/kerning caches safe across threads. The render task draws under
+# RenderLock, but some code measures or draws text from the main loop without it, and two threads
+# faulting into the same face corrupted its caches (a SIGSEGV inside the kerning cache insert, and
+# a tripped glyph-failure flag that left uncached letters blank). Every TtfEpdFont entry point now
+# takes one process-wide recursive mutex (recursive: they call each other; one lock for all fonts, so
+# eviction across fonts cannot deadlock; ComplexShaper is only reached through these, so its own
+# mutex always nests inside). Glyph tables and bitmap arenas are reserved at their full cap, so a
+# pointer handed to the renderer is never moved by another thread's fault.
+if pw1:
+    import re
+    src = src.replace(extra_incs, extra_incs + "\n#include <mutex>", 1)
+    lock_def = (
+        "\nnamespace {\n"
+        "std::recursive_mutex& cinderFontMutex() {\n"
+        "  static std::recursive_mutex m;\n"
+        "  return m;\n"
+        "}\n"
+        "}  // namespace\n"
+        "#define CINDER_FONT_LOCK std::lock_guard<std::recursive_mutex> cinderFontLock_(cinderFontMutex());\n"
+    )
+    # After the include block: before the first namespace/definition that follows the includes.
+    first_ns = src.index("\nnamespace {")
+    src = src[:first_ns] + lock_def + src[first_ns:]
+    locked = ["load", "loadVariantOf", "faultGlyph", "faultKern", "shapeThunk", "advanceThunk",
+              "bitmapThunk", "coverageThunk", "loadTable", "build", "addCoverage", "clearCache",
+              "releaseResidentCaches"]
+    for name in locked:
+        m = re.search(r"\n[^\n;]*TtfEpdFont::" + name + r"\([^{;]*\)\s*(const\s*)?\{\n", src)
+        assert m, "TtfEpdFont::" + name + " definition not found"
+        src = src[:m.end()] + "  CINDER_FONT_LOCK\n" + src[m.end():]
+    table_old = ("reserveChecked(f.glyphs, f.glyphs.size() + 1, kTableStep, f.maxGlyphs) &&\n"
+                 "           reserveChecked(f.cps, f.cps.size() + 1, kTableStep, f.maxGlyphs) &&\n"
+                 "           reserveChecked(f.slot, f.slot.size() + 1, kTableStep, f.maxGlyphs)")
+    assert src.count(table_old) == 1, "glyph table reserve anchor not found"
+    src = src.replace(table_old,
+                      "reserveChecked(f.glyphs, f.maxGlyphs, f.maxGlyphs, f.maxGlyphs) &&\n"
+                      "           reserveChecked(f.cps, f.maxGlyphs, f.maxGlyphs, f.maxGlyphs) &&\n"
+                      "           reserveChecked(f.slot, f.maxGlyphs, f.maxGlyphs, f.maxGlyphs)")
+    arena_old = "reserveChecked(bmpVec, bmpUsed + bytes, 4096, bmpCap)"
+    assert src.count(arena_old) == 2, "bitmap arena reserve anchors not found"
+    src = src.replace(arena_old, "reserveChecked(bmpVec, std::max(bmpCap, bmpUsed + bytes), bmpCap, bmpCap)")
+
 open(dst_path, "w", encoding="utf-8").write(src)
