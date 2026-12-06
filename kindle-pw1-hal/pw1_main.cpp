@@ -318,6 +318,13 @@ int main(int argc, char **argv) {
   std::signal(SIGUSR2, handleUsbSignal);
   std::signal(SIGPIPE, SIG_IGN);
 
+  // launch.sh signals this pid (SIGUSR1 sleep, SIGUSR2 USB). Its own `$!` can be an intermediate
+  // busybox ash process rather than this binary, which the signal would kill instead.
+  if (FILE *pf = std::fopen("/var/tmp/crosspoint-pw1-app.pid", "w")) {
+    std::fprintf(pf, "%d\n", static_cast<int>(getpid()));
+    std::fclose(pf);
+  }
+
   setup();
   if (std::getenv("CROSSPOINT_PW1_FONTTEST")) _exit(runUiFontSelfTest() == 0 ? 0 : 1);
   std::fprintf(stderr, "[PW1-FONT] UI font at launch: '%s' (reader: '%s', %d font families found)\n",

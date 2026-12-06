@@ -135,9 +135,12 @@ suspend_kindle_gui() {
     return
   fi
 
-  # Prevent powerd idle screensaver and unload blanket screensaver/splash before pausing GUI
+  # Keep powerd's screensaver ENABLED (preventScreenSaver=0, as on the Kindle Keyboard 3): with it
+  # set to 1 powerd ignores the Power button, so goingToScreenSaver never fires and CinderOS can't
+  # sleep. powerd's idle timer is held off by the keep-awake loop instead (start_keepawake).
+  # Unload the blanket screensaver/splash so Amazon's screensaver never draws over CinderOS.
   if has_cmd lipc-set-prop; then
-    lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload splash >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload screensaver >/dev/null 2>&1 || true
   fi
@@ -212,27 +215,142 @@ resume_volumd() {
   fi
 }
 
+# PID of the CinderOS binary itself. `$!` from the launch line can be an intermediate busybox ash
+# process (ash keeps one when traps are set), and a SIGUSR1/SIGUSR2 sent there kills that shell
+# instead of reaching CinderOS's handler. CinderOS writes its own pid at startup.
+APP_PIDFILE="/var/tmp/crosspoint-pw1-app.pid"
+app_pid() {
+  _ap="$(cat "$APP_PIDFILE" 2>/dev/null || true)"
+  if [ -n "$_ap" ] && kill -0 "$_ap" 2>/dev/null; then
+    echo "$_ap"
+  else
+    echo "$1"
+  fi
+}
+
+# Power button: the PW1 has no evdev power key (the PMIC reports it to powerd), so wait for powerd's
+# goingToScreenSaver and ask CinderOS to draw its sleep screen and exit 42 (SIGUSR1).
+# Pass -s 0 (infinite timeout; default lipc-wait-event timeout on FW 5.x is 30s!).
 start_sleep_watcher() {
   _target_pid="$1"
   rm -f "$LWE_PIDFILE"
-  # Pass -s 0 (infinite timeout; default lipc-wait-event timeout on FW 5.x is 30s!)
-  # Catches powerd goingToScreenSaver if triggered externally.
-  if has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
-    (
+  if ! has_cmd lipc-wait-event; then
+    logmsg "sleep watcher: lipc-wait-event missing"
+    return
+  fi
+  (
+    while kill -0 "$_target_pid" 2>/dev/null; do
+      if ! pidof powerd >/dev/null 2>&1; then
+        sleep 1
+        continue
+      fi
       lipc-wait-event -s 0 com.lab126.powerd goingToScreenSaver </dev/null >/dev/null 2>&1 &
       _lwepid=$!
       echo "$_lwepid" > "$LWE_PIDFILE"
-      wait "$_lwepid" 2>/dev/null || exit 0
+      wait "$_lwepid" 2>/dev/null
+      _rc=$?
       rm -f "$LWE_PIDFILE"
-      if kill -0 "$_target_pid" 2>/dev/null; then
-        logmsg "powerd goingToScreenSaver detected; signaling CrossPoint pid=$_target_pid"
-        if has_cmd lipc-set-prop; then
-          lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
-        fi
-        kill -USR1 "$_target_pid" 2>/dev/null || true
+      kill -0 "$_target_pid" 2>/dev/null || exit 0
+      if [ "$_rc" -ne 0 ]; then
+        logmsg "sleep watcher: lipc-wait-event exited rc=$_rc; retrying in 1s"
+        sleep 1
+        continue
       fi
-    ) &
-    WATCHER_PID=$!
+      _sig_pid="$(app_pid "$_target_pid")"
+      logmsg "powerd goingToScreenSaver detected; signaling CinderOS pid=$_sig_pid"
+      if has_cmd lipc-set-prop; then
+        lipc-set-prop -i com.lab126.powerd deferSuspend 5 >/dev/null 2>&1 || true
+      fi
+      kill -USR1 "$_sig_pid" 2>/dev/null || true
+      exit 0
+    done
+  ) &
+  WATCHER_PID=$!
+}
+
+# Power button. On the PW1 the PMIC reports presses only to the kernel ("pmic: PWRON1 event"); a
+# component of Amazon's GUI relays them to powerd (its powerButton property), and CinderOS stops that
+# GUI, so powerd never sees the button and never fires goingToScreenSaver. Watch the kernel's own
+# message instead and ask CinderOS to draw its sleep screen and exit 42 (SIGUSR1).
+# Presses in the first few seconds are ignored: the press that woke the Kindle is logged around
+# the time CinderOS relaunches and must not send it straight back to sleep.
+PWRON_PID=""
+PWRON_TAIL_PIDFILE="/var/tmp/crosspoint-pw1-pwron-tail.pid"
+start_pwron_watcher() {
+  _target_pid="$1"
+  (
+    _started="$(date +%s 2>/dev/null || echo 0)"
+    _press() {
+      _now="$(date +%s 2>/dev/null || echo 0)"
+      if [ $((_now - _started)) -lt 4 ]; then
+        logmsg "power button: ignoring press within 4 s of launch/wake"
+        return 1
+      fi
+      _sig_pid="$(app_pid "$_target_pid")"
+      logmsg "power button (PWRON1); asking CinderOS pid=$_sig_pid to sleep"
+      kill -USR1 "$_sig_pid" 2>/dev/null || true
+      return 0
+    }
+    if [ -f /var/log/messages ]; then
+      logmsg "power button: watching /var/log/messages for PWRON1"
+      ( tail -n 0 -f /var/log/messages 2>/dev/null & echo $! > "$PWRON_TAIL_PIDFILE"; wait ) | while read -r _line; do
+        case "$_line" in *PWRON1*) _press && break ;; esac
+      done
+    else
+      logmsg "power button: no /var/log/messages, polling dmesg for PWRON1"
+      _count="$(dmesg 2>/dev/null | grep -c PWRON1)"
+      while kill -0 "$_target_pid" 2>/dev/null; do
+        sleep 1
+        _new="$(dmesg 2>/dev/null | grep -c PWRON1)"
+        if [ "$_new" -gt "$_count" ]; then
+          _count="$_new"
+          _press && break
+        fi
+        _count="$_new"
+      done
+    fi
+  ) </dev/null >/dev/null 2>&1 &
+  PWRON_PID=$!
+}
+
+stop_pwron_watcher() {
+  if [ -f "$PWRON_TAIL_PIDFILE" ]; then
+    kill "$(cat "$PWRON_TAIL_PIDFILE" 2>/dev/null)" 2>/dev/null || true
+    rm -f "$PWRON_TAIL_PIDFILE"
+  fi
+  if [ -n "$PWRON_PID" ]; then
+    kill "$PWRON_PID" 2>/dev/null || true
+    wait "$PWRON_PID" 2>/dev/null || true
+    PWRON_PID=""
+  fi
+}
+
+# powerd can't see touches (CinderOS grabs the touchscreen), so with its screensaver enabled its idle
+# timer would sleep the Kindle mid-read. Reset that timer every 60 s while CinderOS runs; CinderOS's
+# own Sleep timeout decides when to sleep.
+KEEPAWAKE_PID=""
+start_keepawake() {
+  has_cmd lipc-set-prop || return
+  (
+    _first=1
+    while kill -0 "$1" 2>/dev/null; do
+      lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 >/dev/null 2>&1
+      _rc=$?
+      if [ "$_first" -eq 1 ]; then
+        logmsg "keep-awake: touchScreenSaverTimeout rc=$_rc, powerd state=$(lipc-get-prop -s com.lab126.powerd state 2>/dev/null), preventScreenSaver=$(lipc-get-prop -i com.lab126.powerd preventScreenSaver 2>/dev/null)"
+        _first=0
+      fi
+      sleep 60
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  KEEPAWAKE_PID=$!
+}
+
+stop_keepawake() {
+  if [ -n "$KEEPAWAKE_PID" ]; then
+    kill "$KEEPAWAKE_PID" 2>/dev/null || true
+    wait "$KEEPAWAKE_PID" 2>/dev/null || true
+    KEEPAWAKE_PID=""
   fi
 }
 
@@ -252,8 +370,9 @@ start_usb_watcher() {
       wait "$_lwepid" 2>/dev/null || exit 0
       rm -f "$USB_LWE_PIDFILE"
       if kill -0 "$_target_pid" 2>/dev/null; then
-        logmsg "hal usbPlugIn detected; asking CinderOS pid=$_target_pid to hand off to USB"
-        kill -USR2 "$_target_pid" 2>/dev/null || true
+        _sig_pid="$(app_pid "$_target_pid")"
+        logmsg "hal usbPlugIn detected; asking CinderOS pid=$_sig_pid to hand off to USB"
+        kill -USR2 "$_sig_pid" 2>/dev/null || true
       fi
     ) &
     USB_WATCHER_PID=$!
@@ -321,9 +440,11 @@ cleanup() {
   stop_log_flusher
   stop_sleep_watcher
   stop_usb_watcher
+  stop_keepawake
+  stop_pwron_watcher
 
   if [ -n "$CP_PID" ] && kill -0 "$CP_PID" 2>/dev/null; then
-    kill "$CP_PID" 2>/dev/null || true
+    kill "$(app_pid "$CP_PID")" "$CP_PID" 2>/dev/null || true
     CP_PID=""
   fi
 
@@ -346,7 +467,7 @@ cleanup() {
   resume_volumd
   resume_kindle_gui
 
-  rm -f "$RUNBIN" "$PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
+  rm -f "$RUNBIN" "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
 
   # If exiting for Auto-USB Drive Mode or Kindle Reader Handoff, spawn the completely
   # detached watcher AFTER Kindle GUI and volumd are running and all /mnt/us references are closed.
@@ -461,16 +582,21 @@ while true; do
   if [ -f "$TMPLOG" ] && [ "$(wc -c < "$TMPLOG" 2>/dev/null || echo 0)" -gt 262144 ]; then
     tail -c 131072 "$TMPLOG" > "$TMPLOG.tmp" 2>/dev/null && mv -f "$TMPLOG.tmp" "$TMPLOG"
   fi
+  rm -f "$APP_PIDFILE"
   "$RUNBIN" >> "$TMPLOG" 2>&1 &
   CP_PID=$!
 
   start_sleep_watcher "$CP_PID"
   start_usb_watcher "$CP_PID"
+  start_keepawake "$CP_PID"
+  start_pwron_watcher "$CP_PID"
   wait "$CP_PID"
   RC=$?
   CP_PID=""
   stop_sleep_watcher
   stop_usb_watcher
+  stop_keepawake
+  stop_pwron_watcher
 
   logmsg "crosspoint exited with rc=$RC"
 
