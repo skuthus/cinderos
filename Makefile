@@ -777,6 +777,15 @@ $(PW1_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(
 	python3 scripts/patch-ttf-epdfont.py kindle3-pw1 $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+# Line spacing at the PW1's 190-DPI raster: glyphs are rasterized at 190 DPI (patch-ttf-epdfont.py
+# kindle3-pw1), but line height comes from EpdFontFamily's point size at FONT_RASTER_DPI (150), which
+# left PW1 lines at K3 pixel pitch, physically ~21% tighter. Scale it by the same 190/150.
+$(PW1_BUILD)/$(CP)/lib/GfxRenderer/GfxRenderer.o: $(CP)/lib/GfxRenderer/GfxRenderer.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'getSizeInPixels() \* compression' $< || { echo "PW1 line-height anchor missing in $<" >&2; exit 1; }
+	sed -e 's@getSizeInPixels() \* compression@getSizeInPixels() * (190.0f / FONT_RASTER_DPI) * compression@' $< > $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/GfxRenderer -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 # Inject Kindle Keyboard 3 ebook-only Library & File Browser filter (Show All Files toggle, default Off)
 $(PW1_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
 	@mkdir -p $(dir $@)

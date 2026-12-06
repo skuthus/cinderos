@@ -119,14 +119,12 @@ inline std::vector<std::string> weightOptionLabels() {
   return out;
 }
 
-// FreeType outline emboldening strength (26.6 fixed-point pixels) tuned for 167 PPI Pearl.
-// Returns 0 for UI chrome fonts so menus stay crisp.
-inline int32_t embolden26_6ForFont(const void* ttfFontPtr, uint16_t sizePx) {
-  if (isUiFont(ttfFontPtr)) return 0;
-  const uint8_t w = getWeight();
-  if (w == 0 || sizePx == 0) return 0;
-  const int32_t px26_6 = static_cast<int32_t>(sizePx) * 64;
+// FreeType outline emboldening strength (26.6 fixed-point pixels) for a Font Weight level,
+// tuned for 167 PPI Pearl.
+inline int32_t weightStrength26_6(uint8_t w, int32_t px26_6) {
   switch (w) {
+    case 0:
+      return 0;
     case 1:
       return std::max<int32_t>(14, px26_6 / 128);
     case 2:
@@ -139,6 +137,23 @@ inline int32_t embolden26_6ForFont(const void* ttfFontPtr, uint16_t sizePx) {
     default:
       return std::max<int32_t>(64, px26_6 / 28);
   }
+}
+
+// Emboldening for one font face. UI chrome fonts ignore the Font Weight setting so menus stay crisp.
+inline int32_t embolden26_6ForFont(const void* ttfFontPtr, uint16_t sizePx) {
+  if (sizePx == 0) return 0;
+  const int32_t px26_6 = static_cast<int32_t>(sizePx) * 64;
+#ifdef KINDLE_PW1_NATIVE
+  // Paperwhite (212 PPI): fonts are rasterized at 190 DPI to keep K3 physical sizes, but the
+  // auto-hinter still snaps stems to ~2 whole pixels, which is physically ~20% thinner than the
+  // same 2 px on the 167-PPI K3. Every font (UI included) gets the "+2 (Medium)" strength on top,
+  // so the PW1's Default weight measures the same stroke width as the K3's Default.
+  const int32_t base = weightStrength26_6(2, px26_6);
+#else
+  const int32_t base = 0;
+#endif
+  if (isUiFont(ttfFontPtr)) return base;
+  return base + weightStrength26_6(getWeight(), px26_6);
 }
 
 inline uint8_t& contrastRef() {
