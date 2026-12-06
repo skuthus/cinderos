@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "name": "CinderOS",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Launch CinderOS",
+          "priority": 1,
+          "action": "./bin/launch.sh",
+          "params": "",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Launch CinderOS (Debug Log)",
+          "priority": 2,
+          "action": "./bin/launch.sh",
+          "params": "--debug",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Enable Native Boot (Replaces Primer)",
+          "priority": 3,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "enable",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Disable Native Boot (Restore Stock)",
+          "priority": 4,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "disable",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Native Boot Status",
+          "priority": 5,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "status",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Inspect Paperwhite Hardware (Log)",
+          "priority": 6,
+          "action": "./bin/inspect-pw1.sh",
+          "params": "",
+          "exitmenu": false,
+          "status": false
+        }
+      ]
+    }
+  ]
+}

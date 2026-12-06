@@ -54,6 +54,24 @@ struct CinderHomeCache {
 
 CinderHomeCache gCinderHome;
 OptionPopup gHomeBookPopup;
+
+#ifdef KINDLE_PW1_NATIVE
+// Paperwhite touch: screen rect of every Editorial Home slot (slot == selectorIndex value),
+// recorded while rendering so a tap selects and activates exactly what is drawn there.
+// Kindle Keyboard 3 / DX builds have no touch and compile none of this.
+struct CinderHitRect {
+  int slot;
+  int x, y, w, h;
+};
+std::vector<CinderHitRect> gCinderHits;
+
+int cinderHitAt(int x, int y) {
+  for (const auto& r : gCinderHits) {
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r.slot;
+  }
+  return -1;
+}
+#endif
 uint32_t gHomeHiddenGen = 0;
 uint32_t gHomeFinishedGen = 0;
 
@@ -682,6 +700,21 @@ void HomeActivity::loop() {
     const auto nav = buildCinderBottomNav(slotItem());
     const int navCount = static_cast<int>(nav.size());
 
+    bool touchBookOptions = false;
+#ifdef KINDLE_PW1_NATIVE
+    {
+      int tx = 0, ty = 0;
+      if (mappedInput.wasScreenLongPress(tx, ty)) {
+        const int slot = cinderHitAt(tx, ty);
+        const bool isBookSlot = (bookCount > 0 && slot == 0) || (slot > ledgerIdx && slot < navBase);
+        if (isBookSlot) {
+          selectorIndex = slot;
+          touchBookOptions = true;
+        }
+      }
+    }
+#endif
+
     int focusedBookIdx = -1;
     if (bookCount > 0 && selectorIndex == 0) {
       focusedBookIdx = 0;
@@ -691,7 +724,7 @@ void HomeActivity::loop() {
     }
 
     if (focusedBookIdx >= 0 &&
-        (mappedInput.wasReleased(MappedInputManager::Button::Power) ||
+        (touchBookOptions || mappedInput.wasReleased(MappedInputManager::Button::Power) ||
          mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 750))) {
       const std::string targetPath = recentBooks[focusedBookIdx].path;
       const std::string targetTitle = recentBooks[focusedBookIdx].title;
@@ -781,6 +814,21 @@ void HomeActivity::loop() {
       onRecentBookSelected(recentBooks[0].path);
       return;
     }
+
+#ifdef KINDLE_PW1_NATIVE
+    {
+      int tx = 0, ty = 0;
+      if (mappedInput.wasScreenTapped(tx, ty)) {
+        const int slot = cinderHitAt(tx, ty);
+        if (slot >= 0) {
+          selectorIndex = slot;
+          requestUpdate();
+          activateCinderSelection();
+          return;
+        }
+      }
+    }
+#endif
 
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       activateCinderSelection();
@@ -1010,6 +1058,9 @@ void HomeActivity::render(RenderLock&&) {
   // =========================================================================
   if (useCinderEditorialHome(coverGridUi)) {
     if (!gCinderHome.valid) refreshCinderHomeCache(recentBooks);
+#ifdef KINDLE_PW1_NATIVE
+    gCinderHits.clear();
+#endif
 
     const bool isDxg = (pageHeight >= 1000);
     const int padX = isDxg ? 36 : 24;
@@ -1090,6 +1141,9 @@ void HomeActivity::render(RenderLock&&) {
     const auto alsoLay = computeCinderAlsoLayout(renderer, content, pageHeight);
     const int bookCount = std::min(static_cast<int>(recentBooks.size()), 1 + alsoLay.maxRows);
 
+#ifdef KINDLE_PW1_NATIVE
+    if (bookCount > 0) gCinderHits.push_back({0, leftX, heroY, innerW, heroH});
+#endif
     if (bookCount > 0) {
       const bool heroFocused = (selectorIndex == 0);
       if (heroFocused) {
@@ -1223,6 +1277,9 @@ void HomeActivity::render(RenderLock&&) {
     const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
     const int ledgerH = isDxg ? 132 : 98;
     const int ledgerBot = ledgerTop + ledgerH;
+#ifdef KINDLE_PW1_NATIVE
+    gCinderHits.push_back({ledgerIdx, leftX, ledgerTop, innerW, ledgerH});
+#endif
 
     if (ledgerFocused) {
       renderer.drawRect(leftX, ledgerTop, innerW, ledgerH, true);
@@ -1306,6 +1363,9 @@ void HomeActivity::render(RenderLock&&) {
     for (int i = 0; i < navCount; ++i) {
       const int tx = leftX + i * (tabW + navGap);
       const bool active = (selectorIndex == navBase + i);
+#ifdef KINDLE_PW1_NATIVE
+      gCinderHits.push_back({navBase + i, tx, navTop, tabW + navGap, navH + (isDxg ? 14 : 10)});
+#endif
       std::string lbl = nav[i].label;
       if (nav[i].showCount && gCinderHome.libraryBookCount > 0) {
         lbl += " (" + std::to_string(gCinderHome.libraryBookCount) + ")";
@@ -1342,6 +1402,9 @@ void HomeActivity::render(RenderLock&&) {
         if (ry + rowH > alsoLay.navTop - 6) break;
 
         const bool focused = (selectorIndex == bookIdx + 1);  // shifted +1 past Ledger slot
+#ifdef KINDLE_PW1_NATIVE
+        gCinderHits.push_back({bookIdx + 1, leftX, ry, innerW, rowH});
+#endif
         if (focused) {
           renderer.drawRect(leftX, ry, innerW, rowH - 2, true);
           renderer.fillRect(leftX, ry, isDxg ? 6 : 5, rowH - 2, true);

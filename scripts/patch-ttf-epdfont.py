@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Patch upstream TtfEpdFont.cpp during compilation (without touching submodule):
-1. Inject device-specific FreeType embolden26_6 (optional: kindle3 | voyage | none)
+1. Inject device-specific FreeType embolden26_6 (optional: kindle3 | kindle3-pw1 | voyage | none)
 2. Synthesize invisible blank/space glyphs for missing Unicode typographic spaces
    and zero-width joiners (U+202F, U+2060, U+200A, U+2002, U+2003, U+200B, U+FEFF, etc.)
    so Standard Ebooks and fine-typeset EPUBs never render tofu boxes before ellipses.
@@ -8,10 +8,19 @@
 import sys
 
 if len(sys.argv) != 4:
-    sys.exit("Usage: patch-ttf-epdfont.py <mode: kindle3|voyage|none> <in.cpp> <out.cpp>")
+    sys.exit("Usage: patch-ttf-epdfont.py <mode: kindle3|kindle3-pw1|voyage|none> <in.cpp> <out.cpp>")
 
 mode, src_path, dst_path = sys.argv[1], sys.argv[2], sys.argv[3]
 src = open(src_path, "r", encoding="utf-8").read()
+
+# kindle3-pw1: the Kindle Keyboard 3 interface on the 212-PPI Paperwhite. TrueType fonts are
+# rasterized at 190 DPI instead of 150 (150 * 212/167), so every UI and reading font comes out
+# the same physical size as on the 167-PPI Kindle Keyboard 3.
+if mode == "kindle3-pw1":
+    dpi_anchor = "FONT_RASTER_DPI * 64u"
+    assert src.count(dpi_anchor) == 2, "FONT_RASTER_DPI anchors not found in TtfEpdFont.cpp"
+    src = src.replace(dpi_anchor, "190u * 64u")
+    mode = "kindle3"
 
 inc_anchor = '#include "TtfEpdFont.h"'
 assert inc_anchor in src, "TtfEpdFont.h include anchor not found"

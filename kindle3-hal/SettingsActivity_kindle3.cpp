@@ -63,6 +63,16 @@ void flushPending();
 namespace fui = freeink::ui;
 
 namespace {
+
+// Native/parallel boot marker: SysV rc5.d link on Kindle Keyboard 3 / DX, Upstart job on Paperwhite.
+bool cinderEarlyBootInstalled() {
+#ifdef KINDLE_PW1_NATIVE
+  return access("/etc/upstart/crosspoint-autostart.conf", F_OK) == 0 &&
+         access("/mnt/us/extensions/crosspoint/native_boot", F_OK) == 0;
+#else
+  return access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0;
+#endif
+}
 // Shared-list filtering for this board; false drops the row from the device UI
 // (it stays in the shared list for the web settings API).
 SettingsSection sectionFor(const SettingInfo& setting);
@@ -554,7 +564,7 @@ void SettingsActivity::toggleSelectedSetting() {
 
   // Toggle Early Parallel Boot (launches CinderOS at S01 while stock rc5.d boots in background)
   if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
-    const bool currentlyOn = (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0);
+    const bool currentlyOn = cinderEarlyBootInstalled();
     if (currentlyOn) {
       static constexpr const char* kOpts[] = {"Disable Parallel Boot", "Cancel"};
       optionPopup.show("Disable Early Parallel Boot?", kOpts, 2, 0, [this](int idx) {
@@ -636,7 +646,14 @@ void SettingsActivity::toggleSelectedSetting() {
     static constexpr const char* kResetOpts[] = {"Run Welcome Setup", "Restore Stock (Keep Files)",
                                                  "Full Uninstall (Keep Jailbreak)",
                                                  "Full Uninstall + Remove Jailbreak"};
-    optionPopup.show("Reset & Uninstall", "Your books & notes are never deleted", kResetOpts, 4, 0, [this](int idx) {
+#ifdef KINDLE_PW1_NATIVE
+    // Paperwhite: CinderOS never removes the WinterBreak jailbreak itself, so the last option is hidden.
+    constexpr int kResetOptCount = 3;
+#else
+    constexpr int kResetOptCount = 4;
+#endif
+    optionPopup.show("Reset & Uninstall", "Your books & notes are never deleted", kResetOpts, kResetOptCount, 0,
+                     [this](int idx) {
       if (idx == 0) {
         extern ActivityManager activityManager;
         kindle3::onboarding::ensureWelcomeGuideInstalled();
@@ -1056,7 +1073,7 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
     return n == 0 ? "None" : (std::to_string(n) + " hidden");
   }
   if (setting.key && std::strcmp(setting.key, "k3ParallelBoot") == 0) {
-    return (access("/etc/rc5.d/S01crosspoint-early", F_OK) == 0) ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
+    return cinderEarlyBootInstalled() ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
   }
   if (setting.action == SettingAction::UiFont) {
     const char* name = sdFontSystem.activeUiFontName();

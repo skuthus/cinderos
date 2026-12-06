@@ -8,6 +8,8 @@
 #   make package         -> dist/kual-extensions/crosspoint/ + dist/crosspoint-kindle3-kual.tar.gz
 #   make package-dx      -> dist/kual-extensions/crosspoint-dx/ + dist/crosspoint-kindledx-kual.tar.gz
 #   make package-voyage  -> dist/kual-extensions/crosspoint-voyage/ + dist/crosspoint-voyage-kual.tar.gz
+#   make pw1             -> build/crosspoint-pw1           (static ARMv7-A ELF binary for Kindle Paperwhite 2012, 758x1024)
+#   make package-pw1     -> dist/kual-extensions/crosspoint-pw1/ + dist/crosspoint-pw1-kual.tar.gz
 #   make clean           -> remove build artifacts
 
 CINDEROS_VERSION ?= 0.1.0
@@ -19,6 +21,7 @@ DEPS        := deps
 HAL         := kindle3-hal
 DX_HAL      := kindle-dx-hal
 VOYAGE_HAL  := kindle-voyage-hal
+PW1_HAL     := kindle-pw1-hal
 HOST_ARCH   := $(shell uname -m)
 ZIG         := $(if $(wildcard $(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig),$(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig,$(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig)
 
@@ -214,8 +217,11 @@ SIM_HAL_CPP := \
 	$(HAL)/SimStubs_kindle3.cpp
 
 K3_APP_CPP := $(filter-out $(CP)/src/activities/home/HomeActivity.cpp,$(CP_APP_CPP))
-SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/AboutActivity_kindle3.cpp $(HAL)/NoteEditorActivity_kindle3.cpp $(HAL)/NotebookActivity_kindle3.cpp $(HAL)/ShortcutsActivity_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/ClockSettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp
+SHARED_CPP := $(K3_APP_CPP) $(CP_LIB_CPP) $(SDK_CPP) $(GIF_CPP) $(SIM_SHARED_CPP) $(HAL)/FirmwareBoardTag_kindle3.cpp $(HAL)/UITheme_kindle3.cpp $(HAL)/SdCardFontSystem_kindle3.cpp $(HAL)/AboutActivity_kindle3.cpp $(HAL)/NoteEditorActivity_kindle3.cpp $(HAL)/NotebookActivity_kindle3.cpp $(HAL)/ShortcutsActivity_kindle3.cpp $(HAL)/SettingsActivity_kindle3.cpp $(HAL)/ClockSettingsActivity_kindle3.cpp $(HAL)/TextSettingsActivity_kindle3.cpp $(HAL)/BootActivity_kindle3.cpp $(HAL)/HomeActivity_kindle3.cpp $(HAL)/KindleEmbeddedBitter.cpp
 SHARED_C   := $(CP_APP_C) $(CP_LIB_C) $(SDK_C) $(GIF_C)
+
+# Bitter is compiled into every K3-interface binary as the built-in UI font (.incbin).
+EMBEDDED_BITTER_TTF := $(wildcard kual-extension/crosspoint/fonts/Bitter-TTF/*.ttf)
 
 # ---- Target 1: Kindle Keyboard 3 (ARMv5TE arm926ej_s static Linux musl) ----
 # NOTE: Kindle 3 runs Linux 2.6.26-rt-lab126 on an ARM1136 r0 (ARMv6 UP, no HWCAP_TLS).
@@ -333,7 +339,50 @@ VOYAGE_OBJS := \
 	$(patsubst %.cpp,$(VOYAGE_BUILD)/%.o,$(VOYAGE_SHARED_CPP) $(VOYAGE_HAL_CPP)) \
 	$(patsubst %.c,$(VOYAGE_BUILD)/%.o,$(SHARED_C))
 
-.PHONY: all kindle3 kindledx voyage dropbear-voyage sim package package-dx package-voyage installer serve-installer clean
+# ---- Target 4: Kindle Paperwhite 2012 (758x1024 @ 212 PPI, i.MX50 Cortex-A8, Linux 2.6.31, FW 5.x) ----
+# Runs the exact Kindle Keyboard 3 CinderOS interface (Editorial theme, Home ledger, Notebook,
+# Settings, reader patches) on top of PW1 hardware drivers in kindle-pw1-hal/: mxcfb display,
+# cyttsp/zForce touch, fl_tps6116x frontlight, yoshi battery and wlan0 Wi-Fi.
+# -I$(PW1_HAL) comes first so its BoardConfig/EInkDisplay/DirectPixelWriter/WiFi headers win.
+PW1_BUILD    := build/pw1
+PW1_BIN      := build/crosspoint-pw1
+PW1_DEBUG    := build/crosspoint-pw1.debug
+PW1_INCLUDES := -I$(PW1_HAL) $(COMMON_INCLUDES)
+PW1_DEFS     := \
+	-DFREEINK_DEVICE_KINDLE_PW1=1 \
+	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
+	-DFREEINK_FONT_ENABLE_CFF=1 \
+	-DCINDEROS_VERSION=\"$(CINDEROS_VERSION)\" \
+	-DCROSSPOINT_VERSION=\"$(CINDEROS_VERSION)-pw1\" \
+	$(COMMON_BASE_DEFS)
+PW1_CC       := $(ZIG) cc -target arm-linux-musleabi -mcpu=cortex_a8
+PW1_CXX      := $(ZIG) c++ -target arm-linux-musleabi -mcpu=cortex_a8
+PW1_CFLAGS   := -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_PW1_NATIVE=1 $(PW1_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(PW1_INCLUDES) $(COMMON_WARN)
+PW1_CXXFLAGS := -std=gnu++20 -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_PW1_NATIVE=1 -include $(HAL)/KindleCompat.h $(PW1_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(PW1_INCLUDES) $(COMMON_WARN)
+PW1_LDFLAGS  := -static -Wl,--gc-sections -lpthread
+
+# Shared K3 app layer, minus the simulator/K3 pieces PW1 replaces with real hardware drivers.
+PW1_SHARED_CPP := $(filter-out $(SIM)/src/HalStorage.cpp $(SIM)/src/HalFrontlight.cpp $(SIM)/src/ESP.cpp,$(SHARED_CPP))
+PW1_HAL_CPP := \
+	$(CP)/src/activities/util/KeyboardEntryActivity.cpp \
+	$(HAL)/HalClock_kindle3.cpp \
+	$(HAL)/HalStorage_kindle3.cpp \
+	$(HAL)/OnboardingActivity_kindle3.cpp \
+	$(PW1_HAL)/ESP_pw1.cpp \
+	$(PW1_HAL)/HalDisplay_pw1.cpp \
+	$(PW1_HAL)/HalGPIO_pw1.cpp \
+	$(PW1_HAL)/HalPowerManager_pw1.cpp \
+	$(PW1_HAL)/HalFrontlight_pw1.cpp \
+	$(PW1_HAL)/HalWiFi_pw1.cpp \
+	$(PW1_HAL)/pw1_main.cpp
+
+PW1_OBJS := \
+	$(patsubst %.cpp,$(PW1_BUILD)/%.o,$(PW1_SHARED_CPP) $(PW1_HAL_CPP)) \
+	$(patsubst %.c,$(PW1_BUILD)/%.o,$(SHARED_C))
+
+$(K3_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(DX_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(PW1_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(SIM_BUILD)/$(HAL)/KindleEmbeddedBitter.o: $(EMBEDDED_BITTER_TTF)
+
+.PHONY: all kindle3 kindledx voyage dropbear-voyage pw1 sim package package-dx package-voyage package-pw1 installer serve-installer clean
 
 all: kindle3
 
@@ -342,6 +391,8 @@ kindle3: $(K3_BIN)
 kindledx: $(DX_BIN)
 
 voyage: $(VOYAGE_BIN)
+
+pw1: $(PW1_BIN)
 
 dropbear-voyage: $(VOYAGE_DROPBEAR)
 
@@ -676,6 +727,105 @@ package-voyage: $(VOYAGE_BIN) $(VOYAGE_DROPBEAR)
 	@rm -rf dist/stage-voyage
 	@echo "Packaged Kindle Voyage KUAL extension: dist/crosspoint-voyage-kual.tar.gz"
 	@ls -lh dist/crosspoint-voyage-kual.tar.gz
+
+# ---- Kindle Paperwhite 2012 rules (K3 interface + PW1 drivers) ----
+$(PW1_BIN): $(PW1_OBJS)
+	@mkdir -p $(dir $@)
+	$(PW1_CXX) $(PW1_OBJS) -o $(PW1_DEBUG) $(PW1_LDFLAGS)
+	$(ZIG) objcopy --strip-all $(PW1_DEBUG) $@
+	@echo "Built Kindle Paperwhite ARM binary: $@ (symbols: $(PW1_DEBUG))"
+	@ls -lh $@ $(PW1_DEBUG)
+
+$(PW1_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(HAL)/NoteEditorActivity.h $(HAL)/PageHighlightsActivity.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/reader/EpubReaderMenuActivity.o: $(CP)/src/activities/reader/EpubReaderMenuActivity.cpp scripts/patch-k3-reader-menu.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesStore.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-reader-menu.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/reader/ClipSelectionActivity.o: $(CP)/src/activities/reader/ClipSelectionActivity.cpp scripts/patch-k3-clip-selection.py $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-clip-selection.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/reader/EpubReaderClippingListActivity.o: $(CP)/src/activities/reader/EpubReaderClippingListActivity.cpp scripts/patch-k3-clipping-list.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3NotesStore.h $(HAL)/NoteEditorActivity.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-clipping-list.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/src/activities/reader/DictionaryWordSelectActivity.cpp scripts/patch-k3-dict-popup.py $(HAL)/DictionaryPopupActivity.h $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activities/boot_sleep/SleepActivity.cpp scripts/patch-k3-sleep-screen.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Inject Kindle Keyboard 3 reader Font Weight (embolden26_6) + Unicode space/joiner fallback into TtfEpdFont
+$(PW1_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-ttf-epdfont.py kindle3-pw1 $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Inject Kindle Keyboard 3 ebook-only Library & File Browser filter (Show All Files toggle, default Off)
+$(PW1_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle3::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h) $(wildcard $(PW1_HAL)/*.h)
+	@mkdir -p $(dir $@)
+	$(PW1_CXX) $(PW1_CXXFLAGS) -c $< -o $@
+
+$(PW1_BUILD)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(PW1_CXX) $(PW1_CXXFLAGS) -c $< -o $@
+
+$(PW1_BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(PW1_CC) $(PW1_CFLAGS) -c $< -o $@
+
+# Use 32-bit DirectPixelWriter.h on 1024x758 PW1 (97,024 B framebuffer > uint16_t max 65,535).
+# -I$(PW1_HAL) is first in PW1_INCLUDES, so "Epub/converters/DirectPixelWriter.h" resolves to kindle-pw1-hal/.
+$(PW1_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(PW1_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	sed 's|#include "DirectPixelWriter.h"|#include "Epub/converters/DirectPixelWriter.h"|' $< > $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW1_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(PW1_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	$(PW1_CXX) $(PW1_CXXFLAGS) -c $< -o $@
+
+package-pw1: $(PW1_BIN)
+	@rm -rf dist/kual-extensions/crosspoint-pw1
+	@mkdir -p dist/kual-extensions/crosspoint-pw1/bin dist/kual-extensions/crosspoint-pw1/sleep
+	cp -r kual-extension/crosspoint-pw1/* dist/kual-extensions/crosspoint-pw1/
+	cp $(PW1_BIN) dist/kual-extensions/crosspoint-pw1/bin/crosspoint-pw1
+	cp kual-extension/crosspoint/sleep/*.bmp dist/kual-extensions/crosspoint-pw1/sleep/
+	chmod +x dist/kual-extensions/crosspoint-pw1/bin/*.sh dist/kual-extensions/crosspoint-pw1/bin/crosspoint-pw1
+	@rm -rf dist/stage-pw1 && mkdir -p dist/stage-pw1
+	cp -r dist/kual-extensions/crosspoint-pw1 dist/stage-pw1/crosspoint
+	tar -czf dist/crosspoint-pw1-kual.tar.gz -C dist/stage-pw1 crosspoint
+	@rm -rf dist/stage-pw1
+	@echo "Packaged Kindle Paperwhite KUAL extension: dist/crosspoint-pw1-kual.tar.gz"
+	@ls -lh dist/crosspoint-pw1-kual.tar.gz
 
 installer: $(K3_BIN) $(DX_BIN)
 	bash scripts/build-installer-payloads.sh
