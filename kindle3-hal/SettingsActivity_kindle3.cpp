@@ -62,6 +62,19 @@ void flushPending();
 
 namespace fui = freeink::ui;
 
+#ifdef KINDLE_PW1_NATIVE
+namespace {
+// Full-screen status line for Exit/Reboot, which leave the last frame up for many seconds otherwise.
+void showPowerSessionMessage(const char* text) {
+  RenderLock lock;
+  renderer.clearScreen();
+  renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, text, true, EpdFontFamily::BOLD);
+  renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+  display.waitRefreshComplete();
+}
+}  // namespace
+#endif
+
 namespace {
 
 // Native/parallel boot marker: SysV rc5.d link on Kindle Keyboard 3 / DX, Upstart job on Paperwhite.
@@ -616,12 +629,22 @@ void SettingsActivity::toggleSelectedSetting() {
         sync();
         _exit(44);
       } else if (idx == 1) {
+#ifdef KINDLE_PW1_NATIVE
+        // The stock UI takes ~30 s to cold-start: save progress and say what is happening.
+        kindle3::progress::flushPending();
         SETTINGS.saveToFile();
+        showPowerSessionMessage("Starting Kindle OS...");
+#else
+        SETTINGS.saveToFile();
+#endif
         sync();
         _exit(0);
       } else if (idx == 2) {
         kindle3::progress::flushPending();
         SETTINGS.saveToFile();
+#ifdef KINDLE_PW1_NATIVE
+        showPowerSessionMessage("Restarting...");
+#endif
         sync();
         _exit(45);
       } else if (idx == 3) {

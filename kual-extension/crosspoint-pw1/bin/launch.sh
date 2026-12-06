@@ -27,30 +27,27 @@ export CROSSPOINT_EXTDIR="${CROSSPOINT_EXTDIR:-$(CDPATH='' cd "$SCRIPT_DIR/.." &
 if [ "$(dirname "$0")" != "/var/tmp" ]; then
   cp -pf "$0" /var/tmp/crosspoint-pw1-launch.sh
   chmod 755 /var/tmp/crosspoint-pw1-launch.sh
-  if [ -f "$SCRIPT_DIR/kindle-handoff.sh" ]; then
-    cp -pf "$SCRIPT_DIR/kindle-handoff.sh" /var/tmp/crosspoint-kindle-handoff.sh
-    chmod 755 /var/tmp/crosspoint-kindle-handoff.sh
-  fi
-  if [ -f "$SCRIPT_DIR/ssh-ctl.sh" ]; then
-    cp -pf "$SCRIPT_DIR/ssh-ctl.sh" /var/tmp/crosspoint-ssh-ctl.sh
-    chmod 755 /var/tmp/crosspoint-ssh-ctl.sh
-  fi
-  if [ -f "$SCRIPT_DIR/dropbear" ]; then
-    cp -pf "$SCRIPT_DIR/dropbear" /var/tmp/crosspoint-dropbear
-    chmod 755 /var/tmp/crosspoint-dropbear
-  fi
   exec /var/tmp/crosspoint-pw1-launch.sh "$@"
 fi
 
 EXTDIR="$CROSSPOINT_EXTDIR"
 BIN="$EXTDIR/bin/crosspoint-pw1"
+# Run CinderOS from flash (/var/local, ext3) like the Kindle Keyboard 3, not from /var/tmp: /var is a
+# RAM tmpfs, so a copy there pins the whole ~10 MB binary in RAM. Fall back to /var/tmp if /var/local
+# lacks room. Either way the binary is off /mnt/us, so USB Drive Mode can unmount the userstore.
 RUNBIN="/var/tmp/crosspoint-pw1"
+_need_kb=$(( $(wc -c < "$BIN" 2>/dev/null || echo 0) / 1024 + 4096 ))
+_vl_free="$(df -k /var/local 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
+case "$_vl_free" in ''|*[!0-9]*) _vl_free=0 ;; esac
+if mkdir -p /var/local/cinderos 2>/dev/null && { [ -f /var/local/cinderos/crosspoint-pw1 ] || [ "$_vl_free" -gt "$_need_kb" ]; }; then
+  RUNBIN="/var/local/cinderos/crosspoint-pw1"
+  rm -f /var/tmp/crosspoint-pw1
+fi
 TMPLOG="/var/tmp/crosspoint-pw1.log"
 LOGFILE="$EXTDIR/crosspoint-pw1.log"
 PIDFILE="/var/tmp/crosspoint-pw1.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-pw1-lwe.pid"
 USB_LWE_PIDFILE="/var/tmp/crosspoint-pw1-usb-lwe.pid"
-KINDLE_HANDOFF_SCRIPT="/var/tmp/crosspoint-kindle-handoff.sh"
 
 # Processes belonging to Amazon's Kindle GUI that are frozen in RAM (0% CPU, 0 fb writes)
 # during CrossPoint sessions so switching to Kindle Reader takes ~2s instead of ~50s.
@@ -103,7 +100,11 @@ if [ "$NATIVE_BOOT" -eq 0 ]; then
 fi
 
 # Always copy binary to /var/tmp so /mnt/us can cleanly unmount during USB Drive Mode
-cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" || exit 1
+# Copy only when it changed (spares the flash on every launch).
+if [ ! -f "$RUNBIN" ] || ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; then
+  cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" || exit 1
+fi
+chmod 755 "$RUNBIN" || exit 1
 
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
 mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
@@ -111,7 +112,6 @@ mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
 # GUI_MODE: "none" | "paused" (warm SIGSTOP in RAM) | "stopped" (lab126_gui was not running)
 GUI_MODE="none"
 VOLUMD_STOPPED=0
-HANDOFF_KINDLE=0
 CP_PID=""
 WATCHER_PID=""
 USB_WATCHER_PID=""
@@ -176,24 +176,116 @@ resume_kindle_gui() {
     for _p in $GUI_RESUME_PROCS; do
       killall -CONT "$_p" 2>/dev/null || true
     done
-    if [ "$HANDOFF_KINDLE" -eq 0 ]; then
-      usleep 200000 2>/dev/null || true
-      if has_cmd lipc-set-prop; then
-        lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.home" >/dev/null 2>&1 || true
-      fi
-    else
-      # Minimal settle so awesome/winmgr and cvm are immediately ready for appmgrd start
-      # (never keep awesome frozen while cvm starts a booklet, or cvm's winmgr LIPC call times out).
-      usleep 50000 2>/dev/null || true
+    usleep 200000 2>/dev/null || true
+    if has_cmd lipc-set-prop; then
+      lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.booklet.home" >/dev/null 2>&1 || true
     fi
   else
     logmsg "starting lab126_gui (cold start)"
+    rm -f "$DONT_START_FLAG"
     if has_cmd start; then
       cd / && start lab126_gui >/dev/null 2>&1 || true
+      # The Java UI (framework) normally follows lab126_gui; after a fast boot it never ran, so make
+      # sure it starts (a no-op if it is already starting).
+      (
+        sleep 3
+        if has_cmd status && status framework 2>/dev/null | grep -q "stop/waiting"; then
+          start framework >/dev/null 2>&1 || true
+        fi
+      ) </dev/null >/dev/null 2>&1 &
     fi
   fi
 
   GUI_MODE="none"
+}
+
+# Amazon services CinderOS never uses (cloud sync, downloads, metrics, OTA updates, archived items).
+# They are stopped while CinderOS runs to free RAM and CPU wake-ups, and started again on exit to the
+# stock UI. Wi-Fi (wifid, cmd), power, USB, LIPC/D-Bus, the userstore (fsp) and syslog stay up.
+# When the stock GUI is stopped (the native-boot case), its leftovers go too: the `x` job (Xorg, the
+# awesome window manager and blanket, which draws the stock screens; ~16 MB) and appmgrd. Not when
+# the GUI is only warm-paused: its Java UI needs X when it resumes. x_monitor/lab126_gui_monitor
+# are stopped on FW 5.4.4, so nothing restarts X behind CinderOS's back.
+SLIM_JOBS="todo tmd phd otaupd archive"
+SLIM_GUI_JOBS="appmgrd x"
+STOPPED_JOBS=""
+FB_ROTATE_NODE="/sys/class/graphics/fb0/rotate"
+DONT_START_FLAG="/mnt/us/DONT_START_FRAMEWORK"
+JOB_SRC="$EXTDIR/crosspoint-autostart.conf"
+JOB_DST="/etc/upstart/crosspoint-autostart.conf"
+
+# Fast boot (crosspoint-autostart.conf) creates DONT_START_FLAG so the stock Java UI skips this boot.
+# Delete it as soon as the framework job has stood down, so the stock UI starts normally afterwards.
+release_dont_start_flag() {
+  [ -f "$DONT_START_FLAG" ] || return
+  (
+    _i=0
+    _st=""
+    while [ "$_i" -lt 30 ]; do
+      _st="$(status framework 2>/dev/null)"
+      case "$_st" in *stop/waiting*) break ;; esac
+      sleep 1
+      _i=$((_i + 1))
+    done
+    rm -f "$DONT_START_FLAG"
+    logmsg "fast boot: Java UI skipped (framework: ${_st:-unknown}); flag removed after ${_i}s"
+  ) </dev/null >/dev/null 2>&1 &
+}
+
+# Keep the installed Upstart job in step with the userstore copy (it lives on the read-only root,
+# so it is not updated by copying files over USB). Same remount the Native Boot setting uses.
+sync_autostart_job() {
+  [ -f "$EXTDIR/native_boot" ] && [ -f "$JOB_SRC" ] && [ -f "$JOB_DST" ] || return
+  has_cmd cmp && ! cmp -s "$JOB_SRC" "$JOB_DST" || return
+  if { has_cmd mntroot && mntroot rw >/dev/null 2>&1; } || mount -o rw,remount / >/dev/null 2>&1; then
+    cp -f "$JOB_SRC" "$JOB_DST" && chmod 644 "$JOB_DST"
+    sync
+    { has_cmd mntroot && mntroot ro >/dev/null 2>&1; } || mount -o ro,remount / >/dev/null 2>&1 || true
+    if cmp -s "$JOB_SRC" "$JOB_DST"; then
+      logmsg "updated $JOB_DST from the userstore (takes effect next boot)"
+    else
+      logmsg "failed to update $JOB_DST"
+    fi
+  else
+    logmsg "could not remount / rw to update $JOB_DST"
+  fi
+}
+slim_services() {
+  has_cmd stop && has_cmd status || return
+  _jobs="$SLIM_JOBS"
+  [ "$GUI_MODE" = "stopped" ] && _jobs="$_jobs $SLIM_GUI_JOBS"
+  _rot="$(cat "$FB_ROTATE_NODE" 2>/dev/null)"
+  trap "" TERM
+  for _j in $_jobs; do
+    if status "$_j" 2>/dev/null | grep -q "start/"; then
+      stop "$_j" >/dev/null 2>&1 && STOPPED_JOBS="$STOPPED_JOBS $_j"
+    fi
+  done
+  trap cleanup EXIT INT TERM
+  # Stopping X must not leave the framebuffer rotated differently from what CinderOS expects.
+  if [ -n "$_rot" ] && [ "$(cat "$FB_ROTATE_NODE" 2>/dev/null)" != "$_rot" ]; then
+    echo "$_rot" > "$FB_ROTATE_NODE" 2>/dev/null || true
+    logmsg "slim: restored fb rotation $_rot"
+  fi
+  logmsg "slim: stopped:${STOPPED_JOBS:- none}"
+}
+
+restore_services() {
+  [ -n "$STOPPED_JOBS" ] || return
+  # The stock UI needs x and appmgrd before lab126_gui starts (the caller starts it next); the
+  # Amazon background services can come back in parallel without delaying the UI.
+  _later=""
+  for _j in x appmgrd; do
+    case " $STOPPED_JOBS " in *" $_j "*) start "$_j" >/dev/null 2>&1 || true ;; esac
+  done
+  for _j in $STOPPED_JOBS; do
+    case "$_j" in x|appmgrd) ;; *) _later="$_later $_j" ;; esac
+  done
+  if [ -n "$_later" ]; then
+    ( for _j in $_later; do start "$_j" >/dev/null 2>&1 || true; done ) </dev/null >/dev/null 2>&1 &
+  fi
+  logmsg "slim: restarted$STOPPED_JOBS"
+  STOPPED_JOBS=""
 }
 
 pause_volumd() {
@@ -348,10 +440,14 @@ stop_sleep_watcher() {
 FLUSH_PID=""
 start_log_flusher() {
   (
+    _copied=""
     while kill -0 "$LAUNCHER_PID" 2>/dev/null; do
       sleep 15
+      # Only write to the userstore when the log actually changed (it is quiet while reading).
+      _sz="$(wc -c < "$TMPLOG" 2>/dev/null || echo 0)"
+      [ "$_sz" = "$_copied" ] && continue
       if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
-        cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+        cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null && _copied="$_sz"
       fi
     done
   ) </dev/null >/dev/null 2>&1 &
@@ -374,6 +470,10 @@ append_kernel_log() {
   fi
 }
 
+# Set right before reboot/poweroff: cleanup (which shutdown's SIGTERM also triggers) must then only
+# release volumd, never restart Amazon services or the stock UI in the middle of shutting down.
+SHUTTING_DOWN=0
+
 cleanup() {
   stop_log_flusher
   stop_sleep_watcher
@@ -394,29 +494,17 @@ cleanup() {
     sync
   fi
 
-  # Stop bundled Dropbear on normal exit or USB handoff (keep alive during Kindle Reader handoff
-  # if the user explicitly enabled Wi-Fi SSH, since Dropbear runs entirely from /var/tmp).
-  if [ "$HANDOFF_KINDLE" -eq 0 ] && [ -x /var/tmp/crosspoint-ssh-ctl.sh ]; then
-    /var/tmp/crosspoint-ssh-ctl.sh stop >/dev/null 2>&1 || true
-  fi
-
   cd / || true
   resume_volumd
+  if [ "$SHUTTING_DOWN" -eq 1 ]; then
+    rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" 2>/dev/null || true
+    return
+  fi
+  restore_services
   resume_kindle_gui
 
-  rm -f "$RUNBIN" "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
-
-  # If exiting for Auto-USB Drive Mode or Kindle Reader Handoff, spawn the completely
-  # detached watcher AFTER Kindle GUI and volumd are running and all /mnt/us references are closed.
-  if [ "$HANDOFF_KINDLE" -eq 1 ] && [ -x "$KINDLE_HANDOFF_SCRIPT" ]; then
-    if [ -x /usr/bin/setsid ]; then
-      /usr/bin/setsid /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
-    else
-      /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
-    fi
-  else
-    rm -f "$KINDLE_HANDOFF_SCRIPT" 2>/dev/null || true
-  fi
+  case "$RUNBIN" in /var/tmp/*) rm -f "$RUNBIN" 2>/dev/null || true ;; esac
+  rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
@@ -430,11 +518,15 @@ if [ -s "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
 fi
 : > "$TMPLOG"
 LAUNCHER_PID=$$
-logmsg "starting PW1 launcher (native=$NATIVE_BOOT)"
+logmsg "starting PW1 launcher (native=$NATIVE_BOOT, uptime $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s)"
 start_log_flusher
 
 suspend_kindle_gui
 pause_volumd
+slim_services
+release_dont_start_flag
+sync_autostart_job
+logmsg "running CinderOS from $RUNBIN (uptime $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s)"
 
 # Real hardware suspend-to-RAM on Kindle Paperwhite (preserves CrossPoint sleep screen).
 # Linux's kernel freezer cleanly suspends and restores warm-paused (TASK_STOPPED)
@@ -541,6 +633,7 @@ usb_lent() {
 
 do_usb_drive_mode() {
   stop_log_flusher
+  mem_snapshot
   cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
   sync
   cd / || true
@@ -618,10 +711,72 @@ do_usb_drive_mode() {
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
   # Pick up a CinderOS build copied over USB.
   if [ -f "$BIN" ] && { ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; }; then
-    cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" && logmsg "USB: updated CinderOS binary from the userstore"
+    cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" && chmod 755 "$RUNBIN" && logmsg "USB: updated CinderOS binary from the userstore"
   fi
   start_log_flusher
   logmsg "USB: relaunching CinderOS"
+}
+
+# Memory snapshot: /proc/meminfo, tmpfs use, the stock jobs that matter for slimming, and each
+# process's resident memory (largest first). Logged on every USB plug-in, so RAM use can be checked
+# from the userstore.
+mem_snapshot() {
+  {
+    echo "[PW1-MEM] --- /proc/meminfo ---"
+    grep -e "^MemTotal:" -e "^MemFree:" -e "^Buffers:" -e "^Cached:" -e "^Mapped:" -e "^Slab:" -e "^Shmem:" /proc/meminfo 2>/dev/null
+    echo "[PW1-MEM] --- tmpfs ---"
+    df -k /var /var/local 2>/dev/null | sed 1d
+    echo "[PW1-MEM] --- stock jobs (for further slimming) ---"
+    if has_cmd status; then
+      for _j in x x_monitor lab126_gui lab126_gui_monitor appmgrd pillow todo tmd phd otaupd archive; do
+        echo "$_j: $(status "$_j" 2>&1 | head -n 1)"
+      done
+    fi
+    for _p in awesome Xorg blanket appmgrd; do
+      _pid="$(pidof "$_p" 2>/dev/null | cut -d' ' -f1)"
+      [ -n "$_pid" ] || continue
+      _pp="$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$_pid/status 2>/dev/null)"
+      echo "$_p pid=$_pid parent=$_pp($(sed -n 's/^Name:[[:space:]]*//p' /proc/$_pp/status 2>/dev/null))"
+    done
+    echo "[PW1-MEM] --- resident memory by process (kB) ---"
+    for _st in /proc/[0-9]*/status; do
+      _n="$(sed -n 's/^Name:[[:space:]]*//p' "$_st" 2>/dev/null)"
+      _r="$(sed -n 's/^VmRSS:[[:space:]]*\([0-9]*\).*/\1/p' "$_st" 2>/dev/null)"
+      [ -n "$_r" ] && echo "$_r $_n"
+    done | sort -rn | head -25
+  } >> "$TMPLOG" 2>/dev/null
+}
+
+# Reboot (45) or power off (46) cleanly: hand volumd back so the userstore unmounts at once (no
+# shutdown hang or dirty-filesystem check), save the log, and keep cleanup from starting the stock UI.
+# Returns only if the system did not go down.
+shutdown_kindle() {
+  stop_log_flusher
+  stop_keepawake
+  SHUTTING_DOWN=1
+  resume_volumd
+  [ -d "$EXTDIR" ] && cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+  sync
+  cd / || true
+  if [ "$1" -eq 45 ]; then
+    /sbin/reboot >/dev/null 2>&1 || reboot >/dev/null 2>&1
+  else
+    /sbin/poweroff >/dev/null 2>&1 || poweroff >/dev/null 2>&1 || /sbin/shutdown -h now >/dev/null 2>&1
+  fi
+  _src=$?
+  if [ "$_src" -eq 0 ]; then
+    # init is taking the system down; wait to be killed.
+    _i=0
+    while [ "$_i" -lt 60 ]; do
+      sleep 1
+      _i=$((_i + 1))
+    done
+  fi
+  logmsg "shutdown command rc=$_src"
+  SHUTTING_DOWN=0
+  pause_volumd
+  cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
+  start_log_flusher
 }
 
 # Main run / sleep-wake loop (sleep RC=42, USB handoff RC=43, restart 44, reboot 45, power off 46)
@@ -676,36 +831,21 @@ while true; do
   if [ "$RC" -eq 44 ]; then
     logmsg "restarting CrossPoint cleanly"
     if [ -f "$BIN" ]; then
-      cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" || true
+      cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" && chmod 755 "$RUNBIN" || true
     fi
-    for _pair in \
-      "ssh-ctl.sh:/var/tmp/crosspoint-ssh-ctl.sh" \
-      "kindle-handoff.sh:/var/tmp/crosspoint-kindle-handoff.sh"; do
-      _src="$EXTDIR/bin/${_pair%%:*}"
-      _dst="${_pair#*:}"
-      if [ -f "$_src" ]; then
-        cp -pf "$_src" "$_dst" && chmod 755 "$_dst" || true
-      fi
-    done
     usleep 150000 2>/dev/null || true
     continue
   fi
 
-  if [ "$RC" -eq 45 ]; then
-    logmsg "rebooting Kindle Paperwhite as requested"
-    sync
-    /sbin/reboot >/dev/null 2>&1 || reboot >/dev/null 2>&1 || true
-    sleep 5
-    break
-  fi
-
-  if [ "$RC" -eq 46 ]; then
-    # Settings -> System -> Power & Session -> Power Down (same exit code as Kindle Keyboard 3).
-    logmsg "powering off Kindle Paperwhite as requested"
-    sync
-    /sbin/poweroff >/dev/null 2>&1 || poweroff >/dev/null 2>&1 || /sbin/shutdown -h now >/dev/null 2>&1 || true
-    sleep 10
-    break
+  if [ "$RC" -eq 45 ] || [ "$RC" -eq 46 ]; then
+    # Settings -> System -> Power & Session -> Reboot Kindle (45) / Power Down (46).
+    if [ "$RC" -eq 45 ]; then _what="reboot"; else _what="power off"; fi
+    logmsg "${_what} requested"
+    shutdown_kindle "$RC"
+    # Still alive: the request failed or never took effect. Go back to CinderOS rather than
+    # leaving a frozen screen.
+    logmsg "${_what} did not happen; relaunching CinderOS"
+    continue
   fi
 
   break

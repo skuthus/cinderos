@@ -22,6 +22,8 @@ cinder_uninstall_pw1() {
   mount -o ro,remount / >/dev/null 2>&1 || true
   rm -rf /var/local/cinderos 2>/dev/null || true
   rm -f /mnt/us/extensions/crosspoint/native_boot /mnt/us/extensions/crosspoint/native_boot_trial 2>/dev/null || true
+  # Never leave the stock UI switched off (CinderOS's fast boot sets this flag during each boot).
+  rm -f /mnt/us/DONT_START_FRAMEWORK 2>/dev/null || true
   if [ "${_cinder_remove_ext:-0}" = "1" ]; then
     rm -rf /mnt/us/extensions/crosspoint
     cinder_log "Removed CinderOS (books kept)"

@@ -75,7 +75,7 @@ case "$1" in
     ;;
 
   disable|disable-early)
-    rm -f "$EXTDIR/native_boot" "$EXTDIR/native_boot_trial"
+    rm -f "$EXTDIR/native_boot" "$EXTDIR/native_boot_trial" /mnt/us/DONT_START_FRAMEWORK
     if rootfs_rw; then
       rm -f "$JOB_DST"
       sync
@@ -92,7 +92,7 @@ case "$1" in
   # Settings -> System -> Reset & Uninstall (same subcommands as the Kindle Keyboard 3 build).
   # Books, notes, fonts and the jailbreak are always kept.
   uninstall|uninstall-full|uninstall-factory)
-    rm -f "$EXTDIR/native_boot" "$EXTDIR/native_boot_trial"
+    rm -f "$EXTDIR/native_boot" "$EXTDIR/native_boot_trial" /mnt/us/DONT_START_FRAMEWORK
     if rootfs_rw; then
       rm -f "$JOB_DST"
       sync

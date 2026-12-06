@@ -785,6 +785,14 @@ $(PW1_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(
 	python3 scripts/patch-ttf-epdfont.py kindle3-pw1 $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+# The periodic "[MEM] Free: ..." log is the ESP32 heap report; on the Kindle its numbers are fixed
+# placeholders, and every 10 s it grows the RAM log the launcher copies to the userstore. Disabled on PW1.
+$(PW1_BUILD)/$(CP)/src/main.o: $(CP)/src/main.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'millis() - lastMemPrint >= 10000' $< || { echo "PW1 MEM-log anchor missing in $<" >&2; exit 1; }
+	sed -e 's@millis() - lastMemPrint >= 10000@false \&\& millis() - lastMemPrint >= 10000@' $< > $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
 # Reader margins at the PW1's 212 PPI: Screen Margin is in pixels, so the K3's 30 px (0.18") came out
 # 0.14" on the Paperwhite and its text column physically wider. Scale every read of it by 212/167
 # (rounded) so each setting gives the K3's physical margin. The stored setting is unchanged.
