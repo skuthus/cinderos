@@ -228,8 +228,9 @@ app_pid() {
   fi
 }
 
-# Power button: the PW1 has no evdev power key (the PMIC reports it to powerd), so wait for powerd's
-# goingToScreenSaver and ask CinderOS to draw its sleep screen and exit 42 (SIGUSR1).
+# powerd-initiated sleep: if powerd fires goingToScreenSaver, ask CinderOS to draw its sleep screen
+# and exit 42 (SIGUSR1). The Power button itself never reaches powerd while the stock GUI is stopped;
+# CinderOS watches the kernel's PWRON1 message for it (pw1_main.cpp, PowerButtonLogWatcher).
 # Pass -s 0 (infinite timeout; default lipc-wait-event timeout on FW 5.x is 30s!).
 start_sleep_watcher() {
   _target_pid="$1"
@@ -266,63 +267,6 @@ start_sleep_watcher() {
     done
   ) &
   WATCHER_PID=$!
-}
-
-# Power button. On the PW1 the PMIC reports presses only to the kernel ("pmic: PWRON1 event"); a
-# component of Amazon's GUI relays them to powerd (its powerButton property), and CinderOS stops that
-# GUI, so powerd never sees the button and never fires goingToScreenSaver. Watch the kernel's own
-# message instead and ask CinderOS to draw its sleep screen and exit 42 (SIGUSR1).
-# Presses in the first few seconds are ignored: the press that woke the Kindle is logged around
-# the time CinderOS relaunches and must not send it straight back to sleep.
-PWRON_PID=""
-PWRON_TAIL_PIDFILE="/var/tmp/crosspoint-pw1-pwron-tail.pid"
-start_pwron_watcher() {
-  _target_pid="$1"
-  (
-    _started="$(date +%s 2>/dev/null || echo 0)"
-    _press() {
-      _now="$(date +%s 2>/dev/null || echo 0)"
-      if [ $((_now - _started)) -lt 4 ]; then
-        logmsg "power button: ignoring press within 4 s of launch/wake"
-        return 1
-      fi
-      _sig_pid="$(app_pid "$_target_pid")"
-      logmsg "power button (PWRON1); asking CinderOS pid=$_sig_pid to sleep"
-      kill -USR1 "$_sig_pid" 2>/dev/null || true
-      return 0
-    }
-    if [ -f /var/log/messages ]; then
-      logmsg "power button: watching /var/log/messages for PWRON1"
-      ( tail -n 0 -f /var/log/messages 2>/dev/null & echo $! > "$PWRON_TAIL_PIDFILE"; wait ) | while read -r _line; do
-        case "$_line" in *PWRON1*) _press && break ;; esac
-      done
-    else
-      logmsg "power button: no /var/log/messages, polling dmesg for PWRON1"
-      _count="$(dmesg 2>/dev/null | grep -c PWRON1)"
-      while kill -0 "$_target_pid" 2>/dev/null; do
-        sleep 1
-        _new="$(dmesg 2>/dev/null | grep -c PWRON1)"
-        if [ "$_new" -gt "$_count" ]; then
-          _count="$_new"
-          _press && break
-        fi
-        _count="$_new"
-      done
-    fi
-  ) </dev/null >/dev/null 2>&1 &
-  PWRON_PID=$!
-}
-
-stop_pwron_watcher() {
-  if [ -f "$PWRON_TAIL_PIDFILE" ]; then
-    kill "$(cat "$PWRON_TAIL_PIDFILE" 2>/dev/null)" 2>/dev/null || true
-    rm -f "$PWRON_TAIL_PIDFILE"
-  fi
-  if [ -n "$PWRON_PID" ]; then
-    kill "$PWRON_PID" 2>/dev/null || true
-    wait "$PWRON_PID" 2>/dev/null || true
-    PWRON_PID=""
-  fi
 }
 
 # powerd can't see touches (CinderOS grabs the touchscreen), so with its screensaver enabled its idle
@@ -441,7 +385,6 @@ cleanup() {
   stop_sleep_watcher
   stop_usb_watcher
   stop_keepawake
-  stop_pwron_watcher
 
   if [ -n "$CP_PID" ] && kill -0 "$CP_PID" 2>/dev/null; then
     kill "$(app_pid "$CP_PID")" "$CP_PID" 2>/dev/null || true
@@ -589,14 +532,12 @@ while true; do
   start_sleep_watcher "$CP_PID"
   start_usb_watcher "$CP_PID"
   start_keepawake "$CP_PID"
-  start_pwron_watcher "$CP_PID"
   wait "$CP_PID"
   RC=$?
   CP_PID=""
   stop_sleep_watcher
   stop_usb_watcher
   stop_keepawake
-  stop_pwron_watcher
 
   logmsg "crosspoint exited with rc=$RC"
 

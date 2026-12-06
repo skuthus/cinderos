@@ -22,7 +22,9 @@
 #include <sys/auxv.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
+#include <string>
 #include <thread>
 #include <ucontext.h>
 #include <unistd.h>
@@ -296,6 +298,104 @@ void buildScreenshotFilename(const ScreenshotInfo &info, char *buf, size_t bufSi
   std::snprintf(buf, bufSize, "/screenshots/cinder_%s.bmp", stamp);
 }
 
+// ---- Power button ----
+// The PW1 PMIC reports Power presses only to the kernel ("pmic: PWRON1 event"); the stock GUI relays
+// them to powerd, but CinderOS stops that GUI, so powerd never fires goingToScreenSaver. Watch the
+// kernel message in syslog instead. The firmware rotates /var/log/messages (cron jobs missed during
+// suspend run right after wake), so detect a replaced or truncated file and reopen it, draining the
+// old one first. Presses in the first 4 s are ignored: the press that woke the Kindle is logged
+// around the time CinderOS relaunches.
+class PowerButtonLogWatcher {
+ public:
+  // True once per new Power press.
+  bool poll() {
+    const unsigned long now = millis();
+    if (startMs_ == 0) startMs_ = now ? now : 1;
+    if (now - lastPollMs_ < 200) return false;
+    lastPollMs_ = now;
+
+    bool pressed = false;
+    if (fd_ < 0) {
+      if (now - lastOpenAttemptMs_ < 1000 && lastOpenAttemptMs_ != 0) return false;
+      lastOpenAttemptMs_ = now;
+      // First open starts at the end (old presses are history); a reopen after rotation reads the
+      // new file from the start.
+      if (!open(firstOpen_)) return false;
+      firstOpen_ = false;
+    }
+    pressed = drain();
+
+    struct stat st{};
+    if (stat(path(), &st) != 0) {
+      reset();  // file gone; retry open later
+    } else if (st.st_ino != ino_ || st.st_size < offset_) {
+      std::fprintf(stderr, "[PW1-POWER] %s %s; reopening\n", path(), st.st_ino != ino_ ? "rotated" : "truncated");
+      reset();
+      if (open(false)) pressed = drain() || pressed;
+    }
+
+    if (pressed && now - startMs_ < 4000) {
+      std::fprintf(stderr, "[PW1-POWER] ignoring Power press within 4 s of launch/wake\n");
+      return false;
+    }
+    return pressed;
+  }
+
+ private:
+  static const char *path() {
+    const char *p = std::getenv("CROSSPOINT_PW1_SYSLOG");
+    return (p && *p) ? p : "/var/log/messages";
+  }
+
+  bool open(bool atEnd) {
+    fd_ = ::open(path(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd_ < 0) return false;
+    struct stat st{};
+    if (fstat(fd_, &st) != 0) {
+      reset();
+      return false;
+    }
+    ino_ = st.st_ino;
+    offset_ = atEnd ? st.st_size : 0;
+    lseek(fd_, offset_, SEEK_SET);
+    carry_.clear();
+    return true;
+  }
+
+  void reset() {
+    if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
+    carry_.clear();
+  }
+
+  // Read everything appended since the last call; true if it contains a PWRON1 line.
+  bool drain() {
+    bool found = false;
+    char buf[4096];
+    for (;;) {
+      const ssize_t n = read(fd_, buf, sizeof(buf));
+      if (n <= 0) break;
+      offset_ += n;
+      carry_.append(buf, static_cast<size_t>(n));
+      if (carry_.find("PWRON1") != std::string::npos) found = true;
+      // Keep only a short tail so a match split across reads is still found.
+      if (carry_.size() > 16) carry_.erase(0, carry_.size() - 16);
+    }
+    return found;
+  }
+
+  int fd_ = -1;
+  ino_t ino_ = 0;
+  off_t offset_ = 0;
+  std::string carry_;
+  bool firstOpen_ = true;
+  unsigned long startMs_ = 0;
+  unsigned long lastPollMs_ = 0;
+  unsigned long lastOpenAttemptMs_ = 0;
+};
+
+PowerButtonLogWatcher powerButton;
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -353,6 +453,13 @@ int main(int argc, char **argv) {
       externalSleepRequested = 0;
       // PW1 sleeps through launch.sh (exit 42 -> /sys/power/state mem -> relaunch on wake).
       std::fprintf(stderr, "[PW1-POWER] received SIGUSR1 from powerd, entering sleep\n");
+      std::fflush(stderr);
+      kindle3::progress::flushPending();
+      enterDeepSleep(false);
+      break;
+    }
+    if (powerButton.poll()) {
+      std::fprintf(stderr, "[PW1-POWER] Power button (PWRON1), entering sleep\n");
       std::fflush(stderr);
       kindle3::progress::flushPending();
       enterDeepSleep(false);
