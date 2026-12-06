@@ -738,8 +738,16 @@ $(PW1_BIN): $(PW1_OBJS)
 
 $(PW1_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(HAL)/NoteEditorActivity.h $(HAL)/PageHighlightsActivity.h
 	@mkdir -p $(dir $@)
-	python3 scripts/patch-k3-epub-reader.py $< $@.gen.cpp && \
+	python3 scripts/patch-k3-epub-reader.py $< $@.gen0.cpp && \
+	sed -e '$(PW1_MARGIN_SED)' $@.gen0.cpp > $@.gen.cpp && rm -f $@.gen0.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# The Text Settings preview uses the same scaled margin as the reader.
+$(PW1_BUILD)/$(CP)/src/activities/settings/TextSettingsPreview.o: $(CP)/src/activities/settings/TextSettingsPreview.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'SETTINGS.screenMargin' $< || { echo "PW1 margin anchor missing in $<" >&2; exit 1; }
+	sed -e '$(PW1_MARGIN_SED)' $< > $@.gen.cpp && \
+	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/settings -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 $(PW1_BUILD)/$(CP)/src/activities/reader/EpubReaderMenuActivity.o: $(CP)/src/activities/reader/EpubReaderMenuActivity.cpp scripts/patch-k3-reader-menu.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesStore.h
 	@mkdir -p $(dir $@)
@@ -776,6 +784,11 @@ $(PW1_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-ttf-epdfont.py kindle3-pw1 $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Reader margins at the PW1's 212 PPI: Screen Margin is in pixels, so the K3's 30 px (0.18") came out
+# 0.14" on the Paperwhite and its text column physically wider. Scale every read of it by 212/167
+# (rounded) so each setting gives the K3's physical margin. The stored setting is unchanged.
+PW1_MARGIN_SED := s@SETTINGS\.screenMargin@((SETTINGS.screenMargin * 212 + 83) / 167)@g
 
 # Line spacing at the PW1's 190-DPI raster: glyphs are rasterized at 190 DPI (patch-ttf-epdfont.py
 # kindle3-pw1), but line height comes from EpdFontFamily's point size at FONT_RASTER_DPI (150), which
