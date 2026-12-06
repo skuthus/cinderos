@@ -39,6 +39,7 @@
 #include "HalGPIO.h"
 #include "Kindle3HiddenBooks.h"
 #include "Kindle3PageCache.h"
+#include "KindleUsbScreen.h"
 #include "Kindle3Radio.h"
 #include "MappedInputManager.h"
 #include "Memory.h"
@@ -84,6 +85,10 @@ bool saveGrayscaleScreenshotBmp(const char *path);
 void flashScreenshotBorder();
 }
 
+namespace kindle_pw1::display {
+int holdFrame(int seconds);
+}
+
 namespace {
 
 volatile sig_atomic_t externalSleepRequested = 0;
@@ -96,12 +101,84 @@ void handleSleepSignal(int) {
 volatile sig_atomic_t externalUsbRequested = 0;
 void handleUsbSignal(int) { externalUsbRequested = 1; }
 
+// Exit 43 into launch.sh's in-place USB Drive Mode. Like the Kindle Keyboard 3, CinderOS saves
+// progress and notes, paints its own "USB Drive Mode" screen and pre-renders the "USB Connected"
+// frame to /var/tmp (blitted by `--blit-fb4` once the drive is lent), so the stock Kindle UI
+// never appears and the launcher relaunches CinderOS straight after eject.
 [[noreturn]] void handOffToUsbDriveMode(const char *why) {
-  std::fprintf(stderr, "[PW1-USB] %s, handing off to USB Drive Mode (exit 43)\n", why);
+  std::fprintf(stderr, "[PW1-USB] %s, entering USB Drive Mode (exit 43)\n", why);
   std::fflush(stderr);
-  kindle3::progress::flushPending();
-  sync();
-  _exit(43);
+  kindle3::usb_ui::enterUsbDriveMode();
+}
+
+// `--blit-fb4 <file> [holdSeconds]`: show a pre-rendered portrait 4bpp frame (the "USB Connected" screen) with a
+// full refresh. Runs while /mnt/us is lent to the computer, so it touches no storage.
+// With a hold time, keep watching the framebuffer and redraw if anything paints over the frame;
+// prints the number of redraws.
+int blitFb4File(const char *path, int holdSeconds) {
+  std::vector<uint8_t> fb4(kindle3::page_cache::kFb4Bytes);
+  FILE *f = std::fopen(path, "rb");
+  if (!f) {
+    std::fprintf(stderr, "[PW1-USB] blit: cannot open %s\n", path);
+    return 1;
+  }
+  const size_t n = std::fread(fb4.data(), 1, fb4.size(), f);
+  std::fclose(f);
+  if (n != fb4.size()) {
+    std::fprintf(stderr, "[PW1-USB] blit: short read %zu/%zu\n", n, fb4.size());
+    return 2;
+  }
+  display.begin();
+  std::vector<uint8_t> bw(HalDisplay::BUFFER_SIZE, 0xFF);
+  if (!kindle3::display::presentCachedFrame(fb4.data(), bw.data(), false, HalDisplay::FULL_REFRESH)) {
+    std::fprintf(stderr, "[PW1-USB] blit: framebuffer unavailable\n");
+    return 3;
+  }
+  display.waitRefreshComplete();
+  if (holdSeconds > 0) {
+    const int redraws = kindle_pw1::display::holdFrame(holdSeconds);
+    std::printf("%d\n", redraws);
+  }
+  return 0;
+}
+
+// `--wait-tap <flag> [device...]`: block until the touchscreen is touched, then create <flag>.
+// launch.sh runs it while waiting for the computer to take the drive, so a tap (e.g. after
+// plugging into a charger, which never takes it) returns to CinderOS at once.
+int waitForTapAndTouchFlag(int argc, char **argv) {
+  const char *flag = argv[2];
+  std::vector<int> fds;
+  if (argc > 3) {
+    for (int i = 3; i < argc; ++i) {
+      const int fd = open(argv[i], O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) fds.push_back(fd);
+    }
+  } else if (DIR *d = opendir("/dev/input")) {
+    while (dirent *e = readdir(d)) {
+      if (std::strncmp(e->d_name, "event", 5) != 0) continue;
+      const std::string p = std::string("/dev/input/") + e->d_name;
+      const int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) fds.push_back(fd);
+    }
+    closedir(d);
+  }
+  if (fds.empty()) return 1;
+  std::vector<pollfd> pfds;
+  for (int fd : fds) pfds.push_back({fd, POLLIN, 0});
+  for (;;) {
+    if (poll(pfds.data(), pfds.size(), -1) <= 0) continue;
+    for (auto &p : pfds) {
+      if (!(p.revents & POLLIN)) continue;
+      input_event ev{};
+      while (read(p.fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+        if (ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) {
+          if (FILE *f = std::fopen(flag, "w")) std::fclose(f);
+          return 0;
+        }
+      }
+      if (p.revents & (POLLHUP | POLLERR)) return 1;
+    }
+  }
 }
 
 int crashLogFd = -1;
@@ -399,7 +476,11 @@ PowerButtonLogWatcher powerButton;
 }  // namespace
 
 int main(int argc, char **argv) {
-  (void)argc;
+  if (argc >= 3 && std::strcmp(argv[1], "--blit-fb4") == 0) {
+    return blitFb4File(argv[2], argc >= 4 ? std::atoi(argv[3]) : 0);
+  }
+  if (argc >= 3 && std::strcmp(argv[1], "--wait-tap") == 0) return waitForTapAndTouchFlag(argc, argv);
+
   installCrashHandlers();
   logSystemInfo();
 

@@ -359,6 +359,34 @@ void forceFullRefresh() {
   std::fprintf(stderr, "[PW1-DISP] manual full screen refresh (GC16 FULL)\n");
   blitPortraitToMxcFb(0, 0, kPhysWidth, kPhysHeight, WAVEFORM_MODE_GC16, true);
 }
+
+// Keep the frame last shown (portraitGray) on screen for `seconds`: poll /dev/fb0 every 100 ms and,
+// if another process has drawn over it (Amazon's blanket USB screen), redraw ours at once.
+// Returns how many times it had to redraw.
+int holdFrame(int seconds) {
+  if (fbDev.fd < 0 || !fbDev.map || fbDev.bpp != 8) return 0;
+  int redraws = 0;
+  const int polls = seconds * 10;
+  for (int i = 0; i < polls; ++i) {
+    usleep(100000);
+    std::lock_guard<std::mutex> lock(displayMutex);
+    // Sample every 7th pixel of every 4th row: cheap, and any full-screen draw changes thousands.
+    int diff = 0;
+    for (int y = 0; y < kPhysHeight && diff < 64; y += 4) {
+      const uint8_t *want = portraitGray.data() + static_cast<size_t>(y) * kPhysWidth;
+      const uint8_t *have = fbDev.map + static_cast<size_t>(y) * fbDev.lineLength;
+      for (int x = 0; x < kPhysWidth; x += 7) {
+        const uint8_t w = fbDev.invertFbPolarity ? static_cast<uint8_t>(255 - want[x]) : want[x];
+        if ((have[x] ^ w) & 0xF0) ++diff;
+      }
+    }
+    if (diff >= 64) {
+      ++redraws;
+      blitPortraitToMxcFb(0, 0, kPhysWidth, kPhysHeight, WAVEFORM_MODE_GC16, true);
+    }
+  }
+  return redraws;
+}
 }  // namespace kindle_pw1::display
 
 // ---- Kindle Keyboard 3 interface hooks (kindle3-hal/Kindle3PageCache.h, kindle3_main) ----

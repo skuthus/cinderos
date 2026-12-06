@@ -8,7 +8,7 @@
 #   - Clean fallback to cold-start lab126_gui if it was previously stopped
 #   - Real hardware suspend-to-RAM via /sys/power/state mem (exit code 42) on Power button or
 #     magnetic cover close, preserving CrossPoint's 300-PPI book-cover sleep screen
-#   - Detached Auto-USB Drive Mode handoff (exit code 43), reboot (45) and power off (46)
+#   - In-place USB Drive Mode (exit code 43, never shows the stock UI), reboot (45), power off (46)
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
@@ -27,10 +27,6 @@ export CROSSPOINT_EXTDIR="${CROSSPOINT_EXTDIR:-$(CDPATH='' cd "$SCRIPT_DIR/.." &
 if [ "$(dirname "$0")" != "/var/tmp" ]; then
   cp -pf "$0" /var/tmp/crosspoint-pw1-launch.sh
   chmod 755 /var/tmp/crosspoint-pw1-launch.sh
-  if [ -f "$SCRIPT_DIR/usb-handoff.sh" ]; then
-    cp -pf "$SCRIPT_DIR/usb-handoff.sh" /var/tmp/crosspoint-usb-handoff.sh
-    chmod 755 /var/tmp/crosspoint-usb-handoff.sh
-  fi
   if [ -f "$SCRIPT_DIR/kindle-handoff.sh" ]; then
     cp -pf "$SCRIPT_DIR/kindle-handoff.sh" /var/tmp/crosspoint-kindle-handoff.sh
     chmod 755 /var/tmp/crosspoint-kindle-handoff.sh
@@ -54,7 +50,6 @@ LOGFILE="$EXTDIR/crosspoint-pw1.log"
 PIDFILE="/var/tmp/crosspoint-pw1.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-pw1-lwe.pid"
 USB_LWE_PIDFILE="/var/tmp/crosspoint-pw1-usb-lwe.pid"
-HANDOFF_SCRIPT="/var/tmp/crosspoint-usb-handoff.sh"
 KINDLE_HANDOFF_SCRIPT="/var/tmp/crosspoint-kindle-handoff.sh"
 
 # Processes belonging to Amazon's Kindle GUI that are frozen in RAM (0% CPU, 0 fb writes)
@@ -116,7 +111,6 @@ mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
 # GUI_MODE: "none" | "paused" (warm SIGSTOP in RAM) | "stopped" (lab126_gui was not running)
 GUI_MODE="none"
 VOLUMD_STOPPED=0
-HANDOFF_USB=0
 HANDOFF_KINDLE=0
 CP_PID=""
 WATCHER_PID=""
@@ -391,7 +385,7 @@ cleanup() {
     CP_PID=""
   fi
 
-  logmsg "cleanup (rc=${RC:-none}, usb=$HANDOFF_USB, mnt_us=$(grep -q " /mnt/us " /proc/mounts 2>/dev/null && echo mounted || echo gone))"
+  logmsg "cleanup (rc=${RC:-none}, mnt_us=$(grep -q " /mnt/us " /proc/mounts 2>/dev/null && echo mounted || echo gone))"
   case "${RC:-0}" in 0|42|43|44|45|46) ;; *) append_kernel_log ;; esac
 
   # Flush /var/tmp debug log back to /mnt/us BEFORE resuming volumd / GUI
@@ -414,20 +408,14 @@ cleanup() {
 
   # If exiting for Auto-USB Drive Mode or Kindle Reader Handoff, spawn the completely
   # detached watcher AFTER Kindle GUI and volumd are running and all /mnt/us references are closed.
-  if [ "$HANDOFF_USB" -eq 1 ] && [ -x "$HANDOFF_SCRIPT" ]; then
-    if [ -x /usr/bin/setsid ]; then
-      /usr/bin/setsid /bin/sh "$HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
-    else
-      /bin/sh "$HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
-    fi
-  elif [ "$HANDOFF_KINDLE" -eq 1 ] && [ -x "$KINDLE_HANDOFF_SCRIPT" ]; then
+  if [ "$HANDOFF_KINDLE" -eq 1 ] && [ -x "$KINDLE_HANDOFF_SCRIPT" ]; then
     if [ -x /usr/bin/setsid ]; then
       /usr/bin/setsid /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
     else
       /bin/sh "$KINDLE_HANDOFF_SCRIPT" "$DEBUG" </dev/null >/dev/null 2>&1 &
     fi
   else
-    rm -f "$HANDOFF_SCRIPT" "$KINDLE_HANDOFF_SCRIPT" 2>/dev/null || true
+    rm -f "$KINDLE_HANDOFF_SCRIPT" 2>/dev/null || true
   fi
 }
 
@@ -517,6 +505,125 @@ STATE_DIR=/var/local/cinderos
   fi
 ) </dev/null >/dev/null 2>&1 &
 
+# ---- USB Drive Mode, in place (like the Kindle Keyboard 3) ----
+# CinderOS exits 43 after painting its "USB Drive Mode" screen and pre-rendering "USB Connected" to
+# /var/tmp. The launcher keeps running and the stock Kindle UI is never started: resume volumd so it
+# can lend /mnt/us to the computer, show "USB Connected", wait for eject/unplug, pause volumd again
+# and relaunch CinderOS. Nothing here may hold /mnt/us open while it is lent.
+USB_CONNECTED_FB4="/var/tmp/cinder-usb-connected.fb4"
+USB_PAINTED_FLAG="/var/tmp/cinder-usb-screen-painted"
+USB_CANCEL_FLAG="/var/tmp/cinder-usb-cancel"
+USB_GADGET="/sys/devices/platform/fsl-usb2-udc/gadget"
+
+usb_cable() {
+  for _c in /sys/devices/platform/aplite_charger.0/charging \
+            /sys/devices/system/wario_charger/wario_charger0/charging \
+            /sys/devices/platform/fsl-usb2-udc/charging; do
+    if [ -r "$_c" ]; then
+      [ "$(cat "$_c" 2>/dev/null)" = "1" ] && return 0
+      return 1
+    fi
+  done
+  return 0
+}
+
+usb_us_mounted() {
+  grep -q " /mnt/us " /proc/mounts 2>/dev/null
+}
+
+usb_lent() {
+  if [ -e "$USB_GADGET/gadget-lun0/file" ] && [ -n "$(cat "$USB_GADGET/gadget-lun0/file" 2>/dev/null)" ]; then
+    return 0
+  fi
+  # FW 5.x volumd unmounts the userstore while it is exported to the computer.
+  ! usb_us_mounted
+}
+
+do_usb_drive_mode() {
+  stop_log_flusher
+  cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+  sync
+  cd / || true
+  logmsg "USB: drive mode (screen painted=$([ -f "$USB_PAINTED_FLAG" ] && echo y || echo n))"
+
+  # The stock USB screen is drawn by Amazon's blanket service, which can still be running with the
+  # GUI stopped. Unload its USB module (as launch.sh does for splash/screensaver) and log what
+  # blanket has loaded, in case the module name differs on this firmware.
+  if has_cmd lipc-set-prop; then
+    logmsg "USB: blanket modules before: $(lipc-get-prop -s com.lab126.blanket load 2>&1 | tr '\n' ' ')"
+    for _m in usbms usb usbmode drivemode; do
+      lipc-set-prop com.lab126.blanket unload "$_m" >/dev/null 2>&1 || true
+    done
+  fi
+
+  resume_volumd
+
+  # Wait up to 20 s for the computer to take the drive. A charger never does; a tap cancels.
+  rm -f "$USB_CANCEL_FLAG"
+  "$RUNBIN" --wait-tap "$USB_CANCEL_FLAG" </dev/null >/dev/null 2>&1 &
+  _tap_pid=$!
+  _lent=0
+  _i=0
+  while [ "$_i" -lt 40 ]; do
+    if usb_lent; then
+      _lent=1
+      break
+    fi
+    if [ -f "$USB_CANCEL_FLAG" ]; then
+      logmsg "USB: cancelled by tap"
+      break
+    fi
+    if ! usb_cable; then
+      logmsg "USB: cable removed before the drive was lent"
+      break
+    fi
+    # volumd was paused when the cable went in; if it has not picked the plug-in up after 6 s,
+    # re-announce it.
+    if [ "$_i" -eq 12 ] && has_cmd lipc-send-event; then
+      logmsg "USB: drive not lent after 6 s, re-sending hal usbPlugIn"
+      lipc-send-event com.lab126.hal usbPlugIn >/dev/null 2>&1 || true
+    fi
+    usleep 500000 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  kill "$_tap_pid" 2>/dev/null || true
+  wait "$_tap_pid" 2>/dev/null || true
+  rm -f "$USB_CANCEL_FLAG"
+
+  if [ "$_lent" -eq 1 ]; then
+    logmsg "USB: drive lent to the computer; waiting for eject/unplug"
+    # Draw "USB Connected" and keep it on top for 8 s: CinderOS watches the framebuffer and redraws
+    # within ~0.1 s if the stock side paints its own USB screen as the drive is lent.
+    if [ -f "$USB_CONNECTED_FB4" ]; then
+      _redraws="$("$RUNBIN" --blit-fb4 "$USB_CONNECTED_FB4" 8 </dev/null 2>/dev/null)"
+      logmsg "USB: drew USB Connected (rc=$?, redrawn over stock screen ${_redraws:-?} time(s))"
+    fi
+    while usb_lent; do
+      sleep 1
+    done
+    logmsg "USB: drive returned"
+  elif [ "$_i" -ge 40 ]; then
+    logmsg "USB: drive not lent within 20 s (charger?)"
+  fi
+
+  # Wait (up to 60 s) for volumd to remount /mnt/us before CinderOS needs it again.
+  _i=0
+  while { ! usb_us_mounted || [ ! -f "$BIN" ]; } && [ "$_i" -lt 60 ]; do
+    sleep 1
+    _i=$((_i + 1))
+  done
+
+  pause_volumd
+  rm -f "$USB_CONNECTED_FB4" "$USB_PAINTED_FLAG"
+  cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
+  # Pick up a CinderOS build copied over USB.
+  if [ -f "$BIN" ] && { ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; }; then
+    cp -f "$BIN" "$RUNBIN" && chmod 755 "$RUNBIN" && logmsg "USB: updated CinderOS binary from the userstore"
+  fi
+  start_log_flusher
+  logmsg "USB: relaunching CinderOS"
+}
+
 # Main run / sleep-wake loop (sleep RC=42, USB handoff RC=43, restart 44, reboot 45, power off 46)
 while true; do
   # CinderOS prints only errors/info (LOG_LEVEL=1) plus [PW1-*] lines, so always keep them in
@@ -548,9 +655,22 @@ while true; do
   fi
 
   if [ "$RC" -eq 43 ]; then
-    logmsg "handing off to detached USB watcher"
-    HANDOFF_USB=1
-    break
+    do_usb_drive_mode
+    # USB is handled in place, so this launcher never restarts on its own: if a new launch.sh was
+    # copied over USB, hand over to it now (it re-copies itself to /var/tmp and relaunches CinderOS).
+    if [ -f "$EXTDIR/bin/launch.sh" ] && has_cmd cmp && ! cmp -s "$EXTDIR/bin/launch.sh" "$0"; then
+      logmsg "USB: launch.sh was updated; restarting the launcher"
+      stop_log_flusher
+      cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+      rm -f "$PIDFILE"
+      trap - EXIT INT TERM
+      if [ "$DEBUG" -eq 1 ]; then
+        exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot --debug
+      else
+        exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot
+      fi
+    fi
+    continue
   fi
 
   if [ "$RC" -eq 44 ]; then
@@ -560,7 +680,6 @@ while true; do
     fi
     for _pair in \
       "ssh-ctl.sh:/var/tmp/crosspoint-ssh-ctl.sh" \
-      "usb-handoff.sh:/var/tmp/crosspoint-usb-handoff.sh" \
       "kindle-handoff.sh:/var/tmp/crosspoint-kindle-handoff.sh"; do
       _src="$EXTDIR/bin/${_pair%%:*}"
       _dst="${_pair#*:}"
