@@ -246,6 +246,14 @@ std::vector<LicensePageRange> computeLicensePages(const GfxRenderer& renderer, c
   return pages;
 }
 
+#ifdef KINDLE_PW1_NATIVE
+constexpr int kHitLicenses = 1;
+constexpr int kHitLicensePrev = 2;
+constexpr int kHitLicenseNext = 3;
+kindle3::touch::HitList gAboutHits;
+kindle3::touch::HitList::Builder* gAboutDraft = nullptr;
+#endif
+
 }  // namespace
 
 AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -255,6 +263,9 @@ void AboutActivity::onEnter() {
   Activity::onEnter();
   showingLicenses_ = false;
   licensePage_ = 0;
+#ifdef KINDLE_PW1_NATIVE
+  gAboutHits.clear();
+#endif
   collectSystemInfo();
   requestUpdate();
 }
@@ -302,12 +313,44 @@ int AboutActivity::licensePageCount(int pageHeight) const {
 }
 
 void AboutActivity::loop() {
-  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
-  // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back); taps hit-test against
+  // rendered targets. No-op on Kindle Keyboard 3 / DX.
   kindle3::touch::claimKeyEmulation();
+#ifdef KINDLE_PW1_NATIVE
   if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
-    kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+    if (HeaderBackTapTarget::contains(tx, ty)) {
+      if (showingLicenses_) {
+        showingLicenses_ = false;
+        requestUpdate();
+      } else {
+        kindle3::touch::injectButton(HalGPIO::BTN_BACK);
+      }
+      return;
+    }
+    const int hit = gAboutHits.at(tx, ty);
+    if (showingLicenses_) {
+      const int pages = licensePageCount(renderer.getScreenHeight());
+      if (hit == kHitLicensePrev) {
+        if (licensePage_ > 0) {
+          licensePage_--;
+          requestUpdate();
+        }
+      } else if (hit == kHitLicenseNext) {
+        if (licensePage_ + 1 < pages) {
+          licensePage_++;
+          requestUpdate();
+        }
+      }
+      return;
+    }
+    if (hit == kHitLicenses) {
+      showingLicenses_ = true;
+      licensePage_ = 0;
+      requestUpdate();
+    }
+    return;
   }
+#endif
   if (showingLicenses_) {
     const int pages = licensePageCount(renderer.getScreenHeight());
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
@@ -352,11 +395,19 @@ void AboutActivity::render(RenderLock&&) {
   const int pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
+#ifdef KINDLE_PW1_NATIVE
+  kindle3::touch::HitList::Builder hits(gAboutHits);
+  gAboutDraft = &hits;
+#endif
   if (showingLicenses_) {
     renderLicenses(content, pageWidth, pageHeight);
   } else {
     renderAbout(content, pageWidth, pageHeight);
   }
+#ifdef KINDLE_PW1_NATIVE
+  gAboutDraft = nullptr;
+  hits.commit();
+#endif
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
@@ -402,6 +453,9 @@ void AboutActivity::renderAbout(const Rect& content, int pageWidth, int pageHeig
 
   renderer.drawRect(leftX, licRowY, innerW, licRowH, true);
   renderer.fillRect(leftX, licRowY, isLarge ? 6 : 5, licRowH, true);
+#ifdef KINDLE_PW1_NATIVE
+  if (gAboutDraft) gAboutDraft->add(kHitLicenses, leftX, licRowY, innerW, licRowH);
+#endif
   const int licTextY = licRowY + std::max(0, (licRowH - ui10LH) / 2);
   renderer.drawText(UI_10_FONT_ID, leftX + (isLarge ? 20 : 14), licTextY, "Acknowledgements & Licenses", true,
                     EpdFontFamily::BOLD);
@@ -474,6 +528,16 @@ void AboutActivity::renderLicenses(const Rect& content, int pageWidth, int pageH
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, "Acknowledgements & Licenses",
                  nullptr, true);
 
+#ifdef KINDLE_PW1_NATIVE
+  if (gAboutDraft) {
+    const int areaTop = metrics.topPadding + metrics.headerHeight;
+    const int areaH = std::max(0, content.y + content.height - areaTop);
+    const int leftThirdW = content.width / 3;
+    gAboutDraft->add(kHitLicensePrev, content.x, areaTop, leftThirdW, areaH);
+    gAboutDraft->add(kHitLicenseNext, content.x + leftThirdW, areaTop, content.width - leftThirdW, areaH);
+  }
+#endif
+
   const auto pages = computeLicensePages(renderer, content, pageHeight);
   const int totalPages = static_cast<int>(pages.size());
   licensePage_ = std::clamp(licensePage_, 0, totalPages - 1);
@@ -524,7 +588,11 @@ void AboutActivity::renderLicenses(const Rect& content, int pageWidth, int pageH
   // Footer with Back hint + page indicator
   renderer.drawLine(leftX, footTop, rightX, footTop, true);
   const int footTextY = footTop + (isLarge ? 12 : 8);
+#ifdef KINDLE_PW1_NATIVE
+  renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Tap left/right: Page  ·  Back: Return");
+#else
   renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "Back: Return  ·  Up/Down: Page");
+#endif
   char pageBuf[32];
   std::snprintf(pageBuf, sizeof(pageBuf), "Page %d of %d", licensePage_ + 1, totalPages);
   const int pw = renderer.getTextWidth(SMALL_FONT_ID, pageBuf, EpdFontFamily::BOLD);

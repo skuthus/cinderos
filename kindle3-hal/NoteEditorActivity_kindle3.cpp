@@ -16,7 +16,22 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 
+#ifdef KINDLE_PW1_NATIVE
+#include <Memory.h>
+
+#include "activities/util/KeyboardEntryActivity.h"
+#include "components/HeaderBackTapTarget.h"
+#endif
+
 namespace {
+
+#ifdef KINDLE_PW1_NATIVE
+constexpr int kHitTextArea = 1;
+constexpr int kHitSave = 2;
+constexpr int kHitCancel = 3;
+constexpr int kHitSymBase = 100;
+kindle3::touch::HitList gNoteEditorHits;
+#endif
 
 constexpr unsigned long kNavRepeatDelayMs = 340;
 constexpr unsigned long kNavRepeatIntervalMs = 70;
@@ -74,10 +89,16 @@ void NoteEditorActivity::onEnter() {
   kindle3::keyboard::KeyEvent stale{};
   while (kindle3::keyboard::popKey(stale)) {}
   kindle3::keyboard::setTextInputActive(true);
+#ifdef KINDLE_PW1_NATIVE
+  gNoteEditorHits.clear();
+#endif
   requestUpdate();
 }
 
 void NoteEditorActivity::onExit() {
+#ifdef KINDLE_PW1_NATIVE
+  gNoteEditorHits.clear();
+#endif
   kindle3::keyboard::setTextInputActive(false);
   Activity::onExit();
 }
@@ -360,8 +381,59 @@ void NoteEditorActivity::finishCancel() {
 }
 
 void NoteEditorActivity::loop() {
-  // Paperwhite touch: swipes act as keys (left-edge swipe = Back). No-op on Kindle Keyboard 3 / DX.
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back); taps hit-test against
+  // rendered note area, action buttons, and symbol grid. No-op on Kindle Keyboard 3 / DX.
   kindle3::touch::claimKeyEmulation();
+#ifdef KINDLE_PW1_NATIVE
+  if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+    if (HeaderBackTapTarget::contains(tx, ty)) {
+      finishCancel();
+      return;
+    }
+    const int hit = gNoteEditorHits.at(tx, ty);
+    if (symOpen_) {
+      if (hit >= kHitSymBase && hit < kHitSymBase + kSymCount) {
+        const int idx = hit - kHitSymBase;
+        symIndex_ = idx;
+        insertUtf8(kSymChars[idx]);
+        symOpen_ = false;
+        requestUpdate();
+      } else if (hit == kHitTextArea) {
+        symOpen_ = false;
+        requestUpdate();
+      }
+      return;
+    }
+    if (hit == kHitSave) {
+      finishSave();
+      return;
+    }
+    if (hit == kHitCancel) {
+      finishCancel();
+      return;
+    }
+    if (hit == kHitTextArea) {
+      discardConfirm_ = false;
+      inActionBar_ = false;
+      if (auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(
+              renderer, mappedInput, title_.empty() ? "Note" : title_, text_, maxLength_, InputType::Text)) {
+        startActivityForResult(std::move(kb), [this](const ActivityResult& res) {
+          if (!res.isCancelled) {
+            text_ = std::get<KeyboardResult>(res.data).text;
+            cursorPos_ = text_.size();
+            desiredCursorX_ = -1;
+            inActionBar_ = false;
+            discardConfirm_ = false;
+          }
+          kindle3::keyboard::setTextInputActive(true);
+          requestUpdate();
+        });
+      }
+      return;
+    }
+    return;
+  }
+#endif
   // 1. Drain physical Kindle QWERTY keyboard events first
   bool changed = false;
   kindle3::keyboard::KeyEvent kev{};
@@ -558,6 +630,9 @@ void NoteEditorActivity::loop() {
 
 void NoteEditorActivity::render(RenderLock&&) {
   renderer.clearScreen();
+#ifdef KINDLE_PW1_NATIVE
+  kindle3::touch::HitList::Builder hits(gNoteEditorHits);
+#endif
 
   const auto m = computeLayout();
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -606,6 +681,9 @@ void NoteEditorActivity::render(RenderLock&&) {
   }
 
   // Ruled Notepad Canvas
+#ifdef KINDLE_PW1_NATIVE
+  hits.add(kHitTextArea, m.leftX, m.textTop, m.innerW, std::max(0, m.textBottom - m.textTop));
+#endif
   const int totalLines = static_cast<int>(lines.size());
   for (int row = 0; row < m.visibleLines; ++row) {
     const int lineIdx = scrollLine_ + row;
@@ -619,7 +697,12 @@ void NoteEditorActivity::render(RenderLock&&) {
         const std::string slice = text_.substr(ln.start, ln.end - ln.start);
         renderer.drawText(m.bodyFontId, m.leftX, rowY, slice.c_str(), true, EpdFontFamily::REGULAR);
       } else if (text_.empty() && lineIdx == 0) {
+#ifdef KINDLE_PW1_NATIVE
+        renderer.drawText(m.bodyFontId, m.leftX + 10, rowY, "Tap here to write your note...", true,
+                          EpdFontFamily::ITALIC);
+#else
         renderer.drawText(m.bodyFontId, m.leftX + 10, rowY, "Start typing your note...", true, EpdFontFamily::ITALIC);
+#endif
       }
 
       // Draw crisp editorial I-beam cursor when focused inside notepad
@@ -662,6 +745,9 @@ void NoteEditorActivity::render(RenderLock&&) {
       const int c = i % kSymCols;
       const int cx = m.leftX + c * cellW;
       const int cy = panelY + padTop + r * symCellH;
+#ifdef KINDLE_PW1_NATIVE
+      hits.add(kHitSymBase + i, cx, cy, cellW, symCellH);
+#endif
       const bool sel = (i == symIndex_);
       const auto st = sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
       const int tw = renderer.getTextWidth(SMALL_FONT_ID, kSymChars[i], st);
@@ -680,6 +766,9 @@ void NoteEditorActivity::render(RenderLock&&) {
     const int btnW = (m.innerW - gap) / 2;
     for (int i = 0; i < 2; ++i) {
       const int bx = m.leftX + i * (btnW + gap);
+#ifdef KINDLE_PW1_NATIVE
+      hits.add(i == 0 ? kHitSave : kHitCancel, bx, m.btnY, btnW, m.btnH);
+#endif
       const bool active = inActionBar_ && (actionBtn_ == i);
       const auto st = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
       const int tw = renderer.getTextWidth(SMALL_FONT_ID, labels[i], st);
@@ -700,6 +789,16 @@ void NoteEditorActivity::render(RenderLock&&) {
   renderer.drawLine(m.leftX, m.footTop, m.rightX, m.footTop, true);
   const char* hint = nullptr;
   bool boldHint = false;
+#ifdef KINDLE_PW1_NATIVE
+  if (discardConfirm_) {
+    hint = "Unsaved changes  ·  Tap SAVE NOTE or CANCEL";
+    boldHint = true;
+  } else if (symOpen_) {
+    hint = "Tap symbol to insert  ·  Swipe left edge: Close";
+  } else {
+    hint = "Tap note to edit  ·  Tap SAVE NOTE or CANCEL";
+  }
+#else
   if (discardConfirm_) {
     hint = "Unsaved changes  ·  Center: Save  ·  Back: Discard";
     boldHint = true;
@@ -710,11 +809,15 @@ void NoteEditorActivity::render(RenderLock&&) {
   } else {
     hint = "D-pad: Cursor  ·  Enter: New line  ·  Center: Save  ·  Sym: Symbols";
   }
+#endif
   const std::string truncHint =
       renderer.truncatedText(SMALL_FONT_ID, hint, m.innerW, boldHint ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   renderer.drawText(SMALL_FONT_ID, m.leftX, m.footTop + (m.isDxg ? 10 : 7), truncHint.c_str(), true,
                     boldHint ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 
+#ifdef KINDLE_PW1_NATIVE
+  hits.commit();
+#endif
   const auto refresh = firstRender_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
   firstRender_ = false;
   renderer.displayBuffer(refresh);

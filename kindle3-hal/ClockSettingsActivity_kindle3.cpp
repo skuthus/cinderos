@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <HalClock.h>
+#include <HalGPIO.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -17,9 +18,11 @@
 
 #include "ClockSyncActivity.h"
 #include "CrossPointSettings.h"
+#include "KindleTouch.h"
 #include "MappedInputManager.h"
 #include "TimezonePickerActivity.h"
 #include "activities/Activity.h"
+#include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/ButtonNavigator.h"
@@ -28,6 +31,36 @@
 namespace fui = freeink::ui;
 
 namespace {
+
+kindle3::touch::HitList gSetDateHits;
+
+#ifdef KINDLE_PW1_NATIVE
+constexpr int kHitUpBase = 100;    // 100..105
+constexpr int kHitDownBase = 120;  // 120..125
+constexpr int kHitValBase = 140;   // 140..145
+constexpr int kHitSave = 200;
+#endif
+
+#ifdef KINDLE_PW1_NATIVE
+void drawStepperButton(GfxRenderer& renderer, int x, int y, int w, int h, bool up) {
+  renderer.drawRect(x, y, w, h, true);
+  const int cx = x + w / 2;
+  const int cy = y + h / 2;
+  constexpr int halfW = 9;
+  constexpr int halfH = 5;
+  const int xs[3] = {cx, cx - halfW, cx + halfW};
+  const int ys[3] = {up ? cy - halfH : cy + halfH, up ? cy + halfH : cy - halfH, up ? cy + halfH : cy - halfH};
+  renderer.fillPolygon(xs, ys, 3, true);
+}
+
+void drawPrimaryButton(GfxRenderer& renderer, int x, int y, int w, int h, const char* label) {
+  const int lh = renderer.getLineHeight(UI_10_FONT_ID);
+  const int tw = renderer.getTextWidth(UI_10_FONT_ID, label, EpdFontFamily::BOLD);
+  renderer.fillRect(x, y, w, h, true);
+  renderer.drawText(UI_10_FONT_ID, x + std::max(0, (w - tw) / 2), y + (h - lh) / 2, label, false,
+                    EpdFontFamily::BOLD);
+}
+#endif
 
 constexpr const char* kMonthNames[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -53,6 +86,7 @@ class SetDateTimeActivity final : public Activity {
 
   void onEnter() override {
     Activity::onEnter();
+    gSetDateHits.clear();
     use12Hour_ = (SETTINGS.clockFormat == 1);
     fieldCount_ = use12Hour_ ? 6 : 5;
     // Focus Hour by default since adjusting time is the most common action.
@@ -75,11 +109,48 @@ class SetDateTimeActivity final : public Activity {
     requestUpdate();
   }
 
+  void onExit() override {
+    gSetDateHits.clear();
+    Activity::onExit();
+  }
+
   void loop() override {
+    kindle3::touch::claimKeyEmulation();
+
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       finish();
       return;
     }
+
+#ifdef KINDLE_PW1_NATIVE
+    if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+      if (HeaderBackTapTarget::contains(tx, ty)) {
+        finish();
+        return;
+      }
+      const int hit = gSetDateHits.at(tx, ty);
+      if (hit >= kHitUpBase && hit < kHitUpBase + fieldCount_) {
+        activeField_ = hit - kHitUpBase;
+        adjustField(+1);
+        requestUpdate();
+      } else if (hit >= kHitDownBase && hit < kHitDownBase + fieldCount_) {
+        activeField_ = hit - kHitDownBase;
+        adjustField(-1);
+        requestUpdate();
+      } else if (hit >= kHitValBase && hit < kHitValBase + fieldCount_) {
+        const int col = hit - kHitValBase;
+        activeField_ = col;
+        if (use12Hour_ && col == 5) {
+          adjustField(+1);
+        }
+        requestUpdate();
+      } else if (hit == kHitSave) {
+        applyDateTime();
+        finish();
+      }
+      return;
+    }
+#endif
 
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       applyDateTime();
@@ -106,6 +177,8 @@ class SetDateTimeActivity final : public Activity {
   }
 
   void render(RenderLock&&) override {
+    kindle3::touch::HitList::Builder hits(gSetDateHits);
+
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect content = UITheme::getInstance().getContentArea(renderer);
     const int pageWidth = renderer.getScreenWidth();
@@ -147,8 +220,16 @@ class SetDateTimeActivity final : public Activity {
     }
 
     const int bodyTop = metrics.topPadding + metrics.headerHeight + (isLarge ? 56 : 36);
+#ifdef KINDLE_PW1_NATIVE
+    const int previewFontId =
+        (renderer.getTextWidth(UI_12_FONT_ID, previewBuf, EpdFontFamily::BOLD) > innerW) ? UI_10_FONT_ID : UI_12_FONT_ID;
+    const int previewLH = renderer.getLineHeight(previewFontId);
+    UITheme::drawCenteredText(renderer, Rect{leftX, bodyTop, innerW, previewLH}, previewFontId, bodyTop, previewBuf,
+                              true, EpdFontFamily::BOLD);
+#else
     UITheme::drawCenteredText(renderer, Rect{leftX, bodyTop, innerW, ui12LH}, UI_12_FONT_ID, bodyTop, previewBuf, true,
                               EpdFontFamily::BOLD);
+#endif
 
     // Field labels and current formatted values
     struct FieldDesc {
@@ -177,6 +258,81 @@ class SetDateTimeActivity final : public Activity {
       std::snprintf(fields[5].val, sizeof(fields[5].val), "%s", hour24_ >= 12 ? "PM" : "AM");
     }
 
+#ifdef KINDLE_PW1_NATIVE
+    const int gap = isLarge ? 12 : 8;
+    const int boxW = (innerW - gap * (fieldCount_ - 1)) / fieldCount_;
+    const int totalRowW = fieldCount_ * boxW + (fieldCount_ - 1) * gap;
+    const int rowLeftX = leftX + (innerW - totalRowW) / 2;
+
+    const int labelY = bodyTop + previewLH + (isLarge ? 64 : 42);
+    const int upBtnH = isLarge ? 48 : 40;
+    const int valBoxH = isLarge ? 68 : 54;
+    const int dnBtnH = isLarge ? 48 : 40;
+    const int stepGap = 6;
+    const int upBtnY = labelY + smallLH + (isLarge ? 12 : 8);
+    const int valBoxY = upBtnY + upBtnH + stepGap;
+    const int dnBtnY = valBoxY + valBoxH + stepGap;
+
+    int valFontId = UI_12_FONT_ID;
+    for (int i = 0; i < fieldCount_; ++i) {
+      if (renderer.getTextWidth(UI_12_FONT_ID, fields[i].val, EpdFontFamily::BOLD) > boxW - 8) {
+        valFontId = UI_10_FONT_ID;
+        break;
+      }
+    }
+    if (valFontId == UI_10_FONT_ID) {
+      for (int i = 0; i < fieldCount_; ++i) {
+        if (renderer.getTextWidth(UI_10_FONT_ID, fields[i].val, EpdFontFamily::BOLD) > boxW - 6) {
+          valFontId = SMALL_FONT_ID;
+          break;
+        }
+      }
+    }
+    const int valLH = renderer.getLineHeight(valFontId);
+
+    for (int i = 0; i < fieldCount_; ++i) {
+      const int bx = rowLeftX + i * (boxW + gap);
+      const bool active = (i == activeField_);
+
+      const int lw = renderer.getTextWidth(SMALL_FONT_ID, fields[i].label,
+                                           active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, bx + (boxW - lw) / 2, labelY, fields[i].label, true,
+                        active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+
+      drawStepperButton(renderer, bx, upBtnY, boxW, upBtnH, true);
+      hits.add(kHitUpBase + i, bx, upBtnY, boxW, upBtnH);
+
+      if (active) {
+        renderer.fillRect(bx, valBoxY, boxW, valBoxH, true);
+      } else {
+        renderer.drawRect(bx, valBoxY, boxW, valBoxH, true);
+      }
+      hits.add(kHitValBase + i, bx, valBoxY, boxW, valBoxH);
+
+      const int vw = renderer.getTextWidth(valFontId, fields[i].val, EpdFontFamily::BOLD);
+      renderer.drawText(valFontId, bx + (boxW - vw) / 2, valBoxY + (valBoxH - valLH) / 2, fields[i].val, !active,
+                        EpdFontFamily::BOLD);
+
+      drawStepperButton(renderer, bx, dnBtnY, boxW, dnBtnH, false);
+      hits.add(kHitDownBase + i, bx, dnBtnY, boxW, dnBtnH);
+    }
+
+    const int ruleY = dnBtnY + dnBtnH + (isLarge ? 38 : 26);
+    renderer.drawLine(leftX, ruleY, leftX + innerW, ruleY, true);
+
+    const int btnW = isLarge ? 320 : 260;
+    const int btnH = isLarge ? 58 : 48;
+    const int btnX = leftX + (innerW - btnW) / 2;
+    const int btnY = ruleY + (isLarge ? 40 : 28);
+    drawPrimaryButton(renderer, btnX, btnY, btnW, btnH, "Save Date & Time");
+    hits.add(kHitSave, btnX, btnY, btnW, btnH);
+
+    const int footerY = pageHeight - (isLarge ? 38 : 26) - smallLH;
+    UITheme::drawCenteredText(renderer, Rect{leftX, footerY, innerW, smallLH}, SMALL_FONT_ID, footerY,
+                              "Tap arrows to adjust · Tap Save or Back", true, EpdFontFamily::REGULAR);
+    (void)ui10LH;
+    (void)ui12LH;
+#else
     const int gap = isLarge ? 14 : 8;
     const int boxW = (innerW - gap * (fieldCount_ - 1)) / fieldCount_;
     const int boxH = isLarge ? 92 : 74;
@@ -224,7 +380,9 @@ class SetDateTimeActivity final : public Activity {
                               "Up / Down: Adjust   ·   Left / Right: Field", true, EpdFontFamily::REGULAR);
     UITheme::drawCenteredText(renderer, Rect{leftX, hintY + ui10LH + 10, innerW, ui10LH}, UI_10_FONT_ID,
                               hintY + ui10LH + 10, "Select: Save Time   ·   Back: Cancel", true, EpdFontFamily::BOLD);
+#endif
 
+    hits.commit();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 

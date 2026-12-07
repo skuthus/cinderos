@@ -22,12 +22,30 @@
 #include "KindleKeyboardInput.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
+#ifdef KINDLE_PW1_NATIVE
+#include "activities/util/KeyboardEntryActivity.h"
+#endif
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 extern ActivityManager activityManager;
 
 namespace {
+
+kindle3::touch::HitList gOnboardingHits;
+
+#ifdef KINDLE_PW1_NATIVE
+constexpr int kHitStepBase = 100;       // 100..103 (4 top step rail tabs)
+constexpr int kHitWelcomeBegin = 200;   // Step 1: Begin Setup CTA
+constexpr int kHitNameInput = 300;      // Step 2: Device Name box
+constexpr int kHitNameContinue = 301;   // Step 2: Continue CTA
+constexpr int kHitClockUpBase = 400;    // Step 3: Up stepper per column
+constexpr int kHitClockDownBase = 420;  // Step 3: Down stepper per column
+constexpr int kHitClockValBase = 440;   // Step 3: Value box per column
+constexpr int kHitClockSave = 460;      // Step 3: Save & Continue CTA
+constexpr int kHitReadyGuide = 500;     // Step 4: Open Welcome Guide CTA
+constexpr int kHitReadyHome = 501;      // Step 4: Go to Home Screen CTA
+#endif
 
 constexpr const char* kMonthNames[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -92,6 +110,19 @@ void drawButtonBox(GfxRenderer& renderer, int x, int y, int w, int h, const char
   }
   renderer.drawText(fontId, x + std::max(0, (w - tw) / 2), y + (h - lh) / 2, label, !focused, EpdFontFamily::BOLD);
 }
+
+#ifdef KINDLE_PW1_NATIVE
+void drawStepperButton(GfxRenderer& renderer, int x, int y, int w, int h, bool up) {
+  renderer.drawRect(x, y, w, h, true);
+  const int cx = x + w / 2;
+  const int cy = y + h / 2;
+  constexpr int halfW = 9;
+  constexpr int halfH = 5;
+  const int xs[3] = {cx, cx - halfW, cx + halfW};
+  const int ys[3] = {up ? cy - halfH : cy + halfH, up ? cy + halfH : cy - halfH, up ? cy + halfH : cy - halfH};
+  renderer.fillPolygon(xs, ys, 3, true);
+}
+#endif
 
 void drawEmberDiamond(GfxRenderer& renderer, int cx, int cy, int outerR) {
   const int ox[4] = {cx, cx + outerR, cx, cx - outerR};
@@ -160,6 +191,7 @@ OnboardingActivity::OnboardingActivity(GfxRenderer& renderer, MappedInputManager
 
 void OnboardingActivity::onEnter() {
   Activity::onEnter();
+  gOnboardingHits.clear();
   deviceName_ = kindle3::device_name::get();
   initDateTimeFields();
   readyChoice_ = 0;
@@ -167,8 +199,14 @@ void OnboardingActivity::onEnter() {
 }
 
 void OnboardingActivity::onExit() {
+  gOnboardingHits.clear();
   kindle3::keyboard::setTextInputActive(false);
   Activity::onExit();
+}
+
+void OnboardingActivity::saveDeviceName() {
+  kindle3::device_name::set(deviceName_);
+  deviceName_ = kindle3::device_name::get();
 }
 
 void OnboardingActivity::enterStep(Step next) {
@@ -289,12 +327,88 @@ void OnboardingActivity::finishAndLaunch(bool openGuide) {
 }
 
 void OnboardingActivity::loop() {
-  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
-  // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), while taps
+  // are routed explicitly through gOnboardingHits (stray whitespace taps do nothing).
+  // No-op on Kindle Keyboard 3 / DX.
   kindle3::touch::claimKeyEmulation();
+#ifdef KINDLE_PW1_NATIVE
   if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
-    kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+    const int hit = gOnboardingHits.at(tx, ty);
+    if (hit >= kHitStepBase && hit < kHitStepBase + 4) {
+      const Step target = static_cast<Step>(hit - kHitStepBase);
+      if (target != step_) {
+        if (step_ == Step::DeviceName) {
+          saveDeviceName();
+        } else if (step_ == Step::DateTime) {
+          saveDateTime();
+        }
+        enterStep(target);
+        requestUpdate();
+      }
+      return;
+    }
+
+    switch (step_) {
+      case Step::Welcome:
+        if (hit == kHitWelcomeBegin) {
+          enterStep(Step::DeviceName);
+        }
+        return;
+
+      case Step::DeviceName:
+        if (hit == kHitNameInput) {
+          startActivityForResult(
+              std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, "Device Name", deviceName_,
+                                                      kindle3::device_name::kMaxLength, InputType::Text),
+              [this](const ActivityResult& result) {
+                if (!result.isCancelled) {
+                  const auto& kb = std::get<KeyboardResult>(result.data);
+                  deviceName_ = kb.text;
+                }
+                requestUpdate();
+              });
+        } else if (hit == kHitNameContinue) {
+          saveDeviceName();
+          enterStep(Step::DateTime);
+        }
+        return;
+
+      case Step::DateTime: {
+        const int fieldCount = use12Hour_ ? 7 : 6;
+        if (hit >= kHitClockUpBase && hit < kHitClockUpBase + fieldCount) {
+          activeField_ = hit - kHitClockUpBase;
+          adjustDateTimeField(+1);
+          requestUpdate();
+        } else if (hit >= kHitClockDownBase && hit < kHitClockDownBase + fieldCount) {
+          activeField_ = hit - kHitClockDownBase;
+          adjustDateTimeField(-1);
+          requestUpdate();
+        } else if (hit >= kHitClockValBase && hit < kHitClockValBase + fieldCount) {
+          const int col = hit - kHitClockValBase;
+          activeField_ = col;
+          if (col >= 5) {
+            adjustDateTimeField(+1);
+          }
+          requestUpdate();
+        } else if (hit == kHitClockSave) {
+          saveDateTime();
+          enterStep(Step::Ready);
+        }
+        return;
+      }
+
+      case Step::Ready:
+        if (hit == kHitReadyGuide) {
+          readyChoice_ = 0;
+          finishAndLaunch(true);
+        } else if (hit == kHitReadyHome) {
+          readyChoice_ = 1;
+          finishAndLaunch(false);
+        }
+        return;
+    }
   }
+#endif
   // NOTE: On Kindle 3/DXG, MappedInputManager aliases PageBack/PageForward to Up/Down,
   // so NEVER bind PageBack or PageForward separately from Up/Down here!
   if (step_ == Step::Welcome) {
@@ -345,8 +459,7 @@ void OnboardingActivity::loop() {
     }
 
     if (advance || mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      kindle3::device_name::set(deviceName_);
-      deviceName_ = kindle3::device_name::get();
+      saveDeviceName();
       enterStep(Step::DateTime);
       return;
     }
@@ -411,7 +524,8 @@ void OnboardingActivity::loop() {
   }
 }
 
-void OnboardingActivity::renderStepRail(int leftX, int topY, int innerW, bool isLarge) {
+void OnboardingActivity::renderStepRail(int leftX, int topY, int innerW, bool isLarge,
+                                        kindle3::touch::HitList::Builder& hits) {
   static constexpr const char* kLabels[4] = {"1 WELCOME", "2 NAME", "3 CLOCK", "4 READY"};
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int segW = innerW / 4;
@@ -419,6 +533,7 @@ void OnboardingActivity::renderStepRail(int leftX, int topY, int innerW, bool is
 
   for (int i = 0; i < 4; ++i) {
     const int sx = leftX + i * segW;
+    const int tabW = (i == 3) ? (leftX + innerW - sx) : segW;
     const bool active = (i == cur);
     const bool done = (i < cur);
     const EpdFontFamily::Style st = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
@@ -433,10 +548,20 @@ void OnboardingActivity::renderStepRail(int leftX, int topY, int innerW, bool is
     } else {
       renderer.drawLine(sx + 4, barY + 2, sx + segW - 5, barY + 2, true);
     }
+
+#ifdef KINDLE_PW1_NATIVE
+    const int hitTop = std::max(0, topY - 14);
+    const int hitH = std::max(56, smallLH + 36);
+    hits.add(kHitStepBase + i, sx, hitTop, tabW, hitH);
+#else
+    (void)tabW;
+    (void)hits;
+#endif
   }
 }
 
-void OnboardingActivity::renderWelcome(int leftX, int topY, int innerW, int bottomY, bool isLarge) {
+void OnboardingActivity::renderWelcome(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                                       kindle3::touch::HitList::Builder& hits) {
   const int cx = leftX + innerW / 2;
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
@@ -490,19 +615,71 @@ void OnboardingActivity::renderWelcome(int leftX, int topY, int innerW, int bott
   const int btnW = isLarge ? 320 : 260;
   const int btnH = isLarge ? 60 : 48;
   const int btnY = bottomY - btnH - (isLarge ? 48 : 34);
-  drawButtonBox(renderer, cx - btnW / 2, btnY, btnW, btnH, "Begin Setup  ->", true, UI_10_FONT_ID);
+  const int btnX = cx - btnW / 2;
+  drawButtonBox(renderer, btnX, btnY, btnW, btnH, "Begin Setup  ->", true, UI_10_FONT_ID);
+#ifdef KINDLE_PW1_NATIVE
+  hits.add(kHitWelcomeBegin, btnX, btnY, btnW, btnH);
+#else
+  (void)hits;
+#endif
 
   UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
                             bottomY - smallLH, "Select: Begin Setup   ·   Back: Skip to Home", true,
                             EpdFontFamily::REGULAR);
 }
 
-void OnboardingActivity::renderDeviceName(int leftX, int topY, int innerW, int bottomY, bool isLarge) {
+void OnboardingActivity::renderDeviceName(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                                          kindle3::touch::HitList::Builder& hits) {
   const int cx = leftX + innerW / 2;
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
 
+#ifdef KINDLE_PW1_NATIVE
+  int y = topY + (isLarge ? 64 : 42);
+  UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui12LH}, UI_12_FONT_ID, y, "Name Your Kindle", true,
+                            EpdFontFamily::BOLD);
+  y += ui12LH + (isLarge ? 18 : 12);
+
+  UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui10LH}, UI_10_FONT_ID, y,
+                            "Displayed in your Home masthead and About screen.", true, EpdFontFamily::REGULAR);
+  y += ui10LH + (isLarge ? 36 : 24);
+
+  UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui10LH}, UI_10_FONT_ID, y,
+                            "Tap the box below to edit your Kindle's name.", true, EpdFontFamily::ITALIC);
+  y += ui10LH + (isLarge ? 26 : 18);
+
+  const int boxH = isLarge ? 86 : 68;
+  renderer.drawRect(leftX, y, innerW, boxH, true);
+  renderer.drawRect(leftX + 1, y + 1, innerW - 2, boxH - 2, true);
+  hits.add(kHitNameInput, leftX, y, innerW, boxH);
+
+  const int padX = isLarge ? 24 : 18;
+  const std::string displayStr =
+      deviceName_.empty()
+          ? std::string("|")
+          : renderer.truncatedText(UI_12_FONT_ID, deviceName_.c_str(), innerW - padX * 2, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, leftX + padX, y + (boxH - ui12LH) / 2, displayStr.c_str(), true,
+                    EpdFontFamily::BOLD);
+
+  y += boxH + (isLarge ? 16 : 12);
+  char countBuf[48];
+  std::snprintf(countBuf, sizeof(countBuf), "%u / %u characters   (leave blank for \"Cinder\")",
+                static_cast<unsigned>(deviceName_.size()), static_cast<unsigned>(kindle3::device_name::kMaxLength));
+  UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, smallLH}, SMALL_FONT_ID, y, countBuf, true,
+                            EpdFontFamily::REGULAR);
+
+  const int btnW = isLarge ? 300 : 240;
+  const int btnH = isLarge ? 58 : 46;
+  const int btnY = bottomY - btnH - (isLarge ? 48 : 34);
+  const int btnX = cx - btnW / 2;
+  drawButtonBox(renderer, btnX, btnY, btnW, btnH, "Continue  ->", true, UI_10_FONT_ID);
+  hits.add(kHitNameContinue, btnX, btnY, btnW, btnH);
+
+  UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
+                            bottomY - smallLH, "Tap Continue when ready", true, EpdFontFamily::REGULAR);
+#else
+  (void)hits;
   int y = topY + (isLarge ? 70 : 42);
   UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui12LH}, UI_12_FONT_ID, y, "Name Your Kindle", true,
                             EpdFontFamily::BOLD);
@@ -541,15 +718,20 @@ void OnboardingActivity::renderDeviceName(int leftX, int topY, int innerW, int b
   UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
                             bottomY - smallLH, "Del: Erase   ·   Enter / Select: Continue   ·   Back: Previous", true,
                             EpdFontFamily::REGULAR);
+#endif
 }
 
-void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bottomY, bool isLarge) {
+void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                                        kindle3::touch::HitList::Builder& hits) {
   const int cx = leftX + innerW / 2;
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
 
-  int y = topY + (isLarge ? 60 : 34);
+  int y = topY + (isLarge ? 48 : 34);
+#ifndef KINDLE_PW1_NATIVE
+  y = topY + (isLarge ? 60 : 34);
+#endif
   UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui12LH}, UI_12_FONT_ID, y, "Set Date & Time", true,
                             EpdFontFamily::BOLD);
   y += ui12LH + (isLarge ? 18 : 12);
@@ -579,7 +761,6 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
 
   UITheme::drawCenteredText(renderer, Rect{leftX, y, innerW, ui10LH}, UI_10_FONT_ID, y, previewBuf, true,
                             EpdFontFamily::BOLD);
-  y += ui10LH + (isLarge ? 74 : 52);
 
   struct FieldDesc {
     const char* label;
@@ -589,11 +770,19 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
   FieldDesc fields[7]{};
   fields[0].label = "YEAR";
   std::snprintf(fields[0].val, sizeof(fields[0].val), "%04d", year_);
+#ifdef KINDLE_PW1_NATIVE
+  fields[1].label = "MON";
+#else
   fields[1].label = "MONTH";
+#endif
   std::snprintf(fields[1].val, sizeof(fields[1].val), "%s", kMonthNames[month_ - 1]);
   fields[2].label = "DAY";
   std::snprintf(fields[2].val, sizeof(fields[2].val), "%02d", day_);
+#ifdef KINDLE_PW1_NATIVE
+  fields[3].label = "HR";
+#else
   fields[3].label = "HOUR";
+#endif
   if (use12Hour_) {
     int h12 = hour24_ % 12;
     if (h12 == 0) h12 = 12;
@@ -612,6 +801,80 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
     fields[5].label = "FMT";
     std::snprintf(fields[5].val, sizeof(fields[5].val), "24H");
   }
+
+#ifdef KINDLE_PW1_NATIVE
+  const int gridMaxW = std::min(renderer.getScreenWidth() - 68, innerW + 28);
+  const int colGap = (fieldCount >= 7) ? 8 : 12;
+  const int boxW = (gridMaxW - colGap * (fieldCount - 1)) / fieldCount;
+  const int totalGridW = fieldCount * boxW + (fieldCount - 1) * colGap;
+  const int gridLeftX = leftX + (innerW - totalGridW) / 2;
+
+  const int labelY = y + ui10LH + (isLarge ? 68 : 42);
+  const int upBtnH = isLarge ? 48 : 40;
+  const int valBoxH = isLarge ? 66 : 54;
+  const int dnBtnH = isLarge ? 48 : 40;
+  const int stepGap = 6;
+  const int upBtnY = labelY + smallLH + (isLarge ? 10 : 8);
+  const int valBoxY = upBtnY + upBtnH + stepGap;
+  const int dnBtnY = valBoxY + valBoxH + stepGap;
+
+  int valFontId = UI_12_FONT_ID;
+  for (int i = 0; i < fieldCount; ++i) {
+    if (renderer.getTextWidth(UI_12_FONT_ID, fields[i].val, EpdFontFamily::BOLD) > boxW - 8) {
+      valFontId = UI_10_FONT_ID;
+      break;
+    }
+  }
+  if (valFontId == UI_10_FONT_ID) {
+    for (int i = 0; i < fieldCount; ++i) {
+      if (renderer.getTextWidth(UI_10_FONT_ID, fields[i].val, EpdFontFamily::BOLD) > boxW - 6) {
+        valFontId = SMALL_FONT_ID;
+        break;
+      }
+    }
+  }
+  const int valLH = renderer.getLineHeight(valFontId);
+
+  for (int i = 0; i < fieldCount; ++i) {
+    const int bx = gridLeftX + i * (boxW + colGap);
+    const bool active = (i == activeField_);
+
+    const int lw = renderer.getTextWidth(SMALL_FONT_ID, fields[i].label,
+                                         active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    renderer.drawText(SMALL_FONT_ID, bx + (boxW - lw) / 2, labelY, fields[i].label, true,
+                      active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+
+    drawStepperButton(renderer, bx, upBtnY, boxW, upBtnH, true);
+    hits.add(kHitClockUpBase + i, bx, upBtnY, boxW, upBtnH);
+
+    if (active) {
+      renderer.fillRect(bx, valBoxY, boxW, valBoxH, true);
+    } else {
+      renderer.drawRect(bx, valBoxY, boxW, valBoxH, true);
+    }
+    hits.add(kHitClockValBase + i, bx, valBoxY, boxW, valBoxH);
+
+    const int vw = renderer.getTextWidth(valFontId, fields[i].val, EpdFontFamily::BOLD);
+    renderer.drawText(valFontId, bx + (boxW - vw) / 2, valBoxY + (valBoxH - valLH) / 2, fields[i].val, !active,
+                      EpdFontFamily::BOLD);
+
+    drawStepperButton(renderer, bx, dnBtnY, boxW, dnBtnH, false);
+    hits.add(kHitClockDownBase + i, bx, dnBtnY, boxW, dnBtnH);
+  }
+
+  const int hintY = dnBtnY + dnBtnH + (isLarge ? 44 : 30);
+  UITheme::drawCenteredText(renderer, Rect{leftX, hintY, innerW, smallLH}, SMALL_FONT_ID, hintY,
+                            "Tap arrows to adjust · Tap Save & Continue when done", true, EpdFontFamily::REGULAR);
+
+  const int btnW = isLarge ? 300 : 250;
+  const int btnH = isLarge ? 58 : 46;
+  const int btnY = bottomY - btnH - (isLarge ? 48 : 34);
+  const int btnX = cx - btnW / 2;
+  drawButtonBox(renderer, btnX, btnY, btnW, btnH, "Save & Continue  ->", true, UI_10_FONT_ID);
+  hits.add(kHitClockSave, btnX, btnY, btnW, btnH);
+#else
+  (void)hits;
+  y += ui10LH + (isLarge ? 74 : 52);
 
   const int gap = isLarge ? 12 : 6;
   const int boxW = (innerW - gap * (fieldCount - 1)) / fieldCount;
@@ -660,9 +923,11 @@ void OnboardingActivity::renderDateTime(int leftX, int topY, int innerW, int bot
   UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
                             bottomY - smallLH, "Up/Down: Adjust   ·   Left/Right: Field   ·   Select: Save", true,
                             EpdFontFamily::REGULAR);
+#endif
 }
 
-void OnboardingActivity::renderReady(int leftX, int topY, int innerW, int bottomY, bool isLarge) {
+void OnboardingActivity::renderReady(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                                     kindle3::touch::HitList::Builder& hits) {
   const int cx = leftX + innerW / 2;
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
   const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
@@ -722,9 +987,16 @@ void OnboardingActivity::renderReady(int leftX, int topY, int innerW, int bottom
   const int btnGap = isLarge ? 16 : 12;
   const int btn2Y = bottomY - btnH - (isLarge ? 44 : 30);
   const int btn1Y = btn2Y - btnH - btnGap;
+  const int btnX = cx - btnW / 2;
 
-  drawButtonBox(renderer, cx - btnW / 2, btn1Y, btnW, btnH, "Open Welcome Guide", readyChoice_ == 0, UI_10_FONT_ID);
-  drawButtonBox(renderer, cx - btnW / 2, btn2Y, btnW, btnH, "Go to Home Screen", readyChoice_ == 1, UI_10_FONT_ID);
+  drawButtonBox(renderer, btnX, btn1Y, btnW, btnH, "Open Welcome Guide", readyChoice_ == 0, UI_10_FONT_ID);
+  drawButtonBox(renderer, btnX, btn2Y, btnW, btnH, "Go to Home Screen", readyChoice_ == 1, UI_10_FONT_ID);
+#ifdef KINDLE_PW1_NATIVE
+  hits.add(kHitReadyGuide, btnX, btn1Y, btnW, btnH);
+  hits.add(kHitReadyHome, btnX, btn2Y, btnW, btnH);
+#else
+  (void)hits;
+#endif
 
   UITheme::drawCenteredText(renderer, Rect{leftX, bottomY - smallLH, innerW, smallLH}, SMALL_FONT_ID,
                             bottomY - smallLH, "Up/Down: Choose   ·   Select: Finish   ·   Back: Previous", true,
@@ -732,6 +1004,11 @@ void OnboardingActivity::renderReady(int leftX, int topY, int innerW, int bottom
 }
 
 void OnboardingActivity::render(RenderLock&&) {
+#ifdef KINDLE_PW1_NATIVE
+  HeaderBackTapTarget::clear();
+#endif
+  kindle3::touch::HitList::Builder hits(gOnboardingHits);
+
   const int pageW = renderer.getScreenWidth();
   const int pageH = renderer.getScreenHeight();
   const bool isLarge = (pageH >= 1000);
@@ -743,23 +1020,24 @@ void OnboardingActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
   // Top editorial frame bar + step rail
-  renderStepRail(padX, topY, innerW, isLarge);
+  renderStepRail(padX, topY, innerW, isLarge, hits);
   const int railBottom = topY + renderer.getLineHeight(SMALL_FONT_ID) + (isLarge ? 26 : 18);
 
   switch (step_) {
     case Step::Welcome:
-      renderWelcome(padX, railBottom, innerW, bottomY, isLarge);
+      renderWelcome(padX, railBottom, innerW, bottomY, isLarge, hits);
       break;
     case Step::DeviceName:
-      renderDeviceName(padX, railBottom, innerW, bottomY, isLarge);
+      renderDeviceName(padX, railBottom, innerW, bottomY, isLarge, hits);
       break;
     case Step::DateTime:
-      renderDateTime(padX, railBottom, innerW, bottomY, isLarge);
+      renderDateTime(padX, railBottom, innerW, bottomY, isLarge, hits);
       break;
     case Step::Ready:
-      renderReady(padX, railBottom, innerW, bottomY, isLarge);
+      renderReady(padX, railBottom, innerW, bottomY, isLarge, hits);
       break;
   }
 
+  hits.commit();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

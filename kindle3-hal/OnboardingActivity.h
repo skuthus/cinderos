@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "KindleTouch.h"
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
 
@@ -56,14 +57,18 @@ class OnboardingActivity final : public Activity {
   int readyChoice_ = 0;
 
   void enterStep(Step next);
+  void saveDeviceName();
   void initDateTimeFields();
   void adjustDateTimeField(int delta);
   void saveDateTime();
   void finishAndLaunch(bool openGuide);
 
-  void renderStepRail(int leftX, int topY, int innerW, bool isLarge);
-  void renderWelcome(int leftX, int topY, int innerW, int bottomY, bool isLarge);
-  void renderDeviceName(int leftX, int topY, int innerW, int bottomY, bool isLarge);
-  void renderDateTime(int leftX, int topY, int innerW, int bottomY, bool isLarge);
-  void renderReady(int leftX, int topY, int innerW, int bottomY, bool isLarge);
+  void renderStepRail(int leftX, int topY, int innerW, bool isLarge, kindle3::touch::HitList::Builder& hits);
+  void renderWelcome(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                     kindle3::touch::HitList::Builder& hits);
+  void renderDeviceName(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                        kindle3::touch::HitList::Builder& hits);
+  void renderDateTime(int leftX, int topY, int innerW, int bottomY, bool isLarge,
+                      kindle3::touch::HitList::Builder& hits);
+  void renderReady(int leftX, int topY, int innerW, int bottomY, bool isLarge, kindle3::touch::HitList::Builder& hits);
 };

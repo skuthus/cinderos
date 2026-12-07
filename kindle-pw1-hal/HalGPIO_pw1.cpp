@@ -54,19 +54,32 @@ struct EvdevNode {
   int absMinY = 0;
   int absMaxY = kPhysHeight - 1;
   // Multi-touch frame accumulator (MT Protocol B + Protocol A/BTN_TOUCH fallback)
+  bool hasMtSlot = false;
+  bool hasTrackingId = false;
   int curSlot = 0;
-  int trackingId = -1;
+  int primarySlot = -1;
   uint32_t activeSlotMask = 0;
   int maxSimultaneousFingers = 0;
   unsigned long multiTouchStartMs = 0;
+  bool multiTouchSuppressed = false;
   bool sawMtSlot = false;
   bool sawTrackingId = false;
+  bool sawMtReport = false;
+  bool sawMtPosition = false;
   bool btnTouchDown = false;
+  int protoAContactCount = 0;
+  bool protoAContactHasData = false;
   bool pendingDown = false;
   bool pendingUp = false;
   bool pendingPos = false;
+  bool pendingFullRefresh = false;
+  unsigned long pendingFullRefreshHeldMs = 0;
   int rawX = 0;
   int rawY = 0;
+  int slotX[32] = {};
+  int slotY[32] = {};
+  bool sawSlotX[32] = {};
+  bool sawSlotY[32] = {};
 };
 
 struct TouchState {
@@ -185,6 +198,84 @@ void endTouchPortrait(bool hasPos, int fbX, int fbY) {
   touchState.lastHeldMs = millis() - touchState.pressedAt;
 }
 
+void suppressTouchState() {
+  touchState.down = false;
+  touchState.pressedThisFrame = false;
+  touchState.releasedThisFrame = false;
+  touchState.longPressThisFrame = false;
+  touchState.longPressFired = true;
+  touchState.movedBeyondTapSlop = true;
+  touchState.suppressed = true;
+  touchState.activityThisFrame = true;
+}
+
+void enterMultiTouch(EvdevNode &node, int fingers) {
+  if (fingers < 2) return;
+  if (!node.multiTouchSuppressed) {
+    node.multiTouchSuppressed = true;
+    node.multiTouchStartMs = millis();
+  }
+  if (fingers > node.maxSimultaneousFingers) {
+    node.maxSimultaneousFingers = fingers;
+  }
+  node.pendingDown = false;
+  node.pendingUp = false;
+  node.pendingPos = false;
+  suppressTouchState();
+}
+
+void clearNodeTransientTouchState(EvdevNode &node) {
+  node.primarySlot = -1;
+  node.activeSlotMask = 0;
+  node.maxSimultaneousFingers = 0;
+  node.multiTouchStartMs = 0;
+  node.multiTouchSuppressed = false;
+  node.btnTouchDown = false;
+  node.protoAContactCount = 0;
+  node.protoAContactHasData = false;
+  node.pendingDown = false;
+  node.pendingUp = false;
+  node.pendingPos = false;
+  node.pendingFullRefresh = false;
+  node.pendingFullRefreshHeldMs = 0;
+}
+
+bool hasActiveContact(const EvdevNode &node) {
+  return (node.activeSlotMask != 0) || (node.protoAContactCount > 0) ||
+         (!node.sawTrackingId && !node.sawMtReport && node.btnTouchDown);
+}
+
+void recordMtPositionAxis(EvdevNode &node, int value, bool isY, bool suppressActions) {
+  node.sawMtPosition = true;
+  if (node.sawMtReport) node.protoAContactHasData = true;
+  int &rawCoord = isY ? node.rawY : node.rawX;
+  if (node.hasMtSlot || node.sawMtSlot) {
+    if (node.curSlot >= 0 && node.curSlot < 32) {
+      int *slotCoords = isY ? node.slotY : node.slotX;
+      bool *sawSlotCoords = isY ? node.sawSlotY : node.sawSlotX;
+      slotCoords[node.curSlot] = value;
+      sawSlotCoords[node.curSlot] = true;
+    }
+    if (!suppressActions && !node.multiTouchSuppressed &&
+        (node.curSlot == node.primarySlot || node.primarySlot < 0)) {
+      rawCoord = value;
+      node.pendingPos = true;
+    }
+  } else if (!suppressActions && !node.multiTouchSuppressed && node.protoAContactCount == 0) {
+    rawCoord = value;
+    node.pendingPos = true;
+  }
+}
+
+void recordLegacyAxis(EvdevNode &node, int value, bool isY, bool suppressActions) {
+  if (!suppressActions && !node.multiTouchSuppressed &&
+      (!node.sawMtPosition || __builtin_popcount(node.activeSlotMask) <= 1)) {
+    int &rawCoord = isY ? node.rawY : node.rawX;
+    rawCoord = value;
+    node.pendingPos = true;
+  }
+}
+
 void emitButtonEdge(int btn, bool down, bool isCapacitivePage) {
   if (btn < 0 || btn >= kNumButtons) return;
   if (down) {
@@ -251,6 +342,8 @@ void openEvdevDevices() {
     node.isPowerKey = isPower;
 
     if (isTouch) {
+      node.hasMtSlot = testBit(absBits, ABS_MT_SLOT);
+      node.hasTrackingId = testBit(absBits, ABS_MT_TRACKING_ID);
       // Grab touch input exclusively so Xorg never queues ghost taps while Kindle UI is warm-paused.
       if (ioctl(fd, EVIOCGRAB, 1) != 0) {
         std::fprintf(stderr, "[PW1-INPUT] warning: EVIOCGRAB failed on %s\n", path);
@@ -282,30 +375,105 @@ void openEvdevDevices() {
   }
 }
 
-void processTouchSync(EvdevNode &node) {
+void processTouchSync(EvdevNode &node, bool suppressActions) {
+  const bool useMtSlots = node.hasMtSlot || node.sawMtSlot;
+  if (node.sawMtReport && !useMtSlots && node.protoAContactHasData) {
+    ++node.protoAContactCount;
+    node.protoAContactHasData = false;
+    if (!suppressActions && node.protoAContactCount >= 2) {
+      enterMultiTouch(node, node.protoAContactCount);
+    }
+  }
+
+  const bool anyContactActive = hasActiveContact(node);
+
+  if (suppressActions) {
+    node.pendingDown = false;
+    node.pendingUp = false;
+    node.pendingPos = false;
+    node.protoAContactCount = 0;
+    node.protoAContactHasData = false;
+    if (!anyContactActive) {
+      node.maxSimultaneousFingers = 0;
+      node.multiTouchSuppressed = false;
+      node.primarySlot = -1;
+      node.btnTouchDown = false;
+    } else {
+      node.multiTouchSuppressed = true;
+    }
+    suppressTouchState();
+    return;
+  }
+
+  if (node.multiTouchSuppressed || node.maxSimultaneousFingers >= 2) {
+    suppressTouchState();
+    node.pendingDown = false;
+    node.pendingUp = false;
+    node.pendingPos = false;
+    node.protoAContactCount = 0;
+    node.protoAContactHasData = false;
+    if (!anyContactActive) {
+      if (node.maxSimultaneousFingers >= 2) {
+        const unsigned long held = millis() - node.multiTouchStartMs;
+        if (held < 700) {
+          node.pendingFullRefresh = true;
+          node.pendingFullRefreshHeldMs = held;
+        }
+      }
+      node.maxSimultaneousFingers = 0;
+      node.multiTouchSuppressed = false;
+      node.primarySlot = -1;
+      node.btnTouchDown = false;
+    }
+    return;
+  }
+
+  if (node.sawMtReport && !node.sawTrackingId) {
+    if (node.protoAContactCount == 1 && !touchState.down) {
+      node.pendingDown = true;
+    } else if (node.protoAContactCount == 0 && touchState.down) {
+      node.pendingUp = true;
+    }
+  }
+
+  const int useRawX = (useMtSlots && node.primarySlot >= 0 && node.primarySlot < 32 && node.sawSlotX[node.primarySlot])
+                          ? node.slotX[node.primarySlot]
+                          : node.rawX;
+  const int useRawY = (useMtSlots && node.primarySlot >= 0 && node.primarySlot < 32 && node.sawSlotY[node.primarySlot])
+                          ? node.slotY[node.primarySlot]
+                          : node.rawY;
+
   const int spanX = std::max(1, node.absMaxX - node.absMinX);
   const int spanY = std::max(1, node.absMaxY - node.absMinY);
   const int fbX = static_cast<int>(
-      clamp01(static_cast<float>(node.rawX - node.absMinX) / static_cast<float>(spanX)) *
+      clamp01(static_cast<float>(useRawX - node.absMinX) / static_cast<float>(spanX)) *
       static_cast<float>(kPhysWidth - 1));
   const int fbY = static_cast<int>(
-      clamp01(static_cast<float>(node.rawY - node.absMinY) / static_cast<float>(spanY)) *
+      clamp01(static_cast<float>(useRawY - node.absMinY) / static_cast<float>(spanY)) *
       static_cast<float>(kPhysHeight - 1));
 
   if (node.pendingDown) {
     beginTouchPortrait(fbX, fbY);
-  } else if (node.pendingUp) {
-    endTouchPortrait(node.pendingPos, fbX, fbY);
-  } else if (node.pendingPos && touchState.down) {
+  }
+  if (node.pendingUp) {
+    endTouchPortrait(node.pendingPos && !node.pendingDown, fbX, fbY);
+  } else if (!node.pendingDown && node.pendingPos && touchState.down) {
     moveTouchPortrait(fbX, fbY);
+  }
+
+  if (!anyContactActive) {
+    node.primarySlot = -1;
+    node.btnTouchDown = false;
   }
 
   node.pendingDown = false;
   node.pendingUp = false;
   node.pendingPos = false;
+  node.protoAContactCount = 0;
+  node.protoAContactHasData = false;
 }
 
-void handleEvdevEvent(EvdevNode &node, const struct input_event &ev) {
+void handleEvdevEvent(EvdevNode &node, const struct input_event &ev, bool suppressActions = false) {
   if (node.isTouch) {
     if (ev.type == EV_ABS) {
       switch (ev.code) {
@@ -315,60 +483,48 @@ void handleEvdevEvent(EvdevNode &node, const struct input_event &ev) {
           break;
         case ABS_MT_TRACKING_ID: {
           node.sawTrackingId = true;
-          const int slot = node.sawMtSlot ? node.curSlot : 0;
-          if (slot >= 0 && slot < 16) {
-            if (ev.value >= 0) {
-              node.activeSlotMask |= (1u << slot);
-              const int fingers = __builtin_popcount(node.activeSlotMask);
-              if (fingers >= 2) {
-                if (node.maxSimultaneousFingers < 2) {
-                  node.multiTouchStartMs = millis();
-                  // Suppress single-finger tap/swipe so multi-finger refresh never turns a page.
-                  touchState.down = false;
-                  touchState.pressedThisFrame = false;
-                  touchState.releasedThisFrame = false;
-                  touchState.suppressed = true;
-                }
-                if (fingers > node.maxSimultaneousFingers) node.maxSimultaneousFingers = fingers;
-              }
-            } else {
-              node.activeSlotMask &= ~(1u << slot);
-              if (node.activeSlotMask == 0 && node.maxSimultaneousFingers >= 2) {
-                const unsigned long held = millis() - node.multiTouchStartMs;
-                node.maxSimultaneousFingers = 0;
-                node.pendingDown = false;
-                node.pendingUp = false;
-                if (held < 700) {
-                  std::fprintf(stderr, "[PW1-INPUT] multi-finger tap (%lu ms) -> full screen refresh\n", held);
-                  kindle_pw1::display::forceFullRefresh();
-                }
-              }
-            }
+          const bool useMtSlots = node.hasMtSlot || node.sawMtSlot;
+          if (!useMtSlots && node.sawMtReport) {
+            if (ev.value >= 0) node.protoAContactHasData = true;
+            break;
           }
-          if (!node.sawMtSlot || node.curSlot == 0) {
+          const int slot = useMtSlots ? node.curSlot : 0;
+          if (slot >= 0 && slot < 32) {
+            const uint32_t bit = (1u << slot);
             if (ev.value >= 0) {
-              if (node.trackingId < 0 && node.maxSimultaneousFingers < 2) node.pendingDown = true;
-              node.trackingId = ev.value;
+              const bool wasDown = (node.activeSlotMask & bit) != 0;
+              node.activeSlotMask |= bit;
+              const int fingers = __builtin_popcount(node.activeSlotMask);
+              if (suppressActions) {
+                // Keep slot state synchronized while post-refresh draining without emitting touches.
+              } else if (fingers >= 2) {
+                enterMultiTouch(node, fingers);
+              } else if (!wasDown && !node.multiTouchSuppressed && !touchState.down) {
+                node.primarySlot = slot;
+                node.pendingDown = true;
+              }
             } else {
-              if (node.trackingId >= 0 && node.maxSimultaneousFingers < 2) node.pendingUp = true;
-              node.trackingId = -1;
+              const bool wasDown = (node.activeSlotMask & bit) != 0;
+              node.activeSlotMask &= ~bit;
+              if (!suppressActions && wasDown && !node.multiTouchSuppressed && slot == node.primarySlot &&
+                  node.activeSlotMask == 0) {
+                node.pendingUp = true;
+              }
             }
           }
           break;
         }
         case ABS_MT_POSITION_X:
-        case ABS_X:
-          if (!node.sawMtSlot || node.curSlot == 0) {
-            node.rawX = ev.value;
-            node.pendingPos = true;
-          }
+          recordMtPositionAxis(node, ev.value, /*isY=*/false, suppressActions);
           break;
         case ABS_MT_POSITION_Y:
+          recordMtPositionAxis(node, ev.value, /*isY=*/true, suppressActions);
+          break;
+        case ABS_X:
+          recordLegacyAxis(node, ev.value, /*isY=*/false, suppressActions);
+          break;
         case ABS_Y:
-          if (!node.sawMtSlot || node.curSlot == 0) {
-            node.rawY = ev.value;
-            node.pendingPos = true;
-          }
+          recordLegacyAxis(node, ev.value, /*isY=*/true, suppressActions);
           break;
         default:
           break;
@@ -377,17 +533,40 @@ void handleEvdevEvent(EvdevNode &node, const struct input_event &ev) {
       // Fallback for drivers that signal lift via BTN_TOUCH=0 without ABS_MT_TRACKING_ID=-1.
       if (ev.value != 0) {
         node.btnTouchDown = true;
-        if (!node.sawTrackingId && !touchState.down) node.pendingDown = true;
+        if (!suppressActions && !(node.hasTrackingId || node.sawTrackingId) && !node.sawMtReport &&
+            !node.multiTouchSuppressed && !touchState.down) {
+          node.pendingDown = true;
+        }
       } else {
         node.btnTouchDown = false;
         node.activeSlotMask = 0;
-        if (touchState.down) {
+        node.protoAContactCount = 0;
+        node.protoAContactHasData = false;
+        if (suppressActions || node.multiTouchSuppressed || node.maxSimultaneousFingers >= 2) {
+          node.pendingDown = false;
+          node.pendingUp = false;
+          node.pendingPos = false;
+          suppressTouchState();
+        } else if (touchState.down || node.pendingDown) {
           node.pendingUp = true;
-          node.trackingId = -1;
+          node.primarySlot = -1;
         }
       }
-    } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
-      processTouchSync(node);
+    } else if (ev.type == EV_SYN) {
+      if (ev.code == SYN_MT_REPORT) {
+        if (!(node.hasMtSlot || node.sawMtSlot)) {
+          node.sawMtReport = true;
+          if (node.protoAContactHasData) {
+            ++node.protoAContactCount;
+            node.protoAContactHasData = false;
+            if (!suppressActions && node.protoAContactCount >= 2) {
+              enterMultiTouch(node, node.protoAContactCount);
+            }
+          }
+        }
+      } else if (ev.code == SYN_REPORT) {
+        processTouchSync(node, suppressActions);
+      }
     }
     return;
   }
@@ -618,6 +797,7 @@ void drainEvents() {
     struct input_event ev{};
     while (read(node.fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
     }
+    if (node.isTouch) clearNodeTransientTouchState(node);
   }
   std::memset(buttonDown, 0, sizeof(buttonDown));
   std::memset(pressedThisFrame, 0, sizeof(pressedThisFrame));
@@ -673,12 +853,47 @@ void HalGPIO::update() {
   if (!inputInitialized) openEvdevDevices();
   parseTestScriptIfNeeded();
 
+  bool triggerFullRefresh = false;
+  unsigned long fullRefreshHeldMs = 0;
+
   for (auto &node : evdevNodes) {
     struct input_event ev{};
     while (true) {
       ssize_t n = read(node.fd, &ev, sizeof(ev));
       if (n != static_cast<ssize_t>(sizeof(ev))) break;
-      handleEvdevEvent(node, ev);
+      handleEvdevEvent(node, ev, node.pendingFullRefresh);
+    }
+    if (node.isTouch && node.pendingFullRefresh) {
+      triggerFullRefresh = true;
+      fullRefreshHeldMs = node.pendingFullRefreshHeldMs;
+      node.pendingFullRefresh = false;
+      node.pendingFullRefreshHeldMs = 0;
+    }
+  }
+
+  if (triggerFullRefresh) {
+    std::fprintf(stderr, "[PW1-INPUT] multi-finger tap (%lu ms) -> full screen refresh\n", fullRefreshHeldMs);
+    kindle_pw1::display::forceFullRefresh();
+    // Drain any bounce or trailing contact events that queued while the ~500 ms EPDC full
+    // refresh blocked, keeping slot/button state synchronized without emitting touches.
+    for (auto &node : evdevNodes) {
+      if (!node.isTouch) continue;
+      struct input_event ev{};
+      while (true) {
+        ssize_t n = read(node.fd, &ev, sizeof(ev));
+        if (n != static_cast<ssize_t>(sizeof(ev))) break;
+        handleEvdevEvent(node, ev, /*suppressActions=*/true);
+      }
+      if (hasActiveContact(node)) {
+        node.multiTouchSuppressed = true;
+      } else {
+        clearNodeTransientTouchState(node);
+      }
+      node.pendingDown = false;
+      node.pendingUp = false;
+      node.pendingPos = false;
+      node.pendingFullRefresh = false;
+      suppressTouchState();
     }
   }
 
@@ -817,7 +1032,11 @@ bool HalGPIO::rawInputActive() {
   for (int i = 0; i < kNumButtons; ++i) {
     if (buttonDown[i]) return true;
   }
-  return touchState.down;
+  if (touchState.down) return true;
+  for (const auto &node : evdevNodes) {
+    if (node.isTouch && hasActiveContact(node)) return true;
+  }
+  return false;
 }
 
 bool HalGPIO::wasTouchTap(float &nx, float &ny) const {
@@ -828,16 +1047,16 @@ bool HalGPIO::wasTouchTap(float &nx, float &ny) const {
 }
 
 bool HalGPIO::wasTouchDown(float &nx, float &ny) const {
-  if (!touchState.pressedThisFrame) return false;
+  if (!touchState.pressedThisFrame || touchState.suppressed) return false;
   nx = touchState.startNx;
   ny = touchState.startNy;
   return true;
 }
 
-bool HalGPIO::wasTouchReleased() const { return touchState.releasedThisFrame; }
+bool HalGPIO::wasTouchReleased() const { return touchState.releasedThisFrame && !touchState.suppressed; }
 
 bool HalGPIO::wasTouchReleasedAt(float &nx, float &ny) const {
-  if (!touchState.releasedThisFrame) return false;
+  if (!touchState.releasedThisFrame || touchState.suppressed) return false;
   nx = touchState.currentNx;
   ny = touchState.currentNy;
   return true;
@@ -869,7 +1088,12 @@ bool HalGPIO::wasTouchLongPress(float &nx, float &ny) const {
 }
 
 void HalGPIO::suppressTouchContact() {
-  if (touchState.down || touchState.releasedThisFrame) touchState.suppressed = true;
+  if (touchState.down || touchState.releasedThisFrame || touchState.pressedThisFrame || touchState.longPressThisFrame) {
+    touchState.suppressed = true;
+    touchState.pressedThisFrame = false;
+    touchState.releasedThisFrame = false;
+    touchState.longPressThisFrame = false;
+  }
 }
 
 unsigned long HalGPIO::lastTouchHeldMs() const { return touchState.lastHeldMs; }

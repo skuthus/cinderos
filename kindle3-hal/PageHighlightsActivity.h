@@ -51,16 +51,45 @@ class PageHighlightsActivity final : public Activity {
     selected_ = 0;
     top_ = 0;
     deleteConfirm_ = false;
+#ifdef KINDLE_PW1_NATIVE
+    hits_.clear();
+#endif
     requestUpdate();
   }
 
   void loop() override {
-    // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
-    // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+    // Paperwhite touch: swipes act as keys (left-edge swipe = Back); taps hit-test against
+    // rendered rows or delete confirmation buttons. No-op on Kindle Keyboard 3 / DX.
     kindle3::touch::claimKeyEmulation();
+#ifdef KINDLE_PW1_NATIVE
     if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
-      kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+      if (HeaderBackTapTarget::contains(tx, ty)) {
+        if (deleteConfirm_) {
+          deleteConfirm_ = false;
+          requestUpdate();
+        } else {
+          kindle3::touch::injectButton(HalGPIO::BTN_BACK);
+        }
+        return;
+      }
+      const int hit = hits_.at(tx, ty);
+      if (deleteConfirm_) {
+        if (hit == kHitDeleteConfirm) {
+          kindle3::touch::injectButton(HalGPIO::BTN_CONFIRM);
+        } else if (hit == kHitDeleteCancel) {
+          deleteConfirm_ = false;
+          requestUpdate();
+        }
+        return;
+      }
+      if (hit >= 0 && hit < static_cast<int>(items_.size()) + 1) {
+        selected_ = hit;
+        requestUpdate();
+        kindle3::touch::injectButton(HalGPIO::BTN_CONFIRM);
+      }
+      return;
     }
+#endif
     const int totalRows = static_cast<int>(items_.size()) + 1;  // +1 for "+ New Highlight" or "+ Book Note"
 
     if (deleteConfirm_) {
@@ -150,6 +179,9 @@ class PageHighlightsActivity final : public Activity {
 
   void render(RenderLock&&) override {
     renderer.clearScreen();
+#ifdef KINDLE_PW1_NATIVE
+    kindle3::touch::HitList::Builder hits(hits_);
+#endif
     const int pageW = renderer.getScreenWidth();
     const int pageH = renderer.getScreenHeight();
     const Rect content = UITheme::getInstance().getContentArea(renderer);
@@ -167,7 +199,12 @@ class PageHighlightsActivity final : public Activity {
                    directNoteMode_ ? "Add Note to Highlight" : "Highlights on This Page", nullptr, true);
 
     const int listTop = metrics.topPadding + metrics.headerHeight + (isDxg ? 16 : 10);
+#ifdef KINDLE_PW1_NATIVE
+    const int delBtnH = std::max(46, smallLH + 22);
+    const int footH = deleteConfirm_ ? (smallLH + 12 + delBtnH + 14) : (smallLH + (isDxg ? 24 : 16));
+#else
     const int footH = smallLH + (isDxg ? 24 : 16);
+#endif
     const int footTop = content.y + content.height - footH - (isDxg ? 10 : 6);
     const int rowH = std::max(isDxg ? 92 : 70, ui10LH + smallLH + (isDxg ? 30 : 22));
     const int vis = std::max(1, (footTop - listTop - 6) / rowH);
@@ -182,6 +219,12 @@ class PageHighlightsActivity final : public Activity {
       if (idx >= totalRows) break;
       const int ry = listTop + i * rowH;
       const bool focused = (idx == selected_);
+
+#ifdef KINDLE_PW1_NATIVE
+      if (!deleteConfirm_) {
+        hits.add(idx, leftX, ry, innerW, rowH);
+      }
+#endif
 
       if (focused) {
         renderer.drawRect(leftX, ry, innerW, rowH - 4, true);
@@ -223,11 +266,43 @@ class PageHighlightsActivity final : public Activity {
     }
 
     renderer.drawLine(leftX, footTop, rightX, footTop, true);
+#ifdef KINDLE_PW1_NATIVE
+    if (deleteConfirm_) {
+      renderer.drawText(SMALL_FONT_ID, leftX, footTop + 8, "Delete this highlight?", true, EpdFontFamily::BOLD);
+      const int btnY = footTop + 8 + smallLH + 8;
+      const int gap = 14;
+      const int btnW = (innerW - gap) / 2;
+      const char* delLbl = "DELETE HIGHLIGHT";
+      const char* canLbl = "CANCEL";
+      const int delW = renderer.getTextWidth(SMALL_FONT_ID, delLbl, EpdFontFamily::BOLD);
+      const int canW = renderer.getTextWidth(SMALL_FONT_ID, canLbl, EpdFontFamily::BOLD);
+      const int delX = leftX;
+      const int canX = leftX + btnW + gap;
+
+      renderer.fillRect(delX, btnY, btnW, delBtnH, true);
+      renderer.drawText(SMALL_FONT_ID, delX + std::max(4, (btnW - delW) / 2),
+                        btnY + std::max(0, (delBtnH - smallLH) / 2), delLbl, false, EpdFontFamily::BOLD);
+      hits.add(kHitDeleteConfirm, delX, btnY, btnW, delBtnH);
+
+      renderer.fillRect(canX, btnY, btnW, delBtnH, false);
+      renderer.drawRect(canX, btnY, btnW, delBtnH, true);
+      renderer.drawText(SMALL_FONT_ID, canX + std::max(4, (btnW - canW) / 2),
+                        btnY + std::max(0, (delBtnH - smallLH) / 2), canLbl, true, EpdFontFamily::BOLD);
+      hits.add(kHitDeleteCancel, canX, btnY, btnW, delBtnH);
+    } else {
+      const std::string truncHint = renderer.truncatedText(
+          SMALL_FONT_ID, "Tap row: Add/Edit Note  ·  Swipe right: Delete", innerW, EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7), truncHint.c_str(), true,
+                        EpdFontFamily::REGULAR);
+    }
+    hits.commit();
+#else
     const char* hint = deleteConfirm_
                            ? "Confirm: Delete this highlight  ·  Back: Cancel"
                            : "Confirm: Add/Edit Note  ·  Left: Delete Highlight  ·  Back: Return";
     renderer.drawText(SMALL_FONT_ID, leftX, footTop + (isDxg ? 10 : 7), hint, true,
                       deleteConfirm_ ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+#endif
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 
@@ -279,4 +354,9 @@ class PageHighlightsActivity final : public Activity {
   int top_ = 0;
   bool deleteConfirm_ = false;
   bool changed_ = false;
+#ifdef KINDLE_PW1_NATIVE
+  static constexpr int kHitDeleteConfirm = 100000;
+  static constexpr int kHitDeleteCancel = 100001;
+  kindle3::touch::HitList hits_;
+#endif
 };
