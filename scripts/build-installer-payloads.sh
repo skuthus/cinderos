@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage all CinderOS Web Installer payloads into installer/payloads/, sign all
-# OTA v1 install/uninstall .bin packages with KindleTool, cache & verify
+# OTA v1/v2 install/uninstall .bin packages with KindleTool, cache & verify
 # NiLuJe's 0.13.N legacy jailbreak .bin packages, and emit manifest.json with
 # SHA-256 + MD5 checksums for every file.
 set -euo pipefail
@@ -12,7 +12,7 @@ JB_CACHE="${ROOT}/build/cache/jailbreak-0.13.N"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/cinder-ota-stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-CINDER_VERSION="${CINDER_VERSION:-0.1.0}"
+CINDER_VERSION="${CINDER_VERSION:-${CINDEROS_VERSION:-0.2.0}}"
 GIT_REV="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 # 1. Ensure KindleTool and up-to-date device binaries exist (make handles incremental rebuilds)
@@ -20,8 +20,12 @@ if [ ! -x "$KT" ]; then
   bash "${ROOT}/scripts/build-kindletool.sh"
 fi
 
-echo "Ensuring Kindle Keyboard 3 and Kindle DX Graphite binaries are up to date..."
-make -C "$ROOT" -j"$(nproc 2>/dev/null || echo 2)" kindle3 kindledx
+echo "Ensuring Kindle Keyboard 3, Kindle DX Graphite, and Kindle Paperwhite 1 binaries are up to date..."
+make_args=(-C "$ROOT" -j"$(nproc 2>/dev/null || echo 2)")
+if [ -n "${CINDEROS_VERSION:-}" ]; then
+  make_args+=("CINDEROS_VERSION=${CINDEROS_VERSION}")
+fi
+make "${make_args[@]}" kindle3 kindledx pw1
 
 # 2. Prepare clean payload staging directories
 # Only publish the .bin packages actually served by the Web Installer in $OUT;
@@ -359,6 +363,14 @@ for dev in k3w k3g k3gb; do
   echo "Built 1-step Stock->CinderOS OTA: ${aio_bin} ($(du -h "$aio_bin" | awk '{print $1}'))"
 done
 
+# 5d. Build CinderOS OTA v2 install/uninstall .bin packages for Kindle Paperwhite 1 (PW1)
+echo "Building Kindle Paperwhite 1 (PW1) OTA v2 .bin packages..."
+if [ -n "${CINDEROS_VERSION:-}" ]; then
+  CINDEROS_VERSION="$CINDEROS_VERSION" bash "${ROOT}/scripts/build-pw1-installer.sh"
+else
+  bash "${ROOT}/scripts/build-pw1-installer.sh"
+fi
+
 # 6. Emit manifest.json with SHA-256, MD5, and exact byte sizes
 python3 - "$OUT" "$CINDER_VERSION" "$GIT_REV" << 'PYEOF'
 import datetime
@@ -401,6 +413,14 @@ manifest = {
     "jailbreakVersion": "NiLuJe 0.13.N (r18833)",
     "files": dict(sorted(files.items())),
 }
+
+for req in (
+    "bundles/Update_cinderos_pw1_install.bin",
+    "ota/Update_cinderos_pw1_uninstall.bin",
+    "ota/Update_cinderos_pw1_full_uninstall.bin",
+):
+    if req not in files:
+        raise SystemExit(f"ERROR: Missing expected PW1 payload in {out_dir}: {req}")
 
 manifest_path = os.path.join(out_dir, "manifest.json")
 with open(manifest_path, "w", encoding="utf-8") as f:

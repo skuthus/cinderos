@@ -72,8 +72,26 @@ function getSelectedDevice() {
   return state.config.devices.find((d) => d.id === state.selectedDeviceId) || null;
 }
 
+function isByojbDevice(dev) {
+  return Boolean(dev && (dev.byojb || !dev.jailbreak));
+}
+
+function formatSerialPrefix(dev) {
+  if (!dev) return '';
+  if (dev.id === 'pw1') return 'B024 (Wi-Fi) · B01B–B020 (3G)';
+  if (Array.isArray(dev.serialPrefixes) && dev.serialPrefixes.length > 1) {
+    return dev.serialPrefixes.join(' / ');
+  }
+  return dev.serialPrefix || '';
+}
+
+function getManifestMeta(payloadRel) {
+  if (!payloadRel || !state.manifest || !state.manifest.files) return null;
+  return state.manifest.files[payloadRel] || null;
+}
+
 function supportsOneStepStock(dev) {
-  if (!dev || !dev.cinderAllInOneBundle) return false;
+  if (!dev || isByojbDevice(dev) || !dev.cinderAllInOneBundle) return false;
   return state.k3FwBranch === '3.2.1+';
 }
 
@@ -150,14 +168,25 @@ function renderDeviceGrid() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'device-option' + (state.selectedDeviceId === dev.id ? ' selected' : '');
-    const stepTag = dev.cinderAllInOneBundle ? '1-step stock install' : '2-step stock install';
+    const isByojb = isByojbDevice(dev);
+    const stepTag = isByojb
+      ? '1-step .bin'
+      : (dev.cinderAllInOneBundle ? '1-step stock install' : '2-step stock install');
+    const badgeHtml = isByojb ? '<span class="device-badge">BYOJB · FW 5.x</span>' : '';
     btn.innerHTML = `
-      <div class="device-prefix">${escapeHtml(dev.serialPrefix)}</div>
+      <div class="device-head">
+        <span class="device-prefix">${escapeHtml(formatSerialPrefix(dev))}</span>
+        ${badgeHtml}
+      </div>
       <div class="device-name">${escapeHtml(dev.shortName)}</div>
       <div class="device-meta">${escapeHtml(dev.display)} · ${escapeHtml(stepTag)}</div>
     `;
     btn.addEventListener('click', () => {
       state.selectedDeviceId = dev.id;
+      if (state.returningFromStage1 && dev.id !== state.lastStage1DeviceId) {
+        state.returningFromStage1 = false;
+        $('stage2-banner').classList.add('hidden');
+      }
       renderDeviceGrid();
       updateActionPanel();
     });
@@ -166,17 +195,24 @@ function renderDeviceGrid() {
 }
 
 function getDownloadItem(stage, dev) {
+  if (!dev) throw new Error('No Kindle model selected');
   if (stage === 'cinder-allinone') {
+    if (!dev.cinderAllInOneBundle) {
+      throw new Error(`${dev.shortName} does not use a 1-step stock bundle`);
+    }
     const payloadRel = dev.cinderAllInOneBundle;
     const filename = payloadRel.split('/').pop();
     return {
       stage,
       payloadRel,
       filename,
-      meta: state.manifest.files[payloadRel],
+      meta: getManifestMeta(payloadRel),
     };
   }
   if (stage === 'jailbreak') {
+    if (!dev.jailbreak) {
+      throw new Error(`${dev.shortName} requires an existing jailbreak (no bundled jailbreak package)`);
+    }
     const useLegacy = state.k3FwBranch === '3.0-3.2' && Boolean(dev.jailbreak.legacy30to32InstallOta);
     const payloadRel = useLegacy ? dev.jailbreak.legacy30to32InstallOta : dev.jailbreak.defaultInstallOta;
     const filename = payloadRel.split('/').pop();
@@ -185,7 +221,7 @@ function getDownloadItem(stage, dev) {
       payloadRel,
       filename,
       expectU006: Boolean(dev.jailbreak.expectU006),
-      meta: state.manifest.files[payloadRel],
+      meta: getManifestMeta(payloadRel),
     };
   }
   if (stage === 'cinder-install') {
@@ -195,7 +231,7 @@ function getDownloadItem(stage, dev) {
       stage,
       payloadRel,
       filename,
-      meta: state.manifest.files[payloadRel],
+      meta: getManifestMeta(payloadRel),
     };
   }
   if (stage === 'cinder-uninstall') {
@@ -207,17 +243,20 @@ function getDownloadItem(stage, dev) {
       payloadRel,
       filename,
       removeExtensionFiles: removeExt,
-      meta: state.manifest.files[payloadRel],
+      meta: getManifestMeta(payloadRel),
     };
   }
   if (stage === 'jailbreak-uninstall') {
+    if (!dev.jailbreak || !dev.jailbreak.uninstallOta) {
+      throw new Error(`${dev.shortName} does not have a bundled jailbreak removal package`);
+    }
     const payloadRel = dev.jailbreak.uninstallOta;
     const filename = payloadRel.split('/').pop();
     return {
       stage,
       payloadRel,
       filename,
-      meta: state.manifest.files[payloadRel],
+      meta: getManifestMeta(payloadRel),
     };
   }
   throw new Error(`Unknown stage: ${stage}`);
@@ -226,14 +265,16 @@ function getDownloadItem(stage, dev) {
 function updateActionPanel() {
   const dev = getSelectedDevice();
   const canOperate = Boolean(dev && state.manifest);
+  const isByojb = isByojbDevice(dev);
 
+  $('jb-status-row').classList.toggle('hidden', isByojb);
   $('jb-stock').checked = state.jailbreakStatus === 'stock';
   $('jb-already').checked = state.jailbreakStatus === 'jailbroken';
 
   const stockLabel = $('jb-stock-label');
-  if (dev && supportsOneStepStock(dev)) {
+  if (dev && !isByojb && supportsOneStepStock(dev)) {
     stockLabel.textContent = 'Stock / Not Jailbroken (1 step!)';
-  } else if (dev) {
+  } else if (dev && !isByojb) {
     stockLabel.textContent = 'Stock / Not Jailbroken (2 quick steps)';
   } else {
     stockLabel.textContent = 'Stock / Not Jailbroken';
@@ -242,7 +283,7 @@ function updateActionPanel() {
   const jbHint = $('jb-hint');
   if (state.returningFromStage1) {
     jbHint.textContent = 'Step 1 (Jailbreak) finished — set to Already Jailbroken for Step 2 (CinderOS install).';
-  } else if (dev && supportsOneStepStock(dev) && state.jailbreakStatus === 'stock') {
+  } else if (dev && !isByojb && supportsOneStepStock(dev) && state.jailbreakStatus === 'stock') {
     jbHint.textContent =
       'FW 3.2.1+ installs the jailbreak + CinderOS + Parallel Boot in a single .bin file and a single reboot.';
   } else {
@@ -250,7 +291,9 @@ function updateActionPanel() {
       'Choose "Stock" if you have never jailbroken this Kindle (or just removed the jailbreak).';
   }
 
-  const showK3Fw = Boolean(dev && dev.jailbreak.needsFirmwareBranch && state.jailbreakStatus === 'stock');
+  const showK3Fw = Boolean(
+    dev && !isByojb && dev.jailbreak && dev.jailbreak.needsFirmwareBranch && state.jailbreakStatus === 'stock'
+  );
   $('k3-fw-section').classList.toggle('hidden', !showK3Fw);
   $('fw-321').checked = state.k3FwBranch === '3.2.1+';
   $('fw-30').checked = state.k3FwBranch === '3.0-3.2';
@@ -263,14 +306,33 @@ function updateActionPanel() {
   $('action-install').classList.toggle('hidden', !isInstall);
   $('action-uninstall').classList.toggle('hidden', isInstall);
 
+  $('byojb-prereq-note').classList.toggle('hidden', !isByojb);
+
   const btnInstall = $('btn-run-install');
 
   if (!dev) {
     $('install-heading').textContent = 'Select Your Kindle Model Above';
-    $('install-desc').textContent = 'Choose your 4-character serial prefix (B008, B006, B00A, or B009) to continue.';
+    $('install-desc').textContent =
+      'Choose your 4-character serial prefix (B008, B006, B00A, B009, or B024 / B01B–B020) to continue.';
     $('install-size-note').textContent = '';
     btnInstall.textContent = 'Select a Kindle Model';
     btnInstall.disabled = true;
+  } else if (isByojb) {
+    const item = getDownloadItem('cinder-install', dev);
+    $('install-heading').textContent = `Install / Update CinderOS (${dev.shortName})`;
+    if (!item.meta) {
+      $('install-desc').textContent = `Package ${item.filename} is missing from manifest.json.`;
+      $('install-size-note').textContent = '';
+      btnInstall.textContent = 'Package Unavailable';
+      btnInstall.disabled = true;
+    } else {
+      $('install-desc').innerHTML =
+        `Downloads one self-contained signed package (<code>${escapeHtml(item.filename)}</code>) bundling CinderOS, 4 editorial font families, WordNet English dictionary, and the Upstart boot job (without modifying stock firmware). Just drop that single file onto your Kindle drive root — no unzipping needed!`;
+      $('install-size-note').textContent =
+        `Installer size: ${formatBytes(item.meta.size)} (1 file · ensure ≥ ${state.config.minFreeMB} MB free on Kindle · SHA-256 checked on download)`;
+      btnInstall.textContent = `Download ${item.filename}`;
+      btnInstall.disabled = !canOperate;
+    }
   } else if (state.jailbreakStatus === 'stock' && supportsOneStepStock(dev)) {
     const item = getDownloadItem('cinder-allinone', dev);
     $('install-heading').textContent = `1-Step Stock Install: CinderOS (${dev.shortName})`;
@@ -320,8 +382,48 @@ function updateActionPanel() {
     }
   }
 
-  $('btn-run-uninstall').disabled = !canOperate;
-  $('btn-run-jb-uninstall').disabled = !canOperate;
+  $('jb-uninstall-section').classList.toggle('hidden', isByojb);
+  const btnUninstall = $('btn-run-uninstall');
+  const btnJbUninstall = $('btn-run-jb-uninstall');
+
+  if (isByojb) {
+    $('uninstall-ondevice-note').innerHTML =
+      '<strong>Fastest Way (No Computer Needed):</strong> If your Paperwhite is running CinderOS, open <strong>Settings → System → Reset &amp; Uninstall</strong> directly on your Kindle to restore Stock Kindle OS while keeping your books, notes, fonts, and FW 5.x jailbreak.';
+  } else {
+    $('uninstall-ondevice-note').innerHTML =
+      '<strong>Fastest Way (No Computer Needed):</strong> If your Kindle is running CinderOS, open <strong>Settings → System → Reset &amp; Uninstall</strong> directly on your Kindle to restore Stock Kindle OS (or factory stock) in one tap.';
+  }
+
+  if (!dev) {
+    $('uninstall-desc').innerHTML =
+      'Downloads a signed uninstaller (<code>Update_cinderos_*_uninstall.bin</code>) that removes CinderOS boot hooks. Your books (<code>/documents/</code>), <code>/notes/</code>, and <code>My Clippings.txt</code> are never touched.';
+    btnUninstall.textContent = 'Download Stock Restore Package (.bin)';
+    btnUninstall.disabled = true;
+    btnJbUninstall.disabled = true;
+  } else {
+    const uninstallItem = getDownloadItem('cinder-uninstall', dev);
+    if (isByojb) {
+      $('uninstall-desc').innerHTML =
+        `Downloads a signed uninstaller (<code>${escapeHtml(uninstallItem.filename)}</code>) that removes CinderOS's Upstart boot job${uninstallItem.removeExtensionFiles ? ' and <code>/extensions/crosspoint/</code>' : ' while keeping <code>/extensions/crosspoint/</code>'}. Your books (<code>/documents/</code>), <code>/notes/</code>, <code>My Clippings.txt</code>, fonts, and FW 5.x jailbreak stay intact.`;
+    } else {
+      $('uninstall-desc').innerHTML =
+        `Downloads a signed uninstaller (<code>${escapeHtml(uninstallItem.filename)}</code>) that restores <code>/etc/rc5.d/</code> back to factory stock${uninstallItem.removeExtensionFiles ? ' and removes <code>/extensions/crosspoint/</code>' : ''}. Your books (<code>/documents/</code>), <code>/notes/</code>, and <code>My Clippings.txt</code> are never touched.`;
+    }
+    if (!uninstallItem.meta) {
+      btnUninstall.textContent = 'Package Unavailable';
+      btnUninstall.disabled = true;
+    } else {
+      btnUninstall.textContent = `Download ${uninstallItem.filename}`;
+      btnUninstall.disabled = !canOperate;
+    }
+
+    if (!isByojb && dev.jailbreak && dev.jailbreak.uninstallOta) {
+      const jbUninstallItem = getDownloadItem('jailbreak-uninstall', dev);
+      btnJbUninstall.disabled = !canOperate || !jbUninstallItem.meta;
+    } else {
+      btnJbUninstall.disabled = true;
+    }
+  }
 }
 
 async function executeDownload(stage, device) {
@@ -442,26 +544,45 @@ function renderFinishInstructions(item, device) {
     state.returningFromStage1 = false;
     $('finish-title').textContent = 'CinderOS Installer Downloaded — Copy to Kindle';
     $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
-    callout.innerHTML =
-      `<strong>Almost Done!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, eject, and tap <em>Update Your Kindle</em> — it unpacks CinderOS, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong>.`;
+    if (isByojbDevice(device)) {
+      callout.innerHTML =
+        `<strong>Almost Done!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle's root USB drive folder, safely eject, and tap <em>Update Your Kindle</em> — your Paperwhite verifies all 28 files, installs the Upstart boot job, and restarts into <strong>CinderOS</strong>.`;
 
-    addStep(`Make sure there are no leftover <code>.bin</code> files in your Kindle drive root.`);
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>). No unzipping needed! <strong>Keep the exact filename with no spaces</strong> (if your browser added <code> (1)</code>, rename it back or legacy jailbreaks may throw <code>U007</code>).`);
-    addStep('<strong>Safely Eject</strong> your Kindle from your computer, then unplug the USB cable.');
-    addStep('On your Kindle, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
-    addStep('Wait ~30–45 seconds — your Kindle will unpack CinderOS, install Parallel Boot, and reboot automatically straight into <strong>CinderOS</strong>!');
+      addStep(`Copy <code>${escapeHtml(item.filename)}</code> to your Kindle's root USB drive folder (alongside <code>documents/</code> and <code>system/</code> — keep the exact filename with no spaces and remove any leftover <code>.bin</code> files) and safely eject.`);
+      addStep('On your Paperwhite, tap <strong>Menu (⋮) → Settings → Menu (⋮) → Update Your Kindle → OK</strong>.');
+      addStep('Your Paperwhite verifies all 28 files, installs the Upstart boot job (without modifying stock firmware), and restarts into <strong>CinderOS</strong> (one-shot trial boot promotes to permanent Native Boot after 30 seconds).');
+    } else {
+      callout.innerHTML =
+        `<strong>Almost Done!</strong> Copy <code>${escapeHtml(item.filename)}</code> to your Kindle drive root, eject, and tap <em>Update Your Kindle</em> — it unpacks CinderOS, enables Parallel Boot, and reboots straight into <strong>CinderOS</strong>.`;
+
+      addStep(`Make sure there are no leftover <code>.bin</code> files in your Kindle drive root.`);
+      addStep(`Copy <code>${escapeHtml(item.filename)}</code> directly into the <strong>top-level root</strong> of your Kindle drive (alongside <code>documents/</code> and <code>system/</code>). No unzipping needed! <strong>Keep the exact filename with no spaces</strong> (if your browser added <code> (1)</code>, rename it back or legacy jailbreaks may throw <code>U007</code>).`);
+      addStep('<strong>Safely Eject</strong> your Kindle from your computer, then unplug the USB cable.');
+      addStep('On your Kindle, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
+      addStep('Wait ~30–45 seconds — your Kindle will unpack CinderOS, install Parallel Boot, and reboot automatically straight into <strong>CinderOS</strong>!');
+    }
   } else if (item.stage === 'cinder-uninstall') {
     state.returningFromStage1 = false;
     $('finish-title').textContent = 'Stock Restore Package Downloaded';
     $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
-    callout.innerHTML =
-      `<strong>Stock Restore Ready!</strong> ${item.removeExtensionFiles ? 'This package removes all CinderOS rootfs hooks AND <code>/extensions/crosspoint/</code>.' : 'This package removes all CinderOS rootfs boot hooks.'} Your books (<code>/documents/</code>) and notes (<code>/notes/</code>) are never touched.`;
+    if (isByojbDevice(device)) {
+      callout.innerHTML =
+        `<strong>Stock Restore Ready!</strong> ${item.removeExtensionFiles ? 'This package removes the CinderOS Upstart boot job AND <code>/extensions/crosspoint/</code>.' : 'This package removes the CinderOS Upstart boot job while keeping <code>/extensions/crosspoint/</code>.'} Your books (<code>/documents/</code>), <code>/notes/</code>, <code>My Clippings.txt</code>, fonts, and FW 5.x jailbreak stay intact.`;
 
-    addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive. <strong>Keep the exact filename with no spaces</strong> (remove any browser <code> (1)</code> suffix).`);
-    addStep('<strong>Safely Eject</strong> your Kindle and unplug USB.');
-    addStep('If you are currently inside CinderOS, exit to Stock Kindle OS (<em>Settings → System → Power &amp; Session → Exit to Kindle OS</em>).');
-    addStep('In Stock Kindle OS, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
-    addStep('Your Kindle will reboot into 100% Stock Amazon Kindle OS.');
+      addStep(`Copy <code>${escapeHtml(item.filename)}</code> to your Kindle's root USB drive folder (keep the exact filename with no spaces) and safely eject.`);
+      addStep('If you are currently inside CinderOS, exit to Stock Kindle OS (<em>Settings → System → Power &amp; Session → Exit to Kindle OS</em>) — or uninstall directly on-device via <em>Settings → System → Reset &amp; Uninstall</em>.');
+      addStep('In Stock Kindle OS on your Paperwhite, tap <strong>Menu (⋮) → Settings → Menu (⋮) → Update Your Kindle → OK</strong>.');
+      addStep('Your Paperwhite will restart straight into Stock Amazon Kindle OS with your FW 5.x jailbreak intact.');
+    } else {
+      callout.innerHTML =
+        `<strong>Stock Restore Ready!</strong> ${item.removeExtensionFiles ? 'This package removes all CinderOS rootfs hooks AND <code>/extensions/crosspoint/</code>.' : 'This package removes all CinderOS rootfs boot hooks.'} Your books (<code>/documents/</code>) and notes (<code>/notes/</code>) are never touched.`;
+
+      addStep(`Copy <code>${escapeHtml(item.filename)}</code> into the <strong>top-level root</strong> of your Kindle drive. <strong>Keep the exact filename with no spaces</strong> (remove any browser <code> (1)</code> suffix).`);
+      addStep('<strong>Safely Eject</strong> your Kindle and unplug USB.');
+      addStep('If you are currently inside CinderOS, exit to Stock Kindle OS (<em>Settings → System → Power &amp; Session → Exit to Kindle OS</em>).');
+      addStep('In Stock Kindle OS, press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> → <kbd>Menu</kbd> → <strong>Update Your Kindle</strong> → <strong>OK</strong>.');
+      addStep('Your Kindle will reboot into 100% Stock Amazon Kindle OS.');
+    }
   } else if (item.stage === 'jailbreak-uninstall') {
     $('finish-title').textContent = 'Jailbreak Removal Package Downloaded';
     $('finish-subtitle').textContent = `Download complete (${item.filename} for ${device.shortName}; SHA-256 matched manifest).`;
@@ -531,11 +652,15 @@ function wireEvents() {
     updateActionPanel();
   });
 
+  $('chk-remove-ext').addEventListener('change', () => {
+    updateActionPanel();
+  });
+
   $('btn-run-install').addEventListener('click', async () => {
     const dev = getSelectedDevice();
     if (!dev || !state.manifest) return;
     let stage = 'cinder-install';
-    if (state.jailbreakStatus === 'stock') {
+    if (!isByojbDevice(dev) && state.jailbreakStatus === 'stock') {
       stage = supportsOneStepStock(dev) ? 'cinder-allinone' : 'jailbreak';
     }
     await executeDownload(stage, dev);
@@ -549,7 +674,7 @@ function wireEvents() {
 
   $('btn-run-jb-uninstall').addEventListener('click', async () => {
     const dev = getSelectedDevice();
-    if (!dev || !state.manifest) return;
+    if (!dev || !state.manifest || isByojbDevice(dev) || !dev.jailbreak) return;
     await executeDownload('jailbreak-uninstall', dev);
   });
 

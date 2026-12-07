@@ -54,20 +54,14 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
-            VER="0.1.0-dev+${GITHUB_SHA::7}"
+            VER="0.2.0-dev+${GITHUB_SHA::7}"
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Build K3/DXG release binaries
+      - name: Build K3/DXG/PW1 release binaries
         env:
           CINDEROS_VERSION: ${{ steps.meta.outputs.version }}
-        run: make -j"$(nproc)" kindle3 kindledx
-
-      # Compile check for the Kindle Paperwhite 2012 port (not packaged into release assets yet).
-      - name: Build Kindle Paperwhite (PW1) binary
-        env:
-          CINDEROS_VERSION: ${{ steps.meta.outputs.version }}
-        run: make -j"$(nproc)" pw1
+        run: make -j"$(nproc)" kindle3 kindledx pw1
 
       - name: Build Web Installer OTA bundles & SHA-256 manifest
         env:
@@ -138,9 +132,14 @@ jobs:
           - **Kindle Keyboard 3 Wi-Fi (\`B008\`)** — Hardware verified (1-step stock install on FW 3.2.1–3.4.3; 2-step on FW 3.0–3.2)
           - **Kindle Keyboard 3 3G (\`B006\` / \`B00A\`)** — Beta (uses identical K3 binary)
           - **Kindle DX Graphite (\`B009\`)** — Hardware verified (already jailbroken, 1-step); Beta on Stock FW 2.5.x (2-step)
+          - **Kindle Paperwhite (1st Gen, 2012 — \`B024\` Wi-Fi Hardware Verified; \`B01B\`–\`B020\` 3G Beta — 1-step OTA install on already-jailbroken FW 5.x)**
 
           ### Highlights
-          - Fast ~15s Parallel Boot (\`S01\`) without altering Amazon's \`/etc/init.d/framework\`
+          - **Kindle Paperwhite (PW1) Touch UI & Frontlight:** Capacitive touch navigation, reader tap/swipe zones, and 24-level frontlight control on FW 5.x
+          - **Unified FreeInkUI Touch Keyboard:** Shared on-screen keyboard across Library Search, Wi-Fi / Setup, and Notes
+          - **Touch Bookmarks & Highlight \`Clip & Note\`:** Bottom-left corner tap-to-bookmark and inline \`Clip & Note\` workflow on highlights
+          - **Fast Boot & In-Place USB Drive Mode:** Fast Upstart boot & in-place USB Drive Mode on PW1, plus fast ~15s Parallel Boot (\`S01\`) on K3/DXG without altering Amazon's \`/etc/init.d/framework\`
+          - **Embedded Bitter UI Font & Thread-Safe TTF Glyph Caches:** Built-in Bitter UI typeface across all builds and thread-safe FreeType glyph caching across K3, DXG, and PW1
           - Bundled editorial typography (**Literata**, **Bitter**, **Source Serif 4**, **Lexend**) + offline **WordNet 3.1** English dictionary
           - Live type-to-search in Library, single-key Bookmark (\`B\`), Quick Keyboard Shortcuts card (\`Shift+.\` / \`Sym+.\` / \`Alt+.\`), Mark as Finished, Bookmarks sort/filter, Markdown (\`.md\`) export, and Custom Sleep Screen selector
           - Local Wi-Fi **Book Beam** transfer & Calibre EPUB compatibility

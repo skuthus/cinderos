@@ -12,7 +12,7 @@
 #   make package-pw1     -> dist/kual-extensions/crosspoint-pw1/ + dist/crosspoint-pw1-kual.tar.gz
 #   make clean           -> remove build artifacts
 
-CINDEROS_VERSION ?= 0.1.0
+CINDEROS_VERSION ?= 0.2.0
 ROOT        := $(CURDIR)
 CP          := crosspoint-reader
 SIM         := crosspoint-simulator
@@ -857,8 +857,8 @@ package-pw1: $(PW1_BIN)
 	@echo "Packaged Kindle Paperwhite KUAL extension: dist/crosspoint-pw1-kual.tar.gz"
 	@ls -lh dist/crosspoint-pw1-kual.tar.gz
 
-installer: $(K3_BIN) $(DX_BIN)
-	bash scripts/build-installer-payloads.sh
+installer: $(K3_BIN) $(DX_BIN) $(PW1_BIN)
+	CINDEROS_VERSION="$(CINDEROS_VERSION)" bash scripts/build-installer-payloads.sh
 
 serve-installer: installer
 	@echo "Serving CinderOS Web Installer at http://127.0.0.1:8080 (use Chrome/Edge)"
