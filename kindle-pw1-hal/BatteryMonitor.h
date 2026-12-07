@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-// Reads Kindle Voyage ("Wario") battery telemetry from sysfs, with
+// Reads Kindle Paperwhite 2012 ("Yoshi") battery telemetry from sysfs, with
 // graceful fallbacks when running off-device (e.g. QEMU verification).
 class BatteryMonitor {
  public:
@@ -43,9 +43,9 @@ class BatteryMonitor {
     hasSample_ = true;
 
     int pct = -1;
-    if (readSysfsInt("/sys/devices/system/wario_battery/wario_battery0/battery_capacity", pct) ||
-        readSysfsInt("/sys/class/power_supply/max77696-battery/capacity", pct) ||
-        readSysfsInt("/sys/devices/system/yoshi_battery/yoshi_battery0/battery_capacity", pct)) {
+    if (readSysfsInt("/sys/devices/system/yoshi_battery/yoshi_battery0/battery_capacity", pct) ||
+        readSysfsInt("/sys/devices/system/wario_battery/wario_battery0/battery_capacity", pct) ||
+        readSysfsInt("/sys/class/power_supply/max77696-battery/capacity", pct)) {
       if (pct < 0) pct = 0;
       if (pct > 100) pct = 100;
       cachedPercent_ = pct;
@@ -53,7 +53,8 @@ class BatteryMonitor {
     }
 
     int mv = -1;
-    if ((readSysfsInt("/sys/devices/system/wario_battery/wario_battery0/battery_voltage", mv) ||
+    if ((readSysfsInt("/sys/devices/system/yoshi_battery/yoshi_battery0/battery_voltage", mv) ||
+         readSysfsInt("/sys/devices/system/wario_battery/wario_battery0/battery_voltage", mv) ||
          readSysfsInt("/sys/class/power_supply/max77696-battery/voltage_now", mv)) &&
         mv > 2000) {
       if (mv > 100000) mv /= 1000;  // microvolts -> millivolts

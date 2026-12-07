@@ -7,7 +7,7 @@
 #     to/from Amazon's Kindle Reader without a 50-second Java cold boot!
 #   - Clean fallback to cold-start lab126_gui if it was previously stopped
 #   - Real hardware suspend-to-RAM via /sys/power/state mem (exit code 42) on Power button or
-#     magnetic cover close, preserving CrossPoint's 300-PPI book-cover sleep screen
+#     magnetic cover close, preserving CrossPoint's 212-PPI book-cover sleep screen
 #   - In-place USB Drive Mode (exit code 43, never shows the stock UI), reboot (45), power off (46)
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -35,14 +35,9 @@ BIN="$EXTDIR/bin/crosspoint-pw1"
 # Run CinderOS from flash (/var/local, ext3) like the Kindle Keyboard 3, not from /var/tmp: /var is a
 # RAM tmpfs, so a copy there pins the whole ~10 MB binary in RAM. Fall back to /var/tmp if /var/local
 # lacks room. Either way the binary is off /mnt/us, so USB Drive Mode can unmount the userstore.
-RUNBIN="/var/tmp/crosspoint-pw1"
-_need_kb=$(( $(wc -c < "$BIN" 2>/dev/null || echo 0) / 1024 + 4096 ))
-_vl_free="$(df -k /var/local 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
-case "$_vl_free" in ''|*[!0-9]*) _vl_free=0 ;; esac
-if mkdir -p /var/local/cinderos 2>/dev/null && { [ -f /var/local/cinderos/crosspoint-pw1 ] || [ "$_vl_free" -gt "$_need_kb" ]; }; then
-  RUNBIN="/var/local/cinderos/crosspoint-pw1"
-  rm -f /var/tmp/crosspoint-pw1
-fi
+VARLOCAL_BIN="/var/local/cinderos/crosspoint-pw1"
+TMP_BIN="/var/tmp/crosspoint-pw1"
+RUNBIN="$VARLOCAL_BIN"
 TMPLOG="/var/tmp/crosspoint-pw1.log"
 LOGFILE="$EXTDIR/crosspoint-pw1.log"
 PIDFILE="/var/tmp/crosspoint-pw1.pid"
@@ -99,12 +94,73 @@ if [ "$NATIVE_BOOT" -eq 0 ]; then
   fi
 fi
 
-# Always copy binary to /var/tmp so /mnt/us can cleanly unmount during USB Drive Mode
-# Copy only when it changed (spares the flash on every launch).
-if [ ! -f "$RUNBIN" ] || ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; then
-  cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" || exit 1
-fi
-chmod 755 "$RUNBIN" || exit 1
+# Stage binary off /mnt/us (so USB Drive Mode can unmount the userstore), preferring /var/local
+# without leaving half-written .tmp files or hitting ENOSPC when upgrading an existing binary.
+stage_binary() {
+  [ -f "$BIN" ] || return 1
+
+  # Fast path: already staged and identical (spares flash writes).
+  if [ -n "$RUNBIN" ] && [ -f "$RUNBIN" ] && has_cmd cmp && cmp -s "$BIN" "$RUNBIN"; then
+    [ -x "$RUNBIN" ] || chmod 755 "$RUNBIN" || return 1
+    if [ "$RUNBIN" = "$VARLOCAL_BIN" ] && [ -e "$TMP_BIN" ]; then
+      rm -f "$TMP_BIN" 2>/dev/null || true
+    fi
+    rm -f "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" 2>/dev/null || true
+    return 0
+  fi
+
+  # Clean up any half-written temp binaries before sizing/copying.
+  rm -f "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" 2>/dev/null || true
+
+  _bin_bytes="$(wc -c < "$BIN" 2>/dev/null || echo 0)"
+  case "$_bin_bytes" in ''|*[!0-9]*) _bin_bytes=0 ;; esac
+  _need_kb=$(( _bin_bytes / 1024 + 4096 ))
+
+  _vl_ok=0
+  if mkdir -p /var/local/cinderos 2>/dev/null; then
+    _vl_free="$(df -k /var/local 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
+    case "$_vl_free" in ''|*[!0-9]*) _vl_free=0 ;; esac
+
+    if [ "$_vl_free" -gt "$_need_kb" ]; then
+      _vl_ok=1
+    elif [ -f "$VARLOCAL_BIN" ]; then
+      _old_bytes="$(wc -c < "$VARLOCAL_BIN" 2>/dev/null || echo 0)"
+      case "$_old_bytes" in ''|*[!0-9]*) _old_bytes=0 ;; esac
+      _old_kb=$(( _old_bytes / 1024 ))
+      if [ "$(( _vl_free + _old_kb ))" -gt "$_need_kb" ]; then
+        logmsg "staging: removing old $VARLOCAL_BIN (${_old_kb} KB) before upgrade (free=${_vl_free} KB, need=${_need_kb} KB)"
+        rm -f "$VARLOCAL_BIN" 2>/dev/null || true
+        _vl_ok=1
+      fi
+    fi
+
+    if [ "$_vl_ok" -eq 1 ]; then
+      if cp -f "$BIN" "${VARLOCAL_BIN}.tmp" 2>/dev/null \
+         && chmod 755 "${VARLOCAL_BIN}.tmp" 2>/dev/null \
+         && mv -f "${VARLOCAL_BIN}.tmp" "$VARLOCAL_BIN" 2>/dev/null; then
+        RUNBIN="$VARLOCAL_BIN"
+        rm -f "$TMP_BIN" 2>/dev/null || true
+        return 0
+      fi
+      rm -f "${VARLOCAL_BIN}.tmp" 2>/dev/null || true
+      logmsg "staging: copy to $VARLOCAL_BIN failed; falling back to $TMP_BIN"
+    else
+      logmsg "staging: /var/local lacks space (free=${_vl_free} KB, need=${_need_kb} KB); falling back to $TMP_BIN"
+    fi
+  fi
+
+  rm -f "$TMP_BIN" "${TMP_BIN}.tmp" 2>/dev/null || true
+  if cp -f "$BIN" "${TMP_BIN}.tmp" 2>/dev/null \
+     && chmod 755 "${TMP_BIN}.tmp" 2>/dev/null \
+     && mv -f "${TMP_BIN}.tmp" "$TMP_BIN" 2>/dev/null; then
+    RUNBIN="$TMP_BIN"
+    rm -f "$VARLOCAL_BIN" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "${TMP_BIN}.tmp" 2>/dev/null || true
+  logmsg "staging: failed to copy binary to $TMP_BIN"
+  return 1
+}
 
 export CROSSPOINT_STORAGE_ROOT="${CROSSPOINT_STORAGE_ROOT:-/mnt/us}"
 mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint"
@@ -504,7 +560,7 @@ cleanup() {
   resume_kindle_gui
 
   case "$RUNBIN" in /var/tmp/*) rm -f "$RUNBIN" 2>/dev/null || true ;; esac
-  rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
+  rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
@@ -520,6 +576,7 @@ fi
 LAUNCHER_PID=$$
 logmsg "starting PW1 launcher (native=$NATIVE_BOOT, uptime $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s)"
 start_log_flusher
+stage_binary || exit 1
 
 suspend_kindle_gui
 pause_volumd
@@ -556,17 +613,45 @@ do_hardware_sleep() {
 
   if [ "$USE_DIRECT_MEM" -eq 1 ]; then
     # Ensure Hall-effect magnetic cover sensor can wake the SoC when opened
-    [ -w /sys/devices/system/wario_hall/wario_hall0/hall_enable ] && echo 1 > /sys/devices/system/wario_hall/wario_hall0/hall_enable 2>/dev/null || true
-    [ -w /sys/devices/platform/wario_hall/power/wakeup ] && echo enabled > /sys/devices/platform/wario_hall/power/wakeup 2>/dev/null || true
-    SLEEP_BY_COVER="$(cat /sys/devices/system/wario_hall/wario_hall0/hall_detect 2>/dev/null || echo 0)"
-    logmsg "entering immediate /sys/power/state mem suspend (hall_detect=$SLEEP_BY_COVER)"
+    for _hd in \
+      /sys/devices/system/yoshi_hall/yoshi_hall0 \
+      /sys/devices/platform/eink_hall \
+      /sys/devices/system/wario_hall/wario_hall0
+    do
+      [ -w "$_hd/hall_enable" ] && echo 1 > "$_hd/hall_enable" 2>/dev/null || true
+      [ -w "$_hd/power/wakeup" ] && echo enabled > "$_hd/power/wakeup" 2>/dev/null || true
+    done
+    for _wp in \
+      /sys/devices/platform/yoshi_hall/power/wakeup \
+      /sys/devices/platform/wario_hall/power/wakeup
+    do
+      [ -w "$_wp" ] && echo enabled > "$_wp" 2>/dev/null || true
+    done
+    HALL_DETECT=""
+    for _hd in \
+      /sys/devices/system/yoshi_hall/yoshi_hall0 \
+      /sys/devices/platform/eink_hall \
+      /sys/devices/system/wario_hall/wario_hall0
+    do
+      if [ -r "$_hd/hall_detect" ]; then
+        HALL_DETECT="$_hd/hall_detect"
+        break
+      fi
+    done
+    if [ -n "$HALL_DETECT" ]; then
+      SLEEP_BY_COVER="$(cat "$HALL_DETECT" 2>/dev/null || echo 0)"
+    else
+      SLEEP_BY_COVER=0
+    fi
+    SLEEP_BY_COVER="${SLEEP_BY_COVER:-0}"
+    logmsg "entering immediate /sys/power/state mem suspend (hall_detect=$SLEEP_BY_COVER${HALL_DETECT:+, node=$HALL_DETECT})"
     while true; do
       echo mem > /sys/power/state 2>/dev/null || { sleep 2; break; }
       # If we slept with the magnetic cover closed and woke due to a background
       # RTC/charger IRQ while the cover is STILL closed, stay asleep.
-      if [ "$SLEEP_BY_COVER" = "1" ]; then
+      if [ "$SLEEP_BY_COVER" = "1" ] && [ -n "$HALL_DETECT" ]; then
         usleep 150000 2>/dev/null || true
-        HALL_NOW="$(cat /sys/devices/system/wario_hall/wario_hall0/hall_detect 2>/dev/null || echo 0)"
+        HALL_NOW="$(cat "$HALL_DETECT" 2>/dev/null || echo 0)"
         if [ "$HALL_NOW" = "1" ]; then
           logmsg "spurious wake while magnetic cover still closed; returning to suspend"
           continue
@@ -589,11 +674,19 @@ STATE_DIR=/var/local/cinderos
   sleep 30
   if kill -0 "$LAUNCHER_PID" 2>/dev/null; then
     rm -f "$STATE_DIR/boot-fails" 2>/dev/null || true
-    if [ -f "$STATE_DIR/trial-pending" ]; then
-      [ -e "$EXTDIR/disable_autostart" ] || touch "$EXTDIR/native_boot" 2>/dev/null || true
-      rm -f "$STATE_DIR/trial-pending" 2>/dev/null || true
-    fi
     sync
+    if [ -f "$STATE_DIR/trial-pending" ]; then
+      while kill -0 "$LAUNCHER_PID" 2>/dev/null; do
+        if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
+          if [ -e "$EXTDIR/disable_autostart" ] || touch "$EXTDIR/native_boot" 2>/dev/null; then
+            rm -f "$STATE_DIR/trial-pending" 2>/dev/null || true
+            sync
+            break
+          fi
+        fi
+        sleep 5
+      done
+    fi
   fi
 ) </dev/null >/dev/null 2>&1 &
 
@@ -710,8 +803,16 @@ do_usb_drive_mode() {
   rm -f "$USB_CONNECTED_FB4" "$USB_PAINTED_FLAG"
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
   # Pick up a CinderOS build copied over USB.
-  if [ -f "$BIN" ] && { ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; }; then
-    cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" && chmod 755 "$RUNBIN" && logmsg "USB: updated CinderOS binary from the userstore"
+  if [ -f "$BIN" ]; then
+    _usb_bin_changed=0
+    if [ ! -f "$RUNBIN" ] || ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; then
+      _usb_bin_changed=1
+    fi
+    if stage_binary; then
+      [ "$_usb_bin_changed" -eq 1 ] && logmsg "USB: updated CinderOS binary from the userstore (running from $RUNBIN)"
+    else
+      logmsg "USB: failed to update CinderOS binary"
+    fi
   fi
   start_log_flusher
   logmsg "USB: relaunching CinderOS"
@@ -814,15 +915,19 @@ while true; do
     # USB is handled in place, so this launcher never restarts on its own: if a new launch.sh was
     # copied over USB, hand over to it now (it re-copies itself to /var/tmp and relaunches CinderOS).
     if [ -f "$EXTDIR/bin/launch.sh" ] && has_cmd cmp && ! cmp -s "$EXTDIR/bin/launch.sh" "$0"; then
-      logmsg "USB: launch.sh was updated; restarting the launcher"
-      stop_log_flusher
-      cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
-      rm -f "$PIDFILE"
-      trap - EXIT INT TERM
-      if [ "$DEBUG" -eq 1 ]; then
-        exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot --debug
+      if [ "$NATIVE_BOOT" -eq 1 ]; then
+        logmsg "USB: launch.sh was updated; restarting the launcher"
+        stop_log_flusher
+        cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+        rm -f "$PIDFILE"
+        trap - EXIT INT TERM
+        if [ "$DEBUG" -eq 1 ]; then
+          exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot --debug
+        else
+          exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot
+        fi
       else
-        exec /bin/sh "$EXTDIR/bin/launch.sh" --native-boot
+        logmsg "USB: launch.sh updated (will take effect on next launch)"
       fi
     fi
     continue
@@ -831,7 +936,7 @@ while true; do
   if [ "$RC" -eq 44 ]; then
     logmsg "restarting CrossPoint cleanly"
     if [ -f "$BIN" ]; then
-      cp -f "$BIN" "$RUNBIN.tmp" && mv -f "$RUNBIN.tmp" "$RUNBIN" && chmod 755 "$RUNBIN" || true
+      stage_binary || logmsg "restart: failed to stage CinderOS binary"
     fi
     usleep 150000 2>/dev/null || true
     continue

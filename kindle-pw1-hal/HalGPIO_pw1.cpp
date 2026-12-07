@@ -589,7 +589,9 @@ namespace kindle3::input {
 std::atomic<bool> bgWorkPending{false};
 
 void setBackgroundWorkPending(bool pending) { bgWorkPending.store(pending, std::memory_order_relaxed); }
-bool isBackgroundWorkPending() { return bgWorkPending.load(std::memory_order_relaxed) || touchState.down; }
+bool isBackgroundWorkPending() {
+  return bgWorkPending.load(std::memory_order_relaxed) || touchState.down || pendingInjectedButtons != 0;
+}
 bool consumeScreenshotRequest() { return false; }
 bool consumeOnboardingRequest() { return false; }
 bool consumeTextSettingsRequest() { return false; }
@@ -761,7 +763,7 @@ void HalGPIO::update() {
 }
 
 bool HalGPIO::isXteinkDevice() const { return false; }
-bool HalGPIO::hasEdgeSideButtons() const { return true; }
+bool HalGPIO::hasEdgeSideButtons() const { return false; }
 bool HalGPIO::wasCapacitivePagePressed() const { return capacitivePagePressedThisFrame; }
 bool HalGPIO::isCapacitivePagePressed(uint8_t buttonIndex) const {
   return buttonIndex < kNumButtons && capacitivePageDown[buttonIndex];

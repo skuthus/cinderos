@@ -3,12 +3,22 @@
 // The TTF files are pulled in with .incbin; paths are relative to the repository root, where
 // make runs the compiler. The Makefile lists them as prerequisites so edits trigger a rebuild.
 #define CINDER_BITTER_DIR "kual-extension/crosspoint/fonts/Bitter-TTF/"
+#if defined(__APPLE__)
+#define CINDER_BITTER_SECTION ".section __TEXT,__const\n"
+#define CINDER_BITTER_SYM_PREFIX "_"
+#else
+#define CINDER_BITTER_SECTION ".section .rodata.cinder_bitter,\"a\"\n"
+#define CINDER_BITTER_SYM_PREFIX ""
+#endif
+
 #define CINDER_EMBED(sym, file)                         \
-  ".section .rodata.cinder_bitter,\"a\"\n"              \
+  CINDER_BITTER_SECTION                                 \
   ".balign 16\n"                                        \
-  ".globl " #sym "\n" #sym ":\n"                        \
+  ".globl " CINDER_BITTER_SYM_PREFIX #sym "\n"          \
+  CINDER_BITTER_SYM_PREFIX #sym ":\n"                   \
   ".incbin \"" CINDER_BITTER_DIR file "\"\n"            \
-  ".globl " #sym "_end\n" #sym "_end:\n"                \
+  ".globl " CINDER_BITTER_SYM_PREFIX #sym "_end\n"      \
+  CINDER_BITTER_SYM_PREFIX #sym "_end:\n"               \
   ".previous\n"
 
 __asm__(CINDER_EMBED(cinder_bitter_regular, "Bitter-Regular.ttf")

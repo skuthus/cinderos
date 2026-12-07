@@ -16,7 +16,6 @@ src = open(src_path, "r", encoding="utf-8").read()
 # kindle3-pw1: the Kindle Keyboard 3 interface on the 212-PPI Paperwhite. TrueType fonts are
 # rasterized at 190 DPI instead of 150 (150 * 212/167), so every UI and reading font comes out
 # the same physical size as on the 167-PPI Kindle Keyboard 3.
-pw1 = mode == "kindle3-pw1"
 if mode == "kindle3-pw1":
     dpi_anchor = "FONT_RASTER_DPI * 64u"
     assert src.count(dpi_anchor) == 2, "FONT_RASTER_DPI anchors not found in TtfEpdFont.cpp"
@@ -47,26 +46,28 @@ if mode in ("kindle3", "voyage"):
 gid_anchor = "  if (gid == 0 && cp != REPLACEMENT_GLYPH) return nullptr;"
 assert gid_anchor in src, "gid == 0 anchor not found in TtfEpdFont.cpp"
 
-fallback_block = """  if (gid == 0 && cp != REPLACEMENT_GLYPH) {
+tbl_need = "f.maxGlyphs" if mode == "kindle3" else "f.glyphs.size() + 1"
+tbl_step = "f.maxGlyphs" if mode == "kindle3" else "64"
+fallback_block = f"""  if (gid == 0 && cp != REPLACEMENT_GLYPH) {{
     uint16_t blankPct = 0;
-    if (cinder::unicode_fallback::syntheticBlankAdvancePercent(cp, blankPct)) {
+    if (cinder::unicode_fallback::syntheticBlankAdvancePercent(cp, blankPct)) {{
       uint16_t adv12_4 = 0;
-      if (blankPct > 0) {
+      if (blankPct > 0) {{
         const freeink::font::FtFont::GlyphId spGid = f.ft->glyphId(0x20u);
         freeink::font::FtFont::GlyphMetrics spGm;
-        if (spGid != 0 && f.ft->metricsGlyph26_6(spGid, f.owner->size26_6_, spGm)) {
+        if (spGid != 0 && f.ft->metricsGlyph26_6(spGid, f.owner->size26_6_, spGm)) {{
           const int32_t spAdv = fp4::truncate26_6_to_4(spGm.advance26_6);
-          if (spAdv > 0) {
+          if (spAdv > 0) {{
             const int32_t scaled = (spAdv * static_cast<int32_t>(blankPct) + 50) / 100;
             adv12_4 = static_cast<uint16_t>(scaled > 0 ? scaled : 1);
-          }
-        }
-      }
+          }}
+        }}
+      }}
       if (f.glyphs.size() < f.maxGlyphs &&
-          reserveChecked(f.glyphs, f.glyphs.size() + 1, 64, f.maxGlyphs) &&
-          reserveChecked(f.cps, f.cps.size() + 1, 64, f.maxGlyphs) &&
-          reserveChecked(f.slot, f.slot.size() + 1, 64, f.maxGlyphs)) {
-        EpdGlyph blank{};
+          reserveChecked(f.glyphs, {tbl_need}, {tbl_step}, f.maxGlyphs) &&
+          reserveChecked(f.cps, {tbl_need}, {tbl_step}, f.maxGlyphs) &&
+          reserveChecked(f.slot, {tbl_need}, {tbl_step}, f.maxGlyphs)) {{
+        EpdGlyph blank{{}};
         blank.advanceX = adv12_4;
         blank.dataLength = 0;
         f.glyphs.push_back(blank);
@@ -77,22 +78,22 @@ fallback_block = """  if (gid == 0 && cp != REPLACEMENT_GLYPH) {
         f.cps.insert(it, cp);
         f.slot.insert(f.slot.begin() + pos, newIdx);
         return &f.glyphs[newIdx];
-      }
-    }
+      }}
+    }}
     return nullptr;
-  }"""
+  }}"""
 
 src = src.replace(gid_anchor, fallback_block, 1)
 
-# kindle3-pw1: make the glyph/kerning caches safe across threads. The render task draws under
-# RenderLock, but some code measures or draws text from the main loop without it, and two threads
-# faulting into the same face corrupted its caches (a SIGSEGV inside the kerning cache insert, and
-# a tripped glyph-failure flag that left uncached letters blank). Every TtfEpdFont entry point now
-# takes one process-wide recursive mutex (recursive: they call each other; one lock for all fonts, so
-# eviction across fonts cannot deadlock; ComplexShaper is only reached through these, so its own
-# mutex always nests inside). Glyph tables and bitmap arenas are reserved at their full cap, so a
-# pointer handed to the renderer is never moved by another thread's fault.
-if pw1:
+# kindle3 / kindle3-pw1: make the glyph/kerning caches safe across threads. The render task draws
+# under RenderLock, but some code measures or draws text from the main loop without it, and two
+# threads faulting into the same face corrupted its caches (a SIGSEGV inside the kerning cache
+# insert, and a tripped glyph-failure flag that left uncached letters blank). Every TtfEpdFont entry
+# point now takes one process-wide recursive mutex (recursive: they call each other; one lock for
+# all fonts, so eviction across fonts cannot deadlock; ComplexShaper is only reached through these,
+# so its own mutex always nests inside). Glyph tables and bitmap arenas are reserved at their full
+# cap, so a pointer handed to the renderer is never moved by another thread's fault.
+if mode == "kindle3":
     import re
     src = src.replace(extra_incs, extra_incs + "\n#include <mutex>", 1)
     lock_def = (

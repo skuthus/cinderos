@@ -67,10 +67,65 @@ cinder_install_pw1() {
   cinder_progress 20
   cinder_log "Unpacking CinderOS"
   mkdir -p /mnt/us/extensions
-  if ! tar -xzf "${_cinder_tar}" -C /mnt/us; then
-    cinder_log "ERROR: failed to unpack payload"
+  _cinder_tar_err="/tmp/cinder-tar.err"
+  rm -f "${_cinder_tar_err}" 2>/dev/null || true
+  if ! tar -xzf "${_cinder_tar}" -C /mnt/us >/dev/null 2>"${_cinder_tar_err}"; then
+    _cinder_tar_msg="$(head -n 1 "${_cinder_tar_err}" 2>/dev/null || true)"
+    if [ -s "${_cinder_tar_err}" ]; then
+      _cinder_err_count=0
+      while IFS= read -r _cinder_err_line || [ -n "${_cinder_err_line}" ]; do
+        [ -n "${_cinder_err_line}" ] || continue
+        cinder_log "tar: ${_cinder_err_line}"
+        _cinder_err_count=$((_cinder_err_count + 1))
+        [ "${_cinder_err_count}" -ge 10 ] && break
+      done < "${_cinder_tar_err}"
+    fi
+    rm -f "${_cinder_tar_err}" 2>/dev/null || true
+    cinder_log "ERROR: failed to unpack payload${_cinder_tar_msg:+ (${_cinder_tar_msg})}"
     return 1
   fi
+  rm -f "${_cinder_tar_err}" 2>/dev/null || true
+  sync
+
+  cinder_progress 45
+  cinder_log "Verifying CinderOS files"
+  _cinder_md5_file="${_cinder_ext}/bin/cinder-payload.md5"
+  _cinder_md5_bin=""
+  if [ -x /usr/bin/md5sum ]; then
+    _cinder_md5_bin="/usr/bin/md5sum"
+  elif [ -x /bin/md5sum ]; then
+    _cinder_md5_bin="/bin/md5sum"
+  elif command -v md5sum >/dev/null 2>&1; then
+    _cinder_md5_bin="$(command -v md5sum)"
+  fi
+  if [ ! -s "${_cinder_md5_file}" ]; then
+    cinder_log "ERROR: missing payload checksum manifest"
+    return 1
+  fi
+  if [ -z "${_cinder_md5_bin}" ]; then
+    cinder_log "ERROR: md5sum missing; cannot verify payload"
+    return 1
+  fi
+  _cinder_md5_out="/tmp/cinder-md5.out"
+  rm -f "${_cinder_md5_out}" 2>/dev/null || true
+  if ! (cd /mnt/us && "${_cinder_md5_bin}" -c "${_cinder_md5_file}") >"${_cinder_md5_out}" 2>&1; then
+    _cinder_fail_first=""
+    _cinder_fail_count=0
+    while IFS= read -r _cinder_line || [ -n "${_cinder_line}" ]; do
+      case "${_cinder_line}" in
+        ""|*": OK") continue ;;
+      esac
+      cinder_log "md5: ${_cinder_line}"
+      [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="${_cinder_line}"
+      _cinder_fail_count=$((_cinder_fail_count + 1))
+      [ "${_cinder_fail_count}" -ge 10 ] && break
+    done < "${_cinder_md5_out}"
+    rm -f "${_cinder_md5_out}" 2>/dev/null || true
+    cinder_log "ERROR: payload checksum mismatch${_cinder_fail_first:+ (${_cinder_fail_first})}"
+    return 1
+  fi
+  rm -f "${_cinder_md5_out}" 2>/dev/null || true
+
   chmod 755 "${_cinder_ext}/bin/"*.sh "${_cinder_ext}/bin/crosspoint-pw1" 2>/dev/null || true
   if [ -f "${_cinder_ext}/books/Welcome to CinderOS.epub" ] && [ ! -f "/mnt/us/documents/Welcome to CinderOS.epub" ]; then
     mkdir -p /mnt/us/documents

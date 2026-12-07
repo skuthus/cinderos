@@ -3,6 +3,7 @@
 // (Editorial theme, onboarding, request handling, idle polling). PW1 differences: sleep and USB
 // Drive Mode always go through launch.sh (exit 42 / exit 43) instead of the K3's in-RAM suspend
 // and einkfb USB screen, and SIGUSR2 from launch.sh's usbPlugIn watcher starts USB Drive Mode.
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -147,37 +148,74 @@ int blitFb4File(const char *path, int holdSeconds) {
 // plugging into a charger, which never takes it) returns to CinderOS at once.
 int waitForTapAndTouchFlag(int argc, char **argv) {
   const char *flag = argv[2];
-  std::vector<int> fds;
+  struct FdListGuard {
+    std::vector<int> fds;
+    ~FdListGuard() {
+      for (int fd : fds) {
+        if (fd >= 0) close(fd);
+      }
+    }
+  } guard;
+
   if (argc > 3) {
     for (int i = 3; i < argc; ++i) {
-      const int fd = open(argv[i], O_RDONLY | O_CLOEXEC);
-      if (fd >= 0) fds.push_back(fd);
+      const int fd = open(argv[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+      if (fd >= 0) guard.fds.push_back(fd);
     }
   } else if (DIR *d = opendir("/dev/input")) {
     while (dirent *e = readdir(d)) {
       if (std::strncmp(e->d_name, "event", 5) != 0) continue;
       const std::string p = std::string("/dev/input/") + e->d_name;
-      const int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC);
-      if (fd >= 0) fds.push_back(fd);
+      const int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+      if (fd >= 0) guard.fds.push_back(fd);
     }
     closedir(d);
   }
-  if (fds.empty()) return 1;
+  if (guard.fds.empty()) return 1;
+
   std::vector<pollfd> pfds;
-  for (int fd : fds) pfds.push_back({fd, POLLIN, 0});
+  pfds.reserve(guard.fds.size());
+  for (int fd : guard.fds) pfds.push_back({fd, POLLIN, 0});
+
   for (;;) {
-    if (poll(pfds.data(), pfds.size(), -1) <= 0) continue;
-    for (auto &p : pfds) {
-      if (!(p.revents & POLLIN)) continue;
-      input_event ev{};
-      while (read(p.fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
-        if (ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) {
-          if (FILE *f = std::fopen(flag, "w")) std::fclose(f);
-          return 0;
+    const int rc = poll(pfds.data(), pfds.size(), -1);
+    if (rc < 0) {
+      if (errno == EINTR) continue;
+      return 1;
+    }
+    if (rc == 0) continue;
+
+    size_t activeFds = 0;
+    for (size_t i = 0; i < pfds.size(); ++i) {
+      auto &p = pfds[i];
+      if (p.fd < 0) continue;
+
+      bool dropFd = false;
+      if (p.revents & POLLIN) {
+        input_event ev{};
+        for (;;) {
+          const ssize_t n = read(p.fd, &ev, sizeof(ev));
+          if (n == static_cast<ssize_t>(sizeof(ev))) {
+            if (ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) {
+              if (FILE *f = std::fopen(flag, "w")) std::fclose(f);
+              return 0;
+            }
+            continue;
+          }
+          if (n < 0 && errno == EINTR) continue;
+          if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) dropFd = true;
+          break;
         }
       }
-      if (p.revents & (POLLHUP | POLLERR)) return 1;
+      if (dropFd || (p.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+        close(p.fd);
+        guard.fds[i] = -1;
+        p.fd = -1;
+      } else {
+        ++activeFds;
+      }
     }
+    if (activeFds == 0) return 1;
   }
 }
 
@@ -206,9 +244,11 @@ void writeHex32(uint32_t v) {
   writeStr(buf);
 }
 
+volatile sig_atomic_t termSignalCaught = 0;
+
 void handleTermSignal(int sig) {
-  std::fprintf(stderr, "[PW1-MAIN] caught signal %d, shutting down cleanly\n", sig);
-  quitRequested.store(true);
+  termSignalCaught = sig;
+  quitRequested.store(true, std::memory_order_relaxed);
 }
 
 void handleCrashSignal(int sig, siginfo_t *info, void *uctx) {
@@ -451,10 +491,19 @@ class PowerButtonLogWatcher {
     char buf[4096];
     for (;;) {
       const ssize_t n = read(fd_, buf, sizeof(buf));
-      if (n <= 0) break;
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      if (n == 0) break;
       offset_ += n;
       carry_.append(buf, static_cast<size_t>(n));
-      if (carry_.find("PWRON1") != std::string::npos) found = true;
+      static constexpr char kMarker[] = "PWRON1";
+      const size_t pos = carry_.rfind(kMarker);
+      if (pos != std::string::npos) {
+        found = true;
+        carry_.erase(0, pos + (sizeof(kMarker) - 1));
+      }
       // Keep only a short tail so a match split across reads is still found.
       if (carry_.size() > 16) carry_.erase(0, carry_.size() - 16);
     }
@@ -493,10 +542,17 @@ int main(int argc, char **argv) {
 
   SimulatorLifecycle::initProcessArgs(argv);
 
-  std::signal(SIGINT, handleTermSignal);
-  std::signal(SIGTERM, handleTermSignal);
-  std::signal(SIGUSR1, handleSleepSignal);
-  std::signal(SIGUSR2, handleUsbSignal);
+  auto installSignal = [](int sig, void (*handler)(int)) {
+    struct sigaction sa {};
+    sa.sa_handler = handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;  // no SA_RESTART so SIGUSR1/SIGUSR2/SIGTERM interrupt poll() immediately
+    sigaction(sig, &sa, nullptr);
+  };
+  installSignal(SIGINT, handleTermSignal);
+  installSignal(SIGTERM, handleTermSignal);
+  installSignal(SIGUSR1, handleSleepSignal);
+  installSignal(SIGUSR2, handleUsbSignal);
   std::signal(SIGPIPE, SIG_IGN);
 
   // launch.sh signals this pid (SIGUSR1 sleep, SIGUSR2 USB). Its own `$!` can be an intermediate
@@ -596,9 +652,10 @@ int main(int argc, char **argv) {
     }
     const unsigned long now = millis();
     if (gpio.rawInputActive() || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasHomeKeyPressed() ||
-        gpio.wasUsbStateChanged()) {
+        gpio.wasUsbStateChanged() || gpio.wasTouchActivity()) {
       lastActiveMs = now;
     }
+    if (display.shouldQuit()) break;
     // Use 1 ms poll cadence while background page pre-rendering or chapter builds are
     // running (so N+1/N+2 cache fills immediately between turns), 12 ms shortly after
     // input, and 1000 ms when idle (waking in <0.1 ms on any button interrupt via poll()).
@@ -608,6 +665,10 @@ int main(int argc, char **argv) {
     kindle3::input::waitForEvents(pollMs);
   }
 
+  if (termSignalCaught != 0) {
+    std::fprintf(stderr, "[PW1-MAIN] caught signal %d, shutting down cleanly\n",
+                 static_cast<int>(termSignalCaught));
+  }
   kindle3::progress::flushPending();
   _exit(SimulatorLifecycle::exitCode());
 }

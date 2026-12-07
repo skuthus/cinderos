@@ -34,7 +34,20 @@ for ff in Bitter-TTF Literata-TTF SourceSerif4-TTF Lexend-TTF; do
   cp -f "${EXT_SRC}/fonts/${ff}/"*.ttf "${P}/.fonts/${ff%-TTF}/"
 done
 cp -r "${EXT_SRC}/dictionaries/WordNet-English" "${P}/dictionaries/"
-tar -czf "${STAGE}/cinderos-payload.tar.gz" -C "$P" --owner=0 --group=0 \
+
+# Emit full-payload MD5 manifest (paths relative to /mnt/us) verified by ota-install.sh.
+# Write outside $P first so cinder-payload.md5 never hashes itself.
+rm -f "${P}/extensions/crosspoint/bin/cinder-payload.md5"
+(
+  cd "$P"
+  find extensions .fonts dictionaries -type f | LC_ALL=C sort | while IFS= read -r rel; do
+    md5sum "$rel"
+  done
+) > "${STAGE}/cinder-payload.md5"
+[ -s "${STAGE}/cinder-payload.md5" ] || { echo "ERROR: generated cinder-payload.md5 is empty" >&2; exit 1; }
+mv -f "${STAGE}/cinder-payload.md5" "${P}/extensions/crosspoint/bin/cinder-payload.md5"
+
+tar --format=ustar --owner=0 --group=0 -czf "${STAGE}/cinderos-payload.tar.gz" -C "$P" \
   extensions .fonts dictionaries
 
 # 2. Install bundle: install.sh + payload (KindleTool runs every *.sh in an OTA package)

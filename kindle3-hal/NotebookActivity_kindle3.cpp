@@ -45,6 +45,26 @@ namespace {
 // Touch targets drawn this frame (Paperwhite only; empty no-op on Kindle Keyboard 3 / DX).
 // Ids: list row = row index, tab = kTabHit + tab, note row = kNoteRowHit + row, picker row = kPickerHit + row.
 kindle3::touch::HitList gNotebookHits;
+kindle3::touch::HitList::Builder* gNotebookDraft = nullptr;
+
+struct NotebookHitScope {
+  kindle3::touch::HitList::Builder builder{gNotebookHits};
+  kindle3::touch::HitList::Builder* prev;
+  NotebookHitScope() : prev(gNotebookDraft) { gNotebookDraft = &builder; }
+  ~NotebookHitScope() {
+    gNotebookDraft = prev;
+    builder.commit();
+  }
+  void commit() { builder.commit(); }
+};
+
+void notebookHitAdd(int id, int x, int y, int w, int h) {
+  if (gNotebookDraft) {
+    gNotebookDraft->add(id, x, y, w, h);
+  } else {
+    gNotebookHits.add(id, x, y, w, h);
+  }
+}
 constexpr int kTabHit = 200000;
 constexpr int kNoteRowHit = 300000;
 constexpr int kPickerHit = 400000;
@@ -1517,14 +1537,16 @@ void NotebookActivity::render(RenderLock&&) {
   const int pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  gNotebookHits.clear();
+  NotebookHitScope hitScope;
   if (inBookPicker_) {
     renderBookPicker(content, pageWidth, pageHeight);
+    hitScope.commit();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
   if (showingQr_) {
     renderQrShare(content, pageWidth, pageHeight);
+    hitScope.commit();
     renderer.displayBuffer(HalDisplay::HALF_REFRESH);
     return;
   }
@@ -1535,6 +1557,7 @@ void NotebookActivity::render(RenderLock&&) {
   } else {
     renderList(content, pageWidth, pageHeight);
   }
+  hitScope.commit();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
@@ -1565,7 +1588,7 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
 
   for (int i = 0; i < 3; ++i) {
     const int tx = leftX + i * (tabW + tabGap);
-    gNotebookHits.add(kTabHit + i, tx, tabY, tabW, tabH);
+    notebookHitAdd(kTabHit + i, tx, tabY, tabW, tabH);
     const bool active = (static_cast<int>(activeTab_) == i);
     const auto style = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
     const auto trunc = renderer.truncatedText(SMALL_FONT_ID, tabLabels[i].c_str(), tabW - 10, style);
@@ -1637,7 +1660,7 @@ void NotebookActivity::renderList(const Rect& content, int pageWidth, int pageHe
       const int ry = listTop + i * rowH;
       if (ry + rowH > footTop) break;
 
-      gNotebookHits.add(idx, leftX, ry, innerW, rowH);
+      notebookHitAdd(idx, leftX, ry, innerW, rowH);
       const bool focused = (sel_[t] == idx);
       if (focused) {
         renderer.drawRect(leftX, ry, innerW, rowH - 4, true);
@@ -1792,7 +1815,7 @@ void NotebookActivity::renderNoteBookList(const Rect& content, int pageWidth, in
     const int ry = listTop + i * rowH;
     if (ry + rowH > footTop) break;
 
-    gNotebookHits.add(kNoteRowHit + idx, leftX, ry, innerW, rowH);
+    notebookHitAdd(kNoteRowHit + idx, leftX, ry, innerW, rowH);
     const bool focused = (noteBookSel_ == idx);
     if (focused) {
       renderer.drawRect(leftX, ry, innerW, rowH - 4, true);
@@ -1916,7 +1939,7 @@ void NotebookActivity::renderBookPicker(const Rect& content, int pageWidth, int 
       const int ry = listTop + i * rowH;
       if (ry + rowH > footTop) break;
 
-      gNotebookHits.add(kPickerHit + idx, leftX, ry, innerW, rowH);
+      notebookHitAdd(kPickerHit + idx, leftX, ry, innerW, rowH);
       const bool focused = (bookPickerSel_ == idx);
       if (focused) {
         renderer.drawRect(leftX, ry, innerW, rowH - 4, true);
