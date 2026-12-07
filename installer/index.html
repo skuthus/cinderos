@@ -4,16 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CinderOS Web Installer — Fast Editorial E-Reader OS for Classic Kindles</title>
-  <meta name="description" content="Install CinderOS on Kindle Keyboard 3 (B008/B006/B00A) and Kindle DX Graphite (B009) with a single ready-to-copy .bin package. Fast parallel boot, editorial typography, offline dictionary, and 100% reversible." />
+  <meta name="description" content="Install CinderOS on Kindle Keyboard 3 (B008/B006/B00A), Kindle DX Graphite (B009), and Kindle Paperwhite (1st Gen, 2012; B024/B01B–B020) with a single ready-to-copy .bin package. Fast boot, editorial typography, offline dictionary, and 100% reversible." />
   <meta property="og:title" content="CinderOS Web Installer" />
-  <meta property="og:description" content="Turn a classic Kindle Keyboard 3 or Kindle DX Graphite into a fast, editorial e-reader OS in one reboot — 100% reversible." />
+  <meta property="og:description" content="Turn a Kindle Keyboard 3, Kindle DX Graphite, or Kindle Paperwhite (1st Gen) into a fast, editorial e-reader OS in one reboot — 100% reversible." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://skuthus.github.io/cinderos/install/" />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="CinderOS Web Installer" />
-  <meta name="twitter:description" content="One-file web installer for CinderOS on Kindle Keyboard 3 and Kindle DX Graphite." />
+  <meta name="twitter:description" content="One-file web installer for CinderOS on Kindle Keyboard 3, Kindle DX Graphite, and Kindle Paperwhite (1st Gen)." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111111'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='38' fill='%23ffffff'%3EC%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
   <script>
     // Shares the CinderOS website's theme setting: white unless the visitor turned on dark mode.
     try { if (localStorage.getItem("cinder-theme") === "dark") document.documentElement.dataset.mode = "dark"; } catch (e) {}
@@ -46,11 +46,12 @@
 
     <section class="hero-intro">
       <p>
-        Turn a stock or jailbroken legacy Kindle into a fast, parallel-boot <strong>CinderOS</strong> e-reader — one self-contained <code>.bin</code> package, no unzipping, no KUAL setup, and 100% reversible back to stock Kindle OS.
+        Turn a stock or jailbroken Kindle into a fast, clean <strong>CinderOS</strong> e-reader — one self-contained <code>.bin</code> package, no unzipping, no KUAL setup, and 100% reversible back to stock Kindle OS.
       </p>
       <div class="supported-pills">
         <span class="pill">Kindle Keyboard 3 <code>B008</code> <code>B006</code> <code>B00A</code> (1-Step Stock Install)</span>
         <span class="pill">Kindle DX Graphite <code>B009</code></span>
+        <span class="pill">Kindle Paperwhite 1 <code>B024</code> <code>B01B–B020</code> (FW 5.x · BYOJB)</span>
         <span class="pill">Includes 4 Editorial Fonts &amp; WordNet Dictionary</span>
       </div>
     </section>
@@ -74,7 +75,7 @@
       <ul class="warning-list">
         <li>
           <strong>Modifies Startup Boot Hooks (Fully Reversible)</strong>
-          CinderOS installs lightweight Parallel Boot hooks under <code>/etc/rc5.d/</code> so your Kindle boots straight into CinderOS in ~15 seconds. Amazon's stock <code>/etc/init.d/framework</code> is never altered, and you can restore Stock Kindle OS anytime directly on the device (<em>Settings → System → Reset &amp; Uninstall</em>) or from this page.
+          CinderOS installs lightweight boot hooks (<code>/etc/rc5.d/</code> on Kindle 3/DXG, or an Upstart job under <code>/etc/upstart/</code> on Paperwhite 1) so your Kindle boots straight into CinderOS in ~15 seconds. Amazon's stock startup framework is never modified, and you can restore Stock Kindle OS anytime directly on the device (<em>Settings → System → Reset &amp; Uninstall</em>) or from this page.
         </li>
         <li>
           <strong>Charge Battery to at Least 30%</strong>
@@ -82,7 +83,7 @@
         </li>
         <li>
           <strong>Verify Your Exact Model Serial Prefix</strong>
-          Only supported models (<code>B008</code>, <code>B006</code>, <code>B00A</code>, <code>B009</code>) may be installed. Check your serial number on the Kindle under <strong>Home → Menu → Settings</strong>. Both Amazon's updater and our on-device precheck verify the hardware before touching system files.
+          Only supported models (<code>B008</code>, <code>B006</code>, <code>B00A</code>, <code>B009</code>, or <code>B024</code> / <code>B01B–B020</code>) may be installed. Check your serial number in Kindle <strong>Settings</strong> (Paperwhite 1 requires an existing FW 5.x jailbreak, e.g. WinterBreak + hotfix). Both Amazon's updater and our on-device precheck verify the hardware before touching system files.
         </li>
         <li>
           <strong>Always Safely Eject Before Unplugging USB</strong>
@@ -125,22 +126,24 @@
       <div class="section-label">1. Confirm Your Kindle Model (First 4 Characters of Serial)</div>
       <div id="device-grid" class="device-grid"></div>
       <p style="margin:-6px 0 14px; font-size:12.5px; color:var(--ink-muted);">
-        Not sure? On your Kindle press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> and check the first 4 characters of your Serial Number.
+        Not sure? Check the first 4 characters of your Serial Number (<code>B008</code>, <code>B006</code>, <code>B00A</code>, <code>B009</code>, or <code>B024</code> / <code>B01B–B020</code>): tap <strong>Menu (⋮) → Settings → Menu (⋮) → Device Info</strong> on Paperwhite, or press <kbd>Home</kbd> → <kbd>Menu</kbd> → <strong>Settings</strong> on Kindle 3 / DX.
       </p>
 
       <!-- Jailbreak status confirmation -->
-      <div class="section-label">2. Current Device State</div>
-      <div class="inline-options">
-        <label class="radio-pill">
-          <input type="radio" name="jb-status" value="stock" id="jb-stock" />
-          <span id="jb-stock-label">Stock / Not Jailbroken</span>
-        </label>
-        <label class="radio-pill">
-          <input type="radio" name="jb-status" value="jailbroken" id="jb-already" />
-          <span>Already Jailbroken / Updating CinderOS</span>
-        </label>
+      <div id="jb-status-row">
+        <div class="section-label">2. Current Device State</div>
+        <div class="inline-options">
+          <label class="radio-pill">
+            <input type="radio" name="jb-status" value="stock" id="jb-stock" />
+            <span id="jb-stock-label">Stock / Not Jailbroken</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="jb-status" value="jailbroken" id="jb-already" />
+            <span>Already Jailbroken / Updating CinderOS</span>
+          </label>
+        </div>
+        <p id="jb-hint" style="margin:-6px 0 14px; font-size:12.5px; color:var(--ink-muted);"></p>
       </div>
-      <p id="jb-hint" style="margin:-6px 0 14px; font-size:12.5px; color:var(--ink-muted);"></p>
 
       <!-- K3 firmware branch (only shown for Stock K3) -->
       <div id="k3-fw-section" class="hidden">
@@ -165,6 +168,9 @@
 
       <!-- Install Panel -->
       <div id="action-install" class="action-panel">
+        <div id="byojb-prereq-note" class="callout callout-warn byojb-note hidden">
+          <strong>Requires Existing FW 5.x Jailbreak:</strong> Kindle Paperwhite (1st Gen) must already be jailbroken on firmware 5.x (e.g. WinterBreak + hotfix — see <a href="https://kindlemodding.org/" target="_blank" rel="noopener noreferrer">kindlemodding.org</a>) before installing. CinderOS does not bundle or modify your FW 5.x jailbreak.
+        </div>
         <h3 id="install-heading">Select Your Kindle Model Above</h3>
         <p id="install-desc"></p>
         <div id="install-size-note" style="font-size:12.5px; color:var(--ink-muted); margin-bottom:14px;"></div>
@@ -176,12 +182,12 @@
 
       <!-- Uninstall / Restore Stock Panel -->
       <div id="action-uninstall" class="action-panel hidden">
-        <div class="callout callout-ok" style="margin-bottom:14px;">
+        <div id="uninstall-ondevice-note" class="callout callout-ok" style="margin-bottom:14px;">
           <strong>Fastest Way (No Computer Needed):</strong> If your Kindle is running CinderOS, open <strong>Settings → System → Reset &amp; Uninstall</strong> directly on your Kindle to restore Stock Kindle OS (or factory stock) in one tap.
         </div>
 
         <h3>Restore Stock Kindle OS via USB</h3>
-        <p>
+        <p id="uninstall-desc">
           Downloads a signed uninstaller (<code>Update_cinderos_*_uninstall.bin</code>) that restores <code>/etc/rc5.d/</code> back to factory stock. Your books (<code>/documents/</code>), <code>/notes/</code>, and <code>My Clippings.txt</code> are never touched.
         </p>
 
@@ -194,14 +200,16 @@
           <button id="btn-run-uninstall" class="btn btn-danger" disabled>Download Stock Restore Package (.bin)</button>
         </div>
 
-        <hr class="divider" />
+        <div id="jb-uninstall-section">
+          <hr class="divider" />
 
-        <h3 style="font-size:15px;">Optional: Remove Jailbreak Key</h3>
-        <p style="margin-bottom:10px;">
-          If you also want to remove the NiLuJe <code>0.13.N</code> jailbreak key after restoring Stock Kindle OS, run the stock restore above first, reconnect USB, and then use this option.
-        </p>
-        <div class="btn-row">
-          <button id="btn-run-jb-uninstall" class="btn btn-secondary btn-sm" disabled>Download Jailbreak Removal (.bin)</button>
+          <h3 style="font-size:15px;">Optional: Remove Jailbreak Key</h3>
+          <p style="margin-bottom:10px;">
+            If you also want to remove the NiLuJe <code>0.13.N</code> jailbreak key after restoring Stock Kindle OS, run the stock restore above first, reconnect USB, and then use this option.
+          </p>
+          <div class="btn-row">
+            <button id="btn-run-jb-uninstall" class="btn btn-secondary btn-sm" disabled>Download Jailbreak Removal (.bin)</button>
+          </div>
         </div>
       </div>
     </section>
@@ -263,11 +271,11 @@
 
     <footer class="site-footer">
       <span><a href="../">CinderOS</a> · Open-source e-reader OS for classic Kindles · <a href="https://github.com/skuthus/cinderos" target="_blank" rel="noopener">GitHub</a></span>
-      <span>Jailbreak base: NiLuJe 0.13.N · OTA packages built with KindleTool</span>
+      <span>K3/DXG jailbreak: NiLuJe 0.13.N · PW1: BYOJB (FW 5.x) · OTA packages built with KindleTool</span>
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=5"></script>
+  <script type="module" src="./app.js?v=6"></script>
   <script>
   {
     const root = document.documentElement, btn = document.getElementById("theme-toggle");

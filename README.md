@@ -20,8 +20,10 @@ CinderOS turns Amazon Kindles into crisp, modern EPUB readers with a ~15-second 
 | **Kindle Keyboard (3rd Gen) — 3G (US)** | `B006` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Beta *(uses identical K3 binary)* |
 | **Kindle Keyboard (3rd Gen) — 3G (UK/EU)** | `B00A` | 600×800 · 167 PPI | FW 3.2.1 – 3.4.3 *(FW 3.0–3.2: 2-step)* | **1-Step Stock `.bin`** | Beta *(uses identical K3 binary)* |
 | **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Stock FW 2.5.x *(or already jailbroken)* | **2-Step Stock** / **1-Step JB** | Hardware Verified *(JB)* · Beta *(Stock 2.5.x)* |
+| **Kindle Paperwhite (1st Gen, 2012) — Wi-Fi** | `B024` | 758×1024 · 212 PPI | FW 5.x *(already jailbroken)* | **1-Step `.bin`** *(BYOJB)* | Hardware Verified |
+| **Kindle Paperwhite (1st Gen, 2012) — 3G** | `B01B`–`B020` | 758×1024 · 212 PPI | FW 5.x *(already jailbroken)* | **1-Step `.bin`** *(BYOJB)* | Beta *(uses identical PW1 binary)* |
 
-*More models being added soon!*
+*Paperwhite 1 requires an existing FW 5.x jailbreak (such as WinterBreak + hotfix). More models being added soon!*
 
 ---
 
@@ -31,14 +33,15 @@ CinderOS turns Amazon Kindles into crisp, modern EPUB readers with a ~15-second 
 - **Fast Parallel Boot (~15 s Cold Boot):** Launches natively at `/etc/rc5.d/S01` while stock Linux services (`powerd` sleep, `volumd` USB) initialize quietly in the background — never modifying `/etc/init.d/framework`.
 - **Editorial Typography & Offline Dictionary Out of the Box:** Ships with **Literata**, **Bitter**, **Source Serif 4**, and **Lexend** (native FreeType hinting, live Font Weight `0..+5`, and Text Contrast tuning) plus the full **WordNet 3.1** offline English dictionary (149,400 entries).
 - **Hardware-Tuned E-Ink Engine:** Hardware VFPv2 FPU builds, 4-slot bidirectional 4bpp page cache (`N-1`..`N+2`), adaptive fast-skim waveform on rapid page flips, tight dirty-rect UI updates, background next-chapter pre-indexing, and instant ~0.5 s in-RAM suspend/resume via the physical Power slider.
-- **Built for Physical Keyboards:**
-  - **Live Type-to-Search** directly in the Library — start typing any letters or digits to filter your books immediately.
+- **Built for Physical Keyboards & Touch:**
+  - **Live Type-to-Search** directly in the Library — start typing any letters or digits to filter your books immediately (or tap Search on touch devices).
   - **Single-key Bookmarks (`B`)**, **Dictionary lookup**, **Highlights & Notes**, and a built-in **Keyboard Shortcuts Card** (`Shift + .` / `Sym + .` / `Alt + .`).
-  - **Notebook & Markdown Export:** Sort and filter bookmarks/highlights by book, and export clean `.md` files to `/notes/` ready for Obsidian, Notion, or Logseq.
+  - **Paperwhite 1 Touch Experience:** Full touch navigation, unified on-screen keyboard, bottom-left corner tap-to-bookmark, highlight **Clip & Note**, adjustable frontlight control, and in-place USB Drive Mode on Paperwhite 1.
+  - **Notebook & Markdown Export:** Sort and filter bookmarks/highlights by book, and export clean `.md` files to `/notes/` ready for Obsidian, Notion, or Logseq. They show up in your Library too.
   - **Mark as Finished** to keep Home focused on current reads while preserving every highlight and note.
   - **Custom Sleep Screen Selector:** Vortex (default), Book Cover, Custom (`/sleep/`), or Blank.
 - **Book Beam (Local Wi-Fi Transfer):** Send EPUBs wirelessly from your phone or computer on the same LAN with zero cloud accounts.
-- **Calibre Compatible:** Plug in via USB Drive Mode (`Shift + U` / `Sym + U`) and Calibre detects your Kindle normally — just enable and prioritize **EPUB** in Calibre's Kindle 2/3/4/DX device plugin settings.
+- **Calibre Compatible:** Plug in via USB Drive Mode (`Shift + U` / `Sym + U`, or via Settings / USB plug-in on Paperwhite 1) and Calibre detects your Kindle normally — just enable and prioritize **EPUB** in Calibre's Kindle 2/3/4/DX device plugin settings.
 
 ---
 
@@ -66,7 +69,7 @@ You can return to Stock Kindle OS in **three ways**:
 1. **Directly on your Kindle (no computer needed):** Open **Settings → System → Reset & Uninstall** and choose:
    - *Restore Stock (Keep Files)*
    - *Full Uninstall (Keep Jailbreak)*
-   - *Full Uninstall + Remove Jailbreak*
+   - *Full Uninstall + Remove Jailbreak* *(Kindle Keyboard 3 / DX Graphite only — on Paperwhite 1, your existing FW 5.x jailbreak is always kept intact)*
 2. **From the Web Installer:** Switch to the **Restore Stock Kindle** tab and download a signed uninstaller `.bin`.
 3. **Emergency USB Escape Hatch (zero tools):** Plug your Kindle into any computer, open `/extensions/crosspoint/`, and delete `native_boot` (or create an empty file named `disable_autostart`). Eject and reboot to boot straight into Stock Kindle OS.
 
@@ -83,6 +86,7 @@ Requires Linux/macOS with `make`, `python3`, `curl`, and `tar`. `./scripts/setup
 # 2. Build static ARM musl binaries
 make -j$(nproc) kindle3    # Kindle Keyboard 3 (B008 / B006 / B00A)
 make -j$(nproc) kindledx   # Kindle DX Graphite (B009)
+make -j$(nproc) pw1        # Kindle Paperwhite (1st Gen, 2012) (B024 / B01B–B020)
 
 # 3. Build Web Installer OTA .bin bundles + SHA-256 manifest
 make installer

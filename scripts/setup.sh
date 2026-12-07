@@ -31,4 +31,6 @@ echo "==> Generating CinderOS i18n and embedded HTML headers..."
 )
 
 echo "==> Setup complete! Build with:"
-echo "    Kindle Keyboard 3:  make -j\$(nproc) kindle3 && make package"
+echo "    Kindle Keyboard 3:   make -j\$(nproc) kindle3 && make package"
+echo "    Kindle DX Graphite:  make -j\$(nproc) kindledx && make package-dx"
+echo "    Kindle Paperwhite 1: make -j\$(nproc) pw1 && make package-pw1"

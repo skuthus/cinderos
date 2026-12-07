@@ -82,6 +82,22 @@
         "needsFirmwareBranch": false,
         "expectU006": true
       }
+    },
+    {
+      "id": "pw1",
+      "hardwareGroup": "pw1",
+      "name": "Kindle Paperwhite (1st Gen, 2012)",
+      "shortName": "Paperwhite 1",
+      "serialPrefix": "B024",
+      "serialPrefixes": ["B024", "B01B", "B01C", "B01D", "B01F", "B020"],
+      "display": "758×1024 · 212 PPI · Touch · Frontlight",
+      "firmwareNotes": "FW 5.x (requires existing jailbreak, e.g. WinterBreak + hotfix)",
+      "byojb": true,
+      "cinderUninstallOta": "ota/Update_cinderos_pw1_uninstall.bin",
+      "cinderFullUninstallOta": "ota/Update_cinderos_pw1_full_uninstall.bin",
+      "cinderInstallBundle": "bundles/Update_cinderos_pw1_install.bin",
+      "cinderAllInOneBundle": null,
+      "jailbreak": null
     }
   ]
 }

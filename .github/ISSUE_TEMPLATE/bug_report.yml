@@ -11,6 +11,7 @@ body:
         - Kindle Keyboard 3 3G US (B006)
         - Kindle Keyboard 3 3G UK/EU (B00A)
         - Kindle DX Graphite (B009)
+        - Kindle Paperwhite 1 (B024 / B01B–B020)
         - Other
     validations:
       required: true
@@ -18,14 +19,14 @@ body:
     id: firmware
     attributes:
       label: Kindle Firmware Version
-      placeholder: e.g., 3.4.3, 3.2.1, 2.5.8
+      placeholder: e.g., 5.x, 3.4.3, 3.2.1, 2.5.8
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: CinderOS Version
-      placeholder: e.g., v0.1.0
+      placeholder: e.g., v0.2.0
     validations:
       required: true
   - type: textarea
