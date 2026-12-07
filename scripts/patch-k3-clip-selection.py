@@ -34,6 +34,64 @@ def main() -> None:
 
     s = replace_once(
         s,
+        "constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Lookup, ClippingResult::Action::Clip,\n"
+        "                                                        ClippingResult::Action::Bookmark};",
+        "void drawCinderTouchSelectionActions(const GfxRenderer& renderer, const Rect& rect, const int count,\n"
+        "                                     const int firstIdx) {\n"
+        "  const auto& metrics = UITheme::getInstance().getMetrics();\n"
+        '  const char* labels[] = {tr(STR_LOOKUP), tr(STR_CLIP), "Clip & Note"};\n'
+        "  for (int i = 0; i < count; ++i) {\n"
+        "    const int labelIdx = firstIdx + i;\n"
+        "    if (labelIdx < 0 || labelIdx >= 3) continue;\n"
+        "    const Rect button = selectionGeometry::button(rect, i, metrics.menuSpacing, count);\n"
+        "    renderer.fillRoundedRect(button.x, button.y, button.width, button.height, metrics.controlRadius, Color::White);\n"
+        "    renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 1, metrics.controlRadius, true);\n"
+        "    UITheme::drawCenteredWrappedText(renderer, button, uiScaleSpec().smallFontId, labels[labelIdx], 2, true,\n"
+        "                                     EpdFontFamily::REGULAR, UITheme::TextVerticalAlignment::CENTER);\n"
+        "  }\n"
+        "}",
+        "inject drawCinderTouchSelectionActions helper",
+    )
+
+    s = replace_once(
+        s,
+        "void ClipSelectionActivity::onEnter() {\n  Activity::onEnter();",
+        "void ClipSelectionActivity::onEnter() {\n"
+        "  Activity::onEnter();\n"
+        "  kindle3::clip_note_intent::setAddNoteAfterClip(false);",
+        "reset addNote intent on enter",
+    )
+
+    s = replace_once(
+        s,
+        "      const int action = actionAt(touchX, touchY);\n"
+        "      if (action >= 0) {\n"
+        "        confirmSelection(SELECTION_ACTIONS[firstAction() + action]);\n"
+        "        return;\n"
+        "      }",
+        "      const int action = actionAt(touchX, touchY);\n"
+        "      if (action >= 0) {\n"
+        "        const int idx = firstAction() + action;\n"
+        "        if (idx == 2) {\n"
+        "          kindle3::clip_note_intent::setAddNoteAfterClip(true);\n"
+        "          confirmSelection(ClippingResult::Action::Clip);\n"
+        "        } else if (idx == 1) {\n"
+        "          kindle3::clip_note_intent::setAddNoteAfterClip(false);\n"
+        "          confirmSelection(ClippingResult::Action::Clip);\n"
+        "        } else {\n"
+        "          if (selected >= 0 && selected < static_cast<int>(wordCount)) {\n"
+        "            kindle3::clip_note_intent::setLastLookupWordY(words[selected].y + textOffset());\n"
+        "          }\n"
+        "          kindle3::clip_note_intent::setAddNoteAfterClip(false);\n"
+        "          confirmSelection(ClippingResult::Action::Lookup);\n"
+        "        }\n"
+        "        return;\n"
+        "      }",
+        "touch selection action bar Lookup / Clip / Clip & Note",
+    )
+
+    s = replace_once(
+        s,
         "  if (buttons & Input::INPUT_CONFIRM) {\n"
         "    confirmSelection(isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip);\n"
         "    return true;\n"
@@ -145,6 +203,33 @@ def main() -> None:
         "  }\n"
         "  const int first = rangeStart < 0 ? selected : std::min(rangeStart, selected);",
         "shade existing page highlights in ClipSelectionActivity",
+    )
+
+    s = replace_once(
+        s,
+        "void ClipSelectionActivity::cancel() {\n  ActivityResult result;",
+        "void ClipSelectionActivity::cancel() {\n"
+        "  kindle3::clip_note_intent::setAddNoteAfterClip(false);\n"
+        "  ActivityResult result;",
+        "reset addNote intent on cancel",
+    )
+
+    s = replace_once(
+        s,
+        "  const int labelWidth =\n"
+        "      std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),\n"
+        "                renderer.getTextWidth(font, tr(STR_BOOKMARK_OPTION))});",
+        "  const int labelWidth =\n"
+        "      std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),\n"
+        '                renderer.getTextWidth(font, "Clip & Note")});',
+        "measure Clip & Note in actionRect",
+    )
+
+    s = replace_once(
+        s,
+        "    if (!touchDragSelecting) GUI.drawSelectionActions(renderer, actionRect(), actionCount(), firstAction());",
+        "    if (!touchDragSelecting) drawCinderTouchSelectionActions(renderer, actionRect(), actionCount(), firstAction());",
+        "draw touch selection actions with Clip & Note",
     )
 
     with open(sys.argv[2], "w", encoding="utf-8") as f:

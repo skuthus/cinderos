@@ -17,21 +17,58 @@
 #include "fontIds.h"
 
 #ifdef KINDLE_PW1_NATIVE
-#include <Memory.h>
+#include <I18n.h>
 
-#include "activities/util/KeyboardEntryActivity.h"
-#include "components/HeaderBackTapTarget.h"
+#include "HapticFeedback.h"
+#include "activities/util/KeyboardLayoutSet.h"
 #endif
 
 namespace {
 
 #ifdef KINDLE_PW1_NATIVE
-constexpr int kHitTextArea = 1;
-constexpr int kHitSave = 2;
-constexpr int kHitCancel = 3;
-constexpr int kHitSymBase = 100;
-kindle3::touch::HitList gNoteEditorHits;
-#endif
+namespace fui = freeink::ui;
+
+constexpr fui::ActionId ACTION_KEY = 1;
+constexpr fui::ActionId ACTION_SAVE = 2;
+constexpr fui::ActionId ACTION_CANCEL = 3;
+constexpr fui::ActionId ACTION_DISCARD_CONFIRM = 4;
+constexpr fui::ActionId ACTION_DISCARD_KEEP = 5;
+
+constexpr int KEYBOARD_MIN_GAP = 6;
+constexpr int KEYBOARD_PANEL_PADDING = 4;
+constexpr uint16_t TOUCH_LONG_PRESS_MS = 350;
+// Prevent holding Del from wiping an entire multi-line note in one shot.
+constexpr uint16_t TOUCH_DEL_HOLD_DISABLE_MS = 65535;
+
+int keyboardGap(const ThemeMetrics& metrics) { return std::max(metrics.keyboardKeySpacing, KEYBOARD_MIN_GAP); }
+
+int keyboardKeysHeight(const ThemeMetrics& metrics, const int rows) {
+  return rows * metrics.keyboardKeyHeight + (rows > 1 ? (rows - 1) * keyboardGap(metrics) : 0) +
+         KEYBOARD_PANEL_PADDING * 2;
+}
+
+fui::StyleSet editorialActionButtonStyles(const bool primaryFilled) {
+  fui::StyleSet styles;
+  styles.explicitlySet = true;
+  const fui::Color restBg = primaryFilled ? fui::Color::Black : fui::Color::White;
+  const fui::Color restFg = primaryFilled ? fui::Color::White : fui::Color::Black;
+  const fui::Color activeBg = primaryFilled ? fui::Color::White : fui::Color::Black;
+  const fui::Color activeFg = primaryFilled ? fui::Color::Black : fui::Color::White;
+  auto setBox = [](fui::BoxStyle& box, const fui::Color bg, const fui::Color fg) {
+    box.background = fui::Paint::solid(bg);
+    box.foreground = fui::Paint::solid(fg);
+    box.border = fui::Paint::solid(fui::Color::Black);
+    box.borderWidth = 1;
+  };
+  setBox(styles.normal, restBg, restFg);
+  setBox(styles.selected, activeBg, activeFg);
+  setBox(styles.focused, activeBg, activeFg);
+  setBox(styles.active, activeBg, activeFg);
+  setBox(styles.disabled, restBg, fui::Color::LightGray);
+  return styles;
+}
+
+#else
 
 constexpr unsigned long kNavRepeatDelayMs = 340;
 constexpr unsigned long kNavRepeatIntervalMs = 70;
@@ -46,6 +83,8 @@ constexpr const char* kSymChars[] = {
 };
 constexpr int kSymCount = static_cast<int>(sizeof(kSymChars) / sizeof(kSymChars[0]));
 constexpr int kSymCols = 12;
+
+#endif
 
 void drawDottedRule(GfxRenderer& renderer, int x1, int x2, int y) {
   for (int x = x1; x <= x2; x += 5) {
@@ -85,19 +124,32 @@ void NoteEditorActivity::onEnter() {
   symOpen_ = false;
   symIndex_ = 0;
   firstRender_ = true;
+#ifndef KINDLE_PW1_NATIVE
   heldDir_ = -1;
+#endif
   kindle3::keyboard::KeyEvent stale{};
   while (kindle3::keyboard::popKey(stale)) {}
   kindle3::keyboard::setTextInputActive(true);
 #ifdef KINDLE_PW1_NATIVE
-  gNoteEditorHits.clear();
+  kbLayoutId_ = keyboard_layouts::startingLayout();
+  const uint16_t enabledLayouts = keyboard_layouts::enabled();
+  kbShowLangKey_ = (enabledLayouts & (enabledLayouts - 1)) != 0;
+  kbShift_ = text_.empty();
+  kbSymbols_ = false;
+  freeScroll_ = false;
+  touchRouter_.reset();
+  touchRouter_.holdMs = TOUCH_LONG_PRESS_MS;
+  touchRouter_.overrideHoldMs = TOUCH_DEL_HOLD_DISABLE_MS;
+  touchRouter_.overrideValue = fui::QWERTY_KEY_BACKSPACE;
+  interactionsReady_.store(false, std::memory_order_release);
 #endif
   requestUpdate();
 }
 
 void NoteEditorActivity::onExit() {
 #ifdef KINDLE_PW1_NATIVE
-  gNoteEditorHits.clear();
+  touchRouter_.reset();
+  interactionsReady_.store(false, std::memory_order_release);
 #endif
   kindle3::keyboard::setTextInputActive(false);
   Activity::onExit();
@@ -127,6 +179,9 @@ void NoteEditorActivity::insertUtf8(const char* s) {
   desiredCursorX_ = -1;
   inActionBar_ = false;
   discardConfirm_ = false;
+#ifdef KINDLE_PW1_NATIVE
+  freeScroll_ = false;
+#endif
 }
 
 bool NoteEditorActivity::backspaceUtf8() {
@@ -137,6 +192,9 @@ bool NoteEditorActivity::backspaceUtf8() {
   desiredCursorX_ = -1;
   inActionBar_ = false;
   discardConfirm_ = false;
+#ifdef KINDLE_PW1_NATIVE
+  freeScroll_ = false;
+#endif
   return true;
 }
 
@@ -144,6 +202,49 @@ NoteEditorActivity::LayoutMetrics NoteEditorActivity::computeLayout() const {
   LayoutMetrics m;
   m.pageW = renderer.getScreenWidth();
   m.pageH = renderer.getScreenHeight();
+#ifdef KINDLE_PW1_NATIVE
+  m.isDxg = true;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+
+  constexpr int padX = 30;
+  m.leftX = padX;
+  m.rightX = m.pageW - padX;
+  m.innerW = m.rightX - m.leftX;
+
+  m.bodyFontId = UI_12_FONT_ID;
+  m.bodyLH = renderer.getLineHeight(m.bodyFontId);
+  m.lineStep = m.bodyLH + 9;
+
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int headerBottom = metrics.topPadding + metrics.headerHeight;
+  int y = headerBottom + 10;
+
+  // Meta bar (book title + line/char counter + hairline)
+  y += smallLH + 14;
+
+  // Optional pinned quote context block (up to 2 lines on PW1 so canvas stays roomy)
+  if (!quoteContext_.empty()) {
+    constexpr int quoteIndent = 16;
+    const auto qLines = renderer.wrappedText(SMALL_FONT_ID, quoteContext_.c_str(), m.innerW - quoteIndent, 2,
+                                             EpdFontFamily::ITALIC);
+    const int qCount = std::max(1, static_cast<int>(qLines.size()));
+    y += qCount * (smallLH + 3) + 12;
+  }
+
+  m.textTop = y + 8;
+
+  // Bottom-up layout: exact FreeInkUI keyboard rect at bottom + action bar directly above it
+  const fui::Rect kbRect = keyboardRect();
+  m.kbTrayTop = kbRect.y;
+
+  m.btnH = 48;
+  m.btnY = m.kbTrayTop - 10 - m.btnH;
+  m.footTop = m.kbTrayTop;
+
+  m.textBottom = m.btnY - 10;
+  m.visibleLines = std::max(1, (m.textBottom - m.textTop) / m.lineStep);
+  return m;
+#else
   m.isDxg = (m.pageW >= 750 || m.pageH >= 1000);
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -189,6 +290,7 @@ NoteEditorActivity::LayoutMetrics NoteEditorActivity::computeLayout() const {
   m.textBottom = bottomChromeTop;
   m.visibleLines = std::max(3, (m.textBottom - m.textTop) / m.lineStep);
   return m;
+#endif
 }
 
 std::vector<NoteEditorActivity::WrappedLine> NoteEditorActivity::buildWrappedLines(const int maxWidth,
@@ -380,60 +482,260 @@ void NoteEditorActivity::finishCancel() {
   finish();
 }
 
-void NoteEditorActivity::loop() {
-  // Paperwhite touch: swipes act as keys (left-edge swipe = Back); taps hit-test against
-  // rendered note area, action buttons, and symbol grid. No-op on Kindle Keyboard 3 / DX.
-  kindle3::touch::claimKeyEmulation();
 #ifdef KINDLE_PW1_NATIVE
-  if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
-    if (HeaderBackTapTarget::contains(tx, ty)) {
-      finishCancel();
-      return;
-    }
-    const int hit = gNoteEditorHits.at(tx, ty);
-    if (symOpen_) {
-      if (hit >= kHitSymBase && hit < kHitSymBase + kSymCount) {
-        const int idx = hit - kHitSymBase;
-        symIndex_ = idx;
-        insertUtf8(kSymChars[idx]);
-        symOpen_ = false;
-        requestUpdate();
-      } else if (hit == kHitTextArea) {
-        symOpen_ = false;
-        requestUpdate();
-      }
-      return;
-    }
-    if (hit == kHitSave) {
-      finishSave();
-      return;
-    }
-    if (hit == kHitCancel) {
-      finishCancel();
-      return;
-    }
-    if (hit == kHitTextArea) {
+const fui::KeyboardLayout& NoteEditorActivity::currentKeyboardLayout() const {
+  if (kbSymbols_) return fui::builtinKeyboardLayout(kbLayoutId_, kbShift_, true);
+  return fui::builtinKeyboardLayout(kbLayoutId_, kbShift_, false, /*numberRow=*/true, kbShowLangKey_);
+}
+
+fui::Rect NoteEditorActivity::keyboardRect() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const Rect content = UITheme::getContentArea(renderer);
+  const int pageHeight = renderer.getScreenHeight();
+  const int rows = currentKeyboardLayout().rowCount;
+  const int height = keyboardKeysHeight(metrics, rows);
+  const int hintGap = metrics.verticalSpacing - metrics.keyboardVerticalOffset;
+  const int y = pageHeight - metrics.buttonHintsHeight - height - hintGap;
+  return fui::Rect{static_cast<int16_t>(content.x), static_cast<int16_t>(y), static_cast<int16_t>(content.width),
+                   static_cast<int16_t>(pageHeight - y)};
+}
+
+void NoteEditorActivity::handleBackAction() {
+  if (discardConfirm_ || text_ == initialText_) {
+    finishCancel();
+  } else {
+    discardConfirm_ = true;
+    requestUpdate();
+  }
+}
+
+bool NoteEditorActivity::activateTouchKey(const int16_t value, const bool longPress) {
+  switch (value) {
+    case fui::QWERTY_KEY_SHIFT:
       discardConfirm_ = false;
-      inActionBar_ = false;
-      if (auto kb = makeUniqueNoThrow<KeyboardEntryActivity>(
-              renderer, mappedInput, title_.empty() ? "Note" : title_, text_, maxLength_, InputType::Text)) {
-        startActivityForResult(std::move(kb), [this](const ActivityResult& res) {
-          if (!res.isCancelled) {
-            text_ = std::get<KeyboardResult>(res.data).text;
-            cursorPos_ = text_.size();
-            desiredCursorX_ = -1;
-            inActionBar_ = false;
-            discardConfirm_ = false;
-          }
-          kindle3::keyboard::setTextInputActive(true);
-          requestUpdate();
-        });
+      kbShift_ = !kbShift_;
+      return true;
+    case fui::QWERTY_KEY_MODE:
+      discardConfirm_ = false;
+      kbSymbols_ = !kbSymbols_;
+      kbShift_ = false;
+      return true;
+    case fui::QWERTY_KEY_LANG: {
+      discardConfirm_ = false;
+      const fui::KeyboardLayoutId nextId = keyboard_layouts::next(kbLayoutId_);
+      if (nextId == kbLayoutId_) return false;
+      kbLayoutId_ = nextId;
+      kbShift_ = false;
+      return true;
+    }
+    case fui::QWERTY_KEY_ENTER:
+      insertUtf8("\n");
+      return true;
+    case fui::QWERTY_KEY_BACKSPACE: {
+      const bool hadDiscard = discardConfirm_;
+      const bool erased = backspaceUtf8();
+      discardConfirm_ = false;
+      freeScroll_ = false;
+      return erased || hadDiscard;
+    }
+    default: {
+      const fui::KeyboardLayout& layer = currentKeyboardLayout();
+      const char* out = longPress ? fui::keyboardAltOutputFor(layer, value) : nullptr;
+      if (!out) out = fui::keyboardOutputFor(layer, value);
+      if (!out) return false;
+      const bool hadDiscard = discardConfirm_;
+      const size_t prevLen = text_.size();
+      insertUtf8(out);
+      const bool inserted = (text_.size() != prevLen);
+      if (inserted && kbShift_ && !kbSymbols_) {
+        kbShift_ = false;
       }
+      return inserted || hadDiscard;
+    }
+  }
+}
+#endif
+
+void NoteEditorActivity::loop() {
+#ifdef KINDLE_PW1_NATIVE
+  // 1. Drain physical/injected QWERTY events if any arrive
+  bool changed = false;
+  kindle3::keyboard::KeyEvent kev{};
+  while (kindle3::keyboard::popKey(kev)) {
+    switch (kev.type) {
+      case kindle3::keyboard::KeyEventType::Char: {
+        char buf[2] = {kev.ch, '\0'};
+        insertUtf8(buf);
+        changed = true;
+        break;
+      }
+      case kindle3::keyboard::KeyEventType::Enter:
+        insertUtf8("\n");
+        changed = true;
+        break;
+      case kindle3::keyboard::KeyEventType::Backspace:
+        if (backspaceUtf8()) changed = true;
+        break;
+      case kindle3::keyboard::KeyEventType::ClearAll:
+        if (!text_.empty()) {
+          text_.clear();
+          cursorPos_ = 0;
+          desiredCursorX_ = -1;
+          scrollLine_ = 0;
+          inActionBar_ = false;
+          discardConfirm_ = false;
+          freeScroll_ = false;
+          kbShift_ = true;
+          changed = true;
+        }
+        break;
+      case kindle3::keyboard::KeyEventType::ToggleSymbols:
+        kbSymbols_ = !kbSymbols_;
+        kbShift_ = false;
+        inActionBar_ = false;
+        discardConfirm_ = false;
+        changed = true;
+        break;
+      case kindle3::keyboard::KeyEventType::CursorLeft:
+        inActionBar_ = false;
+        freeScroll_ = false;
+        moveCursorLeft();
+        changed = true;
+        break;
+      case kindle3::keyboard::KeyEventType::CursorRight:
+        inActionBar_ = false;
+        freeScroll_ = false;
+        moveCursorRight();
+        changed = true;
+        break;
+    }
+  }
+  if (changed) {
+    requestUpdate();
+    return;
+  }
+
+  // 2. Swipes: handle canvas vertical scroll and above-keyboard left-edge Back swipe;
+  //    never let swipes inside the keyboard trigger Back or stray cursor jumps.
+  int sx = 0, sy = 0;
+  if (const auto swipe = mappedInput.wasSwipe(&sx, &sy); swipe != MappedInputManager::SwipeDir::None) {
+    if (interactionsReady_.load(std::memory_order_acquire) && interactions_.activeIndex() >= 0) {
+      const auto cancel = touchRouter_.update(interactions_, false, 0, 0, false, 0, 0, false, millis());
+      if (cancel.activeChanged) requestUpdate();
+    } else {
+      touchRouter_.reset();
+    }
+    const auto m = computeLayout();
+    if (sy < m.btnY && mappedInput.wasBackGesture()) {
+      handleBackAction();
       return;
+    }
+    if (sy >= m.textTop && sy < m.textBottom &&
+        (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down)) {
+      const int textW = m.innerW - 14;
+      const auto lines = buildWrappedLines(textW, m.bodyFontId);
+      const int maxScroll = std::max(0, static_cast<int>(lines.size()) - m.visibleLines);
+      if (maxScroll > 0) {
+        const int step = std::max(2, m.visibleLines / 2);
+        const int delta = (swipe == MappedInputManager::SwipeDir::Up) ? step : -step;
+        const int nextScroll = std::clamp(scrollLine_ + delta, 0, maxScroll);
+        if (nextScroll != scrollLine_) {
+          scrollLine_ = nextScroll;
+          freeScroll_ = true;
+          discardConfirm_ = false;
+          requestUpdate();
+        }
+      }
     }
     return;
   }
-#endif
+
+  // 3. Header back tap (<- button): mappedInput.wasScreenTapped filters out HeaderBackTapTarget,
+  //    so check wasBackGesture() after all swipes have already been handled above.
+  if (mappedInput.wasBackGesture()) {
+    touchRouter_.reset();
+    handleBackAction();
+    return;
+  }
+
+  // 4. Canvas tap-to-place cursor (checked before touchRouter_, matching KeyboardEntryActivity)
+  int tx = 0;
+  int ty = 0;
+  if (mappedInput.wasScreenTapped(tx, ty)) {
+    const auto m = computeLayout();
+    if (tx >= std::max(0, m.leftX - 12) && tx < std::min(m.pageW, m.rightX + 12) && ty >= m.textTop &&
+        ty < m.textBottom) {
+      haptic_feedback::touchAction();
+      const int textW = m.innerW - 14;
+      const auto lines = buildWrappedLines(textW, m.bodyFontId);
+      const int visualRow = std::max(0, (ty - m.textTop) / m.lineStep);
+      const int targetLine = scrollLine_ + visualRow;
+      if (targetLine >= static_cast<int>(lines.size())) {
+        cursorPos_ = text_.size();
+      } else {
+        const int relX = tx - m.leftX;
+        cursorPos_ = bytePosForPixelX(lines[targetLine], m.bodyFontId, relX);
+      }
+      desiredCursorX_ = -1;
+      inActionBar_ = false;
+      discardConfirm_ = false;
+      freeScroll_ = false;
+      touchRouter_.reset();
+      requestUpdate();
+      return;
+    }
+  }
+
+  // 5. Action bar & FreeInkUI keyboard touch routing (identical TouchHoldRouter flow to KeyboardEntryActivity)
+  if (interactionsReady_.load(std::memory_order_acquire)) {
+    const bool pressedDown = mappedInput.wasScreenTouchDown(tx, ty);
+    int tapX = 0;
+    int tapY = 0;
+    const bool tapped = mappedInput.wasScreenTapped(tapX, tapY);
+    int hx = 0;
+    int hy = 0;
+    const bool inContact = mappedInput.isScreenTouchHeld(hx, hy);
+    const bool hadActive = interactions_.activeIndex() >= 0;
+
+    const fui::TouchHoldRouter::Result result =
+        touchRouter_.update(interactions_, pressedDown, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
+                            static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, millis());
+    if (result.event) {
+      haptic_feedback::touchAction(result.event.longPress);
+      switch (result.event.action) {
+        case ACTION_SAVE:
+          finishSave();
+          return;
+        case ACTION_CANCEL:
+          handleBackAction();
+          return;
+        case ACTION_DISCARD_CONFIRM:
+          finishCancel();
+          return;
+        case ACTION_DISCARD_KEEP:
+          discardConfirm_ = false;
+          requestUpdate();
+          return;
+        case ACTION_KEY:
+          if (activateTouchKey(result.event.value, result.event.longPress) || hadActive) {
+            requestUpdate();
+          }
+          return;
+        default:
+          break;
+      }
+    }
+    if (result.activeChanged) {
+      requestUpdate();
+    }
+    if (pressedDown || tapped) {
+      return;
+    }
+  }
+  return;
+#else
+  // No-op on Kindle Keyboard 3 / DX.
+  kindle3::touch::claimKeyEmulation();
   // 1. Drain physical Kindle QWERTY keyboard events first
   bool changed = false;
   kindle3::keyboard::KeyEvent kev{};
@@ -626,13 +928,11 @@ void NoteEditorActivity::loop() {
     }
     return;
   }
+#endif
 }
 
 void NoteEditorActivity::render(RenderLock&&) {
   renderer.clearScreen();
-#ifdef KINDLE_PW1_NATIVE
-  kindle3::touch::HitList::Builder hits(gNoteEditorHits);
-#endif
 
   const auto m = computeLayout();
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -647,10 +947,23 @@ void NoteEditorActivity::render(RenderLock&&) {
   int curLine = 0;
   int curPixelX = 0;
   findCursorLineCol(lines, m.bodyFontId, curLine, curPixelX);
+#ifdef KINDLE_PW1_NATIVE
+  if (!freeScroll_) {
+    ensureCursorVisible(lines, m.visibleLines, curLine);
+  } else {
+    const int maxScroll = std::max(0, static_cast<int>(lines.size()) - m.visibleLines);
+    scrollLine_ = std::clamp(scrollLine_, 0, maxScroll);
+  }
+#else
   ensureCursorVisible(lines, m.visibleLines, curLine);
+#endif
 
   // Meta bar: book title on left, Ln / char count on right
+#ifdef KINDLE_PW1_NATIVE
+  int y = metrics.topPadding + metrics.headerHeight + 10;
+#else
   int y = metrics.topPadding + metrics.headerHeight + (m.isDxg ? 14 : 10);
+#endif
   char statsBuf[48];
   std::snprintf(statsBuf, sizeof(statsBuf), "Ln %d/%d  ·  %u/%u", curLine + 1, static_cast<int>(lines.size()),
                 static_cast<unsigned>(text_.size()), static_cast<unsigned>(maxLength_));
@@ -661,12 +974,32 @@ void NoteEditorActivity::render(RenderLock&&) {
   const int ctxMaxW = std::max(60, m.innerW - statsW - 16);
   const std::string ctxTrunc = renderer.truncatedText(SMALL_FONT_ID, ctxLabel.c_str(), ctxMaxW, EpdFontFamily::BOLD);
   renderer.drawText(SMALL_FONT_ID, m.leftX, y, ctxTrunc.c_str(), true, EpdFontFamily::BOLD);
+#ifdef KINDLE_PW1_NATIVE
+  y += smallLH + 6;
+  renderer.drawLine(m.leftX, y, m.rightX, y, true);
+  y += 8;
+#else
   y += smallLH + (m.isDxg ? 8 : 5);
   renderer.drawLine(m.leftX, y, m.rightX, y, true);
   y += m.isDxg ? 10 : 7;
+#endif
 
   // Optional pinned quote blockquote
   if (!quoteContext_.empty()) {
+#ifdef KINDLE_PW1_NATIVE
+    constexpr int quoteIndent = 16;
+    const auto qLines = renderer.wrappedText(SMALL_FONT_ID, quoteContext_.c_str(), m.innerW - quoteIndent, 2,
+                                             EpdFontFamily::ITALIC);
+    const int qTop = y;
+    for (const auto& ql : qLines) {
+      renderer.drawText(SMALL_FONT_ID, m.leftX + quoteIndent, y, ql.c_str(), true, EpdFontFamily::ITALIC);
+      y += smallLH + 3;
+    }
+    y = qTop + std::max(1, static_cast<int>(qLines.size())) * (smallLH + 3);
+    renderer.fillRect(m.leftX, qTop, 4, std::max(smallLH, y - qTop - 2), true);
+    y += 5;
+    renderer.drawLine(m.leftX, y, m.rightX, y, true);
+#else
     const int quoteIndent = m.isDxg ? 18 : 14;
     const auto qLines = renderer.wrappedText(SMALL_FONT_ID, quoteContext_.c_str(), m.innerW - quoteIndent, 3,
                                              EpdFontFamily::ITALIC);
@@ -678,17 +1011,19 @@ void NoteEditorActivity::render(RenderLock&&) {
     renderer.fillRect(m.leftX, qTop, m.isDxg ? 4 : 3, std::max(smallLH, y - qTop - 2), true);
     y += m.isDxg ? 6 : 4;
     renderer.drawLine(m.leftX, y, m.rightX, y, true);
+#endif
   }
 
   // Ruled Notepad Canvas
-#ifdef KINDLE_PW1_NATIVE
-  hits.add(kHitTextArea, m.leftX, m.textTop, m.innerW, std::max(0, m.textBottom - m.textTop));
-#endif
   const int totalLines = static_cast<int>(lines.size());
   for (int row = 0; row < m.visibleLines; ++row) {
     const int lineIdx = scrollLine_ + row;
     const int rowY = m.textTop + row * m.lineStep;
+#ifdef KINDLE_PW1_NATIVE
+    const int ruleY = rowY + m.bodyLH + 4;
+#else
     const int ruleY = rowY + m.bodyLH + (m.isDxg ? 5 : 4);
+#endif
     drawDottedRule(renderer, m.leftX, m.leftX + textW, ruleY);
 
     if (lineIdx < totalLines) {
@@ -698,7 +1033,7 @@ void NoteEditorActivity::render(RenderLock&&) {
         renderer.drawText(m.bodyFontId, m.leftX, rowY, slice.c_str(), true, EpdFontFamily::REGULAR);
       } else if (text_.empty() && lineIdx == 0) {
 #ifdef KINDLE_PW1_NATIVE
-        renderer.drawText(m.bodyFontId, m.leftX + 10, rowY, "Tap here to write your note...", true,
+        renderer.drawText(m.bodyFontId, m.leftX + 10, rowY, "Tap keys below to write your note...", true,
                           EpdFontFamily::ITALIC);
 #else
         renderer.drawText(m.bodyFontId, m.leftX + 10, rowY, "Start typing your note...", true, EpdFontFamily::ITALIC);
@@ -729,6 +1064,102 @@ void NoteEditorActivity::render(RenderLock&&) {
     renderer.fillRect(trackX - 1, thumbY, 5, thumbH, true);
   }
 
+#ifdef KINDLE_PW1_NATIVE
+  // Action bar + FreeInkUI touch keyboard (double-buffered interaction table via beginPublishCycle/publish)
+  interactions_.beginPublishCycle();
+  fui::GfxRendererTarget target(renderer);
+  target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
+  target.setFont(fui::GfxRendererTarget::FONT_BODY, UI_12_FONT_ID);
+  target.setFont(fui::GfxRendererTarget::FONT_LABEL, UI_10_FONT_ID);
+  const fui::DeviceContext device = target.deviceContext();
+  const fui::InputSnapshot noInput{};
+  fui::Frame<64> frame(target, device, noInput, interactions_);
+
+  // Action Bar directly above the keyboard ([SAVE NOTE] | [CANCEL], or Discard confirmation)
+  {
+    auto drawActionBtn = [&](const fui::ActionId actionId, const int bx, const int bw, const char* label,
+                             const bool primaryFilled, const bool bold) {
+      fui::ButtonProps bp;
+      bp.label = label;
+      bp.action = actionId;
+      bp.value = 0;
+      bp.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
+      bp.styles = editorialActionButtonStyles(primaryFilled);
+      bp.radius = 0;
+      bp.minTouchSize = 44;
+      bp.text.bold = bold;
+      bp.text.maxLines = 1;
+      const auto epdStyle = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      bp.text.font = (renderer.getTextWidth(UI_10_FONT_ID, label, epdStyle) <= bw - 10)
+                         ? fui::GfxRendererTarget::FONT_LABEL
+                         : fui::GfxRendererTarget::FONT_SMALL;
+      fui::button(frame,
+                  fui::Rect{static_cast<int16_t>(bx), static_cast<int16_t>(m.btnY), static_cast<int16_t>(bw),
+                            static_cast<int16_t>(m.btnH)},
+                  bp);
+    };
+
+    if (discardConfirm_) {
+      const char* prompt = "Discard changes?";
+      const int promptFont = (renderer.getTextWidth(UI_10_FONT_ID, prompt, EpdFontFamily::BOLD) <= m.innerW / 2)
+                                 ? UI_10_FONT_ID
+                                 : SMALL_FONT_ID;
+      const int promptW = renderer.getTextWidth(promptFont, prompt, EpdFontFamily::BOLD);
+      const int promptLH = renderer.getLineHeight(promptFont);
+      renderer.drawText(promptFont, m.leftX, m.btnY + (m.btnH - promptLH) / 2, prompt, true, EpdFontFamily::BOLD);
+
+      constexpr int gap = 12;
+      const int btnsAvail = std::max(180, m.innerW - promptW - 18);
+      int discW = std::max(130, renderer.getTextWidth(UI_10_FONT_ID, "DISCARD", EpdFontFamily::BOLD) + 28);
+      int keepW = std::max(168, renderer.getTextWidth(UI_10_FONT_ID, "KEEP EDITING", EpdFontFamily::BOLD) + 28);
+      if (discW + gap + keepW > btnsAvail) {
+        const int maxBtns = std::max(100, btnsAvail - gap);
+        discW = maxBtns * 42 / 100;
+        keepW = maxBtns - discW;
+      }
+      const int keepX = m.rightX - keepW;
+      const int discX = keepX - gap - discW;
+
+      drawActionBtn(ACTION_DISCARD_CONFIRM, discX, discW, "DISCARD", true, true);
+      drawActionBtn(ACTION_DISCARD_KEEP, keepX, keepW, "KEEP EDITING", false, true);
+    } else {
+      constexpr int gap = 14;
+      const int btnW = (m.innerW - gap) / 2;
+      drawActionBtn(ACTION_SAVE, m.leftX, btnW, "SAVE NOTE", true, true);
+      drawActionBtn(ACTION_CANCEL, m.leftX + btnW + gap, btnW, "CANCEL", false, false);
+    }
+  }
+
+  // Exact shared FreeInkUI touch keyboard (identical layout, styling, and press highlight to Search)
+  {
+    const fui::KeyboardLayout& layout = currentKeyboardLayout();
+    const fui::Rect kbRect = keyboardRect();
+    const int keysHeight = keyboardKeysHeight(metrics, layout.rowCount);
+    const fui::Rect keysRect{kbRect.x, static_cast<int16_t>(kbRect.y + (kbRect.height - keysHeight) / 2), kbRect.width,
+                             static_cast<int16_t>(keysHeight)};
+
+    renderer.drawLine(0, kbRect.y - 1, m.pageW - 1, kbRect.y - 1, true);
+
+    fui::KeyboardProps props;
+    props.layout = &layout;
+    props.keyAction = ACTION_KEY;
+    props.okLabel = "Enter";
+    props.modeLabel = kbSymbols_ ? tr(STR_KEY_MODE_ABC) : tr(STR_KEY_MODE_SYMBOLS);
+    props.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
+    props.selectedIndex = -1;
+    props.labelText.font = (kbLayoutId_ == fui::KeyboardLayoutId::ArabicAr && !kbSymbols_)
+                               ? fui::GfxRendererTarget::FONT_SMALL
+                               : fui::GfxRendererTarget::FONT_BODY;
+    props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
+    props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
+    frame.target().fill(kbRect, props.background);
+    props.bottomHitOverflow = static_cast<int16_t>(std::max(0, renderer.getScreenHeight() - keysRect.bottom()));
+    fui::keyboard(frame, keysRect, props);
+  }
+
+  interactions_.publish();
+  interactionsReady_.store(true, std::memory_order_release);
+#else
   // Symbol Picker Strip (if Sym is open) OR Bottom Action Bar ([SAVE NOTE] | [CANCEL])
   if (symOpen_) {
     const int symRows = (kSymCount + kSymCols - 1) / kSymCols;
@@ -745,9 +1176,6 @@ void NoteEditorActivity::render(RenderLock&&) {
       const int c = i % kSymCols;
       const int cx = m.leftX + c * cellW;
       const int cy = panelY + padTop + r * symCellH;
-#ifdef KINDLE_PW1_NATIVE
-      hits.add(kHitSymBase + i, cx, cy, cellW, symCellH);
-#endif
       const bool sel = (i == symIndex_);
       const auto st = sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
       const int tw = renderer.getTextWidth(SMALL_FONT_ID, kSymChars[i], st);
@@ -766,9 +1194,6 @@ void NoteEditorActivity::render(RenderLock&&) {
     const int btnW = (m.innerW - gap) / 2;
     for (int i = 0; i < 2; ++i) {
       const int bx = m.leftX + i * (btnW + gap);
-#ifdef KINDLE_PW1_NATIVE
-      hits.add(i == 0 ? kHitSave : kHitCancel, bx, m.btnY, btnW, m.btnH);
-#endif
       const bool active = inActionBar_ && (actionBtn_ == i);
       const auto st = active ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
       const int tw = renderer.getTextWidth(SMALL_FONT_ID, labels[i], st);
@@ -789,16 +1214,6 @@ void NoteEditorActivity::render(RenderLock&&) {
   renderer.drawLine(m.leftX, m.footTop, m.rightX, m.footTop, true);
   const char* hint = nullptr;
   bool boldHint = false;
-#ifdef KINDLE_PW1_NATIVE
-  if (discardConfirm_) {
-    hint = "Unsaved changes  ·  Tap SAVE NOTE or CANCEL";
-    boldHint = true;
-  } else if (symOpen_) {
-    hint = "Tap symbol to insert  ·  Swipe left edge: Close";
-  } else {
-    hint = "Tap note to edit  ·  Tap SAVE NOTE or CANCEL";
-  }
-#else
   if (discardConfirm_) {
     hint = "Unsaved changes  ·  Center: Save  ·  Back: Discard";
     boldHint = true;
@@ -809,15 +1224,12 @@ void NoteEditorActivity::render(RenderLock&&) {
   } else {
     hint = "D-pad: Cursor  ·  Enter: New line  ·  Center: Save  ·  Sym: Symbols";
   }
-#endif
   const std::string truncHint =
       renderer.truncatedText(SMALL_FONT_ID, hint, m.innerW, boldHint ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
   renderer.drawText(SMALL_FONT_ID, m.leftX, m.footTop + (m.isDxg ? 10 : 7), truncHint.c_str(), true,
                     boldHint ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-
-#ifdef KINDLE_PW1_NATIVE
-  hits.commit();
 #endif
+
   const auto refresh = firstRender_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
   firstRender_ = false;
   renderer.displayBuffer(refresh);

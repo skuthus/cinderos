@@ -182,6 +182,43 @@ def main() -> None:
 
     # 1b2b. Share current page's highlights with ClipSelectionActivity and handle direct
     #       Edit Note / Delete actions chosen on an existing highlight under the cursor.
+    #       Also invalidate page cache / sync notes if touch long-press deletes a highlight.
+    s = replace_once(
+        s,
+        '    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {\n'
+        '      RenderLock lock;\n'
+        '      const int clippingIndex = clippingAtPoint(*page, initialX, initialY);\n'
+        '      if (clippingIndex >= 0) {\n'
+        '        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));\n'
+        '        if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);\n'
+        '        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;\n'
+        '        showClippingMessage = true;\n'
+        '        clippingMessageTime = millis();\n'
+        '        requestUpdate();\n'
+        '        return;\n'
+        '      }\n'
+        '    }',
+        '    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {\n'
+        '      RenderLock lock;\n'
+        '      const int clippingIndex = clippingAtPoint(*page, initialX, initialY);\n'
+        '      if (clippingIndex >= 0) {\n'
+        '        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));\n'
+        '        if (removed) {\n'
+        '          kindle3::page_cache::invalidate();\n'
+        '          kindle3::notes_export::syncAllToNotesFolder();\n'
+        '        } else {\n'
+        '          LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);\n'
+        '        }\n'
+        '        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;\n'
+        '        showClippingMessage = true;\n'
+        '        clippingMessageTime = millis();\n'
+        '        requestUpdate();\n'
+        '        return;\n'
+        '      }\n'
+        '    }',
+        "invalidate page cache on touch highlight delete",
+    )
+
     s = replace_once(
         s,
         '  auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,\n'
@@ -234,6 +271,7 @@ def main() -> None:
         '                                               chapterTitle = std::move(chapterTitle)](const ActivityResult& result) {\n'
         '    kindle3::clip_note_intent::clearPageHighlights();\n'
         '    if (result.isCancelled) {\n'
+        '      kindle3::clip_note_intent::consumeAddNoteAfterClip();\n'
         '      kindle3::clip_note_intent::ExistingClipAction exAct = kindle3::clip_note_intent::ExistingClipAction::None;\n'
         '      size_t exIdx = 0;\n'
         '      if (kindle3::clip_note_intent::consumeExistingAction(exAct, exIdx)) {\n'
@@ -282,6 +320,41 @@ def main() -> None:
         '      return;\n'
         '    }',
         "existing highlight actions in startClipSelection",
+    )
+
+    # 1b2b2. Bottom-left corner tap-to-bookmark on touch devices (runs after showBookmarkMessage auto-clear
+    #        so the popup expires cleanly, and returns early before overlay/links/page turns).
+    s = replace_once(
+        s,
+        "  if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {\n"
+        "    showFontDamagedMessage = false;\n"
+        "    requestUpdate();\n"
+        "  }",
+        "  if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {\n"
+        "    showFontDamagedMessage = false;\n"
+        "    requestUpdate();\n"
+        "  }\n"
+        "\n"
+        "  if (!atEndOfBook && overlay == Overlay::None && SETTINGS.touchReaderControls && mappedInput.hasTouch() && section) {\n"
+        "    int bmTapX = 0;\n"
+        "    int bmTapY = 0;\n"
+        "    if (mappedInput.wasScreenTapped(bmTapX, bmTapY)) {\n"
+        "      const int bmW = std::max(120, renderer.getScreenWidth() / 5);\n"
+        "      const int bmH = std::max(110, renderer.getScreenHeight() / 8);\n"
+        "      if (bmTapX >= 0 && bmTapX < bmW && bmTapY >= renderer.getScreenHeight() - bmH) {\n"
+        "        automaticPageTurnActive = false;\n"
+        "        pendingManualTurn = 0;\n"
+        "        addBookmark();\n"
+        "        showBookmarkMessage = true;\n"
+        "        bookmarkMessageTime = millis();\n"
+        "        kindle3::page_cache::invalidate();\n"
+        "        kindle3::notes_export::syncAllToNotesFolder();\n"
+        "        haptic_feedback::touchAction();\n"
+        "        return;\n"
+        "      }\n"
+        "    }\n"
+        "  }",
+        "touch bottom-left corner bookmark tap zone",
     )
 
     # 1b2c. 1-key physical keyboard shortcuts while reading: Aa = Text Settings, H = Page Highlights / Highlight, N = Quick Note, D = Dictionary
@@ -475,15 +548,20 @@ def main() -> None:
         '        const std::string savedPath = epub ? epub->getPath() : std::string{};\n'
         '        const std::string savedTitle = bookTitle;\n'
         '        const std::string savedQuote = clipping.text;\n'
+        '        kindle3::notes::NoteEntry existing;\n'
+        '        const bool hasEx = kindle3::notes::findNoteForQuote(savedQuote, existing);\n'
+        '        const uint64_t exId = existing.id;\n'
         '        auto ed = makeUniqueNoThrow<NoteEditorActivity>(\n'
-        '            renderer, mappedInput, "Highlight Note", "", savedTitle, savedQuote);\n'
+        '            renderer, mappedInput, hasEx ? "Edit Highlight Note" : "Highlight Note",\n'
+        '            hasEx ? existing.text : "", savedTitle, savedQuote);\n'
         '        if (ed) {\n'
-        '          startActivityForResult(std::move(ed), [this, savedPath, savedTitle, savedQuote, exported](\n'
+        '          startActivityForResult(std::move(ed), [this, hasEx, exId, savedPath, savedTitle, savedQuote, exported](\n'
         '                                                    const ActivityResult& edRes) {\n'
         '            if (!edRes.isCancelled) {\n'
         '              const std::string nt = std::get<KeyboardResult>(edRes.data).text;\n'
         '              if (!nt.empty()) {\n'
-        '                kindle3::notes::addNote(savedPath, savedTitle, nt, savedQuote);\n'
+        '                if (hasEx) kindle3::notes::updateNote(exId, nt);\n'
+        '                else kindle3::notes::addNote(savedPath, savedTitle, nt, savedQuote);\n'
         '                kindle3::notes_export::syncAllToNotesFolder();\n'
         '              }\n'
         '            }\n'

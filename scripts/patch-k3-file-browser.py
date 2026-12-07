@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Patch FileBrowserActivity for CinderOS (K3 & DXG) without modifying upstream crosspoint-reader/:
+"""Patch FileBrowserActivity for CinderOS (K3, DXG, & PW1) without modifying upstream crosspoint-reader/:
   1. Applies Kindle3FileFilter (hides Kindle system folders & non-ebook clutter unless Show All Files is On).
   2. Adds matching Library tab bar ('Recent | Title | Author | [Files]') in Books mode.
   3. Makes returning to Library effortless:
      - D-pad Left from any folder immediately returns to Library.
      - Back at root '/' returns to Library (physical Home key always goes Home).
      - Menu key opens entry actions (including 'Back to Library').
+  4. Enables PW1 touch support: tappable Library tab strip (0=Recent, 1=Title, 2=Author, 3=Files)
+     via KindleTouch.h HitList and strict scroll-vs-back swipe disambiguation.
 """
 import sys
 
@@ -29,16 +31,60 @@ def main() -> None:
         '#include "FileBrowserActivity.h"',
         '#include "FileBrowserActivity.h"\n'
         '#include <HalGPIO.h>\n'
+        '#include <atomic>\n'
+        '#include <cstdlib>\n'
         '#include "Kindle3FileFilter.h"\n'
+        '#include "KindleTouch.h"\n'
         '#include "activities/ActivityManager.h"\n'
         'extern ActivityManager activityManager;\n'
         'extern HalGPIO gpio;\n'
+        'namespace kindle3::library_nav {\n'
+        'extern std::atomic<int> pendingTab;\n'
+        '}  // namespace kindle3::library_nav\n'
         'namespace {\n'
+        'kindle3::touch::HitList gFilesTabHits;\n'
         'int k3FilesTabBarHeight(const GfxRenderer& renderer) {\n'
         '  return renderer.getLineHeight(UI_10_FONT_ID) + (renderer.getScreenHeight() >= 1000 ? 18 : 14);\n'
         '}\n'
+        'enum class K3TouchSwipe { None, Back, Vertical, Swallow };\n'
+        'K3TouchSwipe classifyTouchSwipe(const MappedInputManager& mappedInput, const GfxRenderer& renderer) {\n'
+        '  if (!mappedInput.hasTouch()) return K3TouchSwipe::None;\n'
+        '  float nxs = 0.0f, nys = 0.0f, nxe = 0.0f, nye = 0.0f;\n'
+        '  if (!gpio.wasSwipe(nxs, nys, nxe, nye)) return K3TouchSwipe::None;\n'
+        '  int sx = 0, sy = 0, ex = 0, ey = 0;\n'
+        '  renderer.tapToLogical(nxs, nys, sx, sy);\n'
+        '  renderer.tapToLogical(nxe, nye, ex, ey);\n'
+        '  const int dx = ex - sx;\n'
+        '  const int dy = ey - sy;\n'
+        '  const int adx = std::abs(dx);\n'
+        '  const int ady = std::abs(dy);\n'
+        '  if (dx >= 96 && adx >= ady * 2) return K3TouchSwipe::Back;\n'
+        '  if (ady >= adx) return K3TouchSwipe::Vertical;\n'
+        '  return K3TouchSwipe::Swallow;\n'
+        '}\n'
         '}  // namespace',
         "includes",
+    )
+
+    # 1b. Clear tab hit list on onEnter/onExit so stale rects never linger
+    src = replace_once(
+        src,
+        "void FileBrowserActivity::onEnter() {\n"
+        "  UiListActivity::onEnter();",
+        "void FileBrowserActivity::onEnter() {\n"
+        "  gFilesTabHits.clear();\n"
+        "  UiListActivity::onEnter();",
+        "onEnter clear hit list",
+    )
+
+    src = replace_once(
+        src,
+        "void FileBrowserActivity::onExit() {\n"
+        "  Activity::onExit();",
+        "void FileBrowserActivity::onExit() {\n"
+        "  gFilesTabHits.clear();\n"
+        "  Activity::onExit();",
+        "onExit clear hit list",
     )
 
     # 2. Kindle3FileFilter directory & file filtering
@@ -60,15 +106,37 @@ def main() -> None:
         "file filter",
     )
 
-    # 3. handleCustomInput: Left -> instant return to Library; Menu -> entry actions (or Back to Library if empty)
+    # 3. handleCustomInput: PW1 tappable tab strip + K3 Left -> Library + Menu -> entry actions + gate long-press Back
     src = replace_once(
         src,
         "bool FileBrowserActivity::handleCustomInput() {\n"
-        "  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;",
+        "  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;\n"
+        "\n"
+        "  // Long press BACK (1s+) goes to root folder (Books mode only).\n"
+        "  // In firmware-pick mode we keep navigation simple: short Back = up dir / cancel.\n"
+        "  if (mode == Mode::Books && mappedInput.wasReleased(MappedInputManager::Button::Back) &&\n"
+        '      mappedInput.getHeldTime() >= GO_HOME_MS && basepath != "/") {',
         "bool FileBrowserActivity::handleCustomInput() {\n"
         "  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;\n"
         "\n"
         "  if (mode == Mode::Books) {\n"
+        "#ifdef KINDLE_PW1_NATIVE\n"
+        "    if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {\n"
+        "      const int hitTab = gFilesTabHits.at(tx, ty);\n"
+        "      if (hitTab >= 0 && hitTab < 3) {\n"
+        "        kindle3::library_nav::pendingTab.store(hitTab, std::memory_order_release);\n"
+        "        app.clearTapFlash();\n"
+        "        activityManager.goToLibrary();\n"
+        "        return true;\n"
+        "      }\n"
+        "      if (hitTab == 3) {\n"
+        "#if FREEINK_CAP_TOUCH\n"
+        "        closeSwipeDelete();\n"
+        "#endif\n"
+        "        return true;\n"
+        "      }\n"
+        "    }\n"
+        "#endif\n"
         "    if (gpio.wasPressed(HalGPIO::BTN_LEFT)) {\n"
         "      app.clearTapFlash();\n"
         "      activityManager.goToLibrary();\n"
@@ -82,8 +150,14 @@ def main() -> None:
         "      }\n"
         "      return true;\n"
         "    }\n"
-        "  }",
-        "handleCustomInput Left/Menu",
+        "  }\n"
+        "\n"
+        "  // Long press BACK (1s+) goes to root folder (Books mode only, non-touch buttons).\n"
+        "  // In firmware-pick mode we keep navigation simple: short Back = up dir / cancel.\n"
+        "  if (!mappedInput.hasTouch() && mode == Mode::Books &&\n"
+        "      mappedInput.wasReleased(MappedInputManager::Button::Back) && mappedInput.getHeldTime() >= GO_HOME_MS &&\n"
+        '      basepath != "/") {',
+        "handleCustomInput tabs/Left/Menu/BackHold",
     )
 
     # 4. showEntryActions: include "Back to Library" option
@@ -121,17 +195,130 @@ def main() -> None:
         "showEntryActions Back to Library",
     )
 
-    # 5. Back at root '/' in Books mode returns directly to Library (physical Home key always goes Home)
+    # 5. handleButtons: strict scroll-vs-back swipe disambiguation + Back at root '/' returns to Library
     src = replace_once(
         src,
+        "bool FileBrowserActivity::handleButtons() {\n"
+        "  if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {\n"
+        "    app.clearTapFlash();\n"
+        "    showEntryActions();\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {\n"
+        "    activateSelected();\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {\n"
+        "    // Short press: go up one directory, or go home if at root\n"
+        "    if (mappedInput.getHeldTime() < GO_HOME_MS) {\n"
+        '      if (basepath != "/") {\n'
+        "        const std::string oldPath = basepath;\n"
+        "\n"
+        "        {\n"
+        "          // buildScreen() runs on the render task and reads basepath plus `files`\n"
+        "          // through the row provider; mutate only under the render lock.\n"
+        "          RenderLock lock(*this);\n"
+        "          basepath.replace(basepath.find_last_of('/'), std::string::npos, \"\");\n"
+        '          if (basepath.empty()) basepath = "/";\n'
+        "          loadFiles();\n"
+        "\n"
+        "          const auto pos = oldPath.find_last_of('/');\n"
+        '          const std::string dirName = oldPath.substr(pos + 1) + "/";\n'
+        "          nav.selected = static_cast<int>(findEntry(dirName));\n"
+        "          nav.top = 0;\n"
+        "          nav.follow(listCount());\n"
+        "        }\n"
+        "\n"
+        "        requestUpdate();\n"
+        "      } else if (mode == Mode::PickFirmware) {\n"
+        "        // Firmware picker at root: cancel back to caller instead of going home.\n"
+        "        ActivityResult res;\n"
+        "        res.isCancelled = true;\n"
+        "        setResult(std::move(res));\n"
+        "        finish();\n"
         "      } else {\n"
         "        onGoHome();\n"
-        "      }",
-        "      } else {\n"
-        "        app.clearTapFlash();\n"
-        "        activityManager.goToLibrary();\n"
-        "      }",
-        "Back at root -> Library",
+        "      }\n"
+        "    }\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  return false;\n"
+        "}",
+        "bool FileBrowserActivity::handleButtons() {\n"
+        "  auto performBack = [this]() {\n"
+        '    if (basepath != "/") {\n'
+        "      const std::string oldPath = basepath;\n"
+        "\n"
+        "      {\n"
+        "        // buildScreen() runs on the render task and reads basepath plus `files`\n"
+        "        // through the row provider; mutate only under the render lock.\n"
+        "        RenderLock lock(*this);\n"
+        "        basepath.replace(basepath.find_last_of('/'), std::string::npos, \"\");\n"
+        '        if (basepath.empty()) basepath = "/";\n'
+        "        loadFiles();\n"
+        "\n"
+        "        const auto pos = oldPath.find_last_of('/');\n"
+        '        const std::string dirName = oldPath.substr(pos + 1) + "/";\n'
+        "        nav.selected = static_cast<int>(findEntry(dirName));\n"
+        "        nav.top = 0;\n"
+        "        nav.follow(listCount());\n"
+        "      }\n"
+        "\n"
+        "      requestUpdate();\n"
+        "    } else if (mode == Mode::PickFirmware) {\n"
+        "      // Firmware picker at root: cancel back to caller instead of going home.\n"
+        "      ActivityResult res;\n"
+        "      res.isCancelled = true;\n"
+        "      setResult(std::move(res));\n"
+        "      finish();\n"
+        "    } else {\n"
+        "      app.clearTapFlash();\n"
+        "      activityManager.goToLibrary();\n"
+        "    }\n"
+        "  };\n"
+        "\n"
+        "  switch (classifyTouchSwipe(mappedInput, renderer)) {\n"
+        "    case K3TouchSwipe::Back:\n"
+        "      if (routingReady()) app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "      performBack();\n"
+        "      return true;\n"
+        "    case K3TouchSwipe::Vertical:\n"
+        "      return false;\n"
+        "    case K3TouchSwipe::Swallow:\n"
+        "      if (routingReady()) app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "      return true;\n"
+        "    case K3TouchSwipe::None:\n"
+        "      break;\n"
+        "  }\n"
+        "\n"
+        "  if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {\n"
+        "    app.clearTapFlash();\n"
+        "    showEntryActions();\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {\n"
+        "    activateSelected();\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {\n"
+        "    // Short press: go up one directory, or return to Library / cancel if at root\n"
+        "    if (mappedInput.getHeldTime() < GO_HOME_MS) {\n"
+        "      if (mappedInput.hasTouch() && routingReady()) {\n"
+        "        app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "      }\n"
+        "      performBack();\n"
+        "    }\n"
+        "    return true;\n"
+        "  }\n"
+        "\n"
+        "  return false;\n"
+        "}",
+        "handleButtons swipe disambiguation & Back -> Library",
     )
 
     # 6. buildScreen: reserve room for the Library tab bar in Books mode
@@ -146,11 +333,14 @@ def main() -> None:
         "buildScreen tab margin",
     )
 
-    # 7. drawChrome: render matching 'Recent | Title | Author | [Files]' tab bar in Books mode
+    # 7. drawChrome: render matching 'Recent | Title | Author | [Files]' tab bar + PW1 touch hit rects
     src = replace_once(
         src,
         "  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());\n"
         "}",
+        "#ifdef KINDLE_PW1_NATIVE\n"
+        "  kindle3::touch::HitList::Builder tabHits(gFilesTabHits);\n"
+        "#endif\n"
         "  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());\n"
         "  if (mode == Mode::Books) {\n"
         "    const int tabY = metrics.topPadding + metrics.headerHeight;\n"
@@ -179,9 +369,15 @@ def main() -> None:
         "      } else {\n"
         "        renderer.drawText(UI_10_FONT_ID, tx, textY, labels[i], true, style);\n"
         "      }\n"
+        "#ifdef KINDLE_PW1_NATIVE\n"
+        "      tabHits.add(i, sx, tabY, slotW, tabH);\n"
+        "#endif\n"
         "    }\n"
         "    renderer.drawLine(sidePad, tabY + tabH - 1, pageWidth - sidePad, tabY + tabH - 1, true);\n"
         "  }\n"
+        "#ifdef KINDLE_PW1_NATIVE\n"
+        "  tabHits.commit();\n"
+        "#endif\n"
         "}",
         "drawChrome Library tab strip",
     )

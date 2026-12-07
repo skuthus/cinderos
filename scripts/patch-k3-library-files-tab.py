@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Patch LibraryListActivity for CinderOS (K3 & DXG) without modifying upstream crosspoint-reader/:
+"""Patch LibraryListActivity for CinderOS (K3, DXG, & PW1) without modifying upstream crosspoint-reader/:
   1. Adds 4th 'Files' tab linking directly to FileBrowserActivity.
   2. Enables 1-press Left/Right tab switching when the tab strip has focus.
   3. Integrates Hide/Unhide Books (Kindle3HiddenBooks.h) across Recent, Title, Author, and Search,
      with instant live refresh on Shift+H reveal and 'Hide Book' / 'Unhide Book' via Menu or long-press Select.
+  4. Enables PW1 touch support: KeyboardEntryActivity search, 1-tap Back with 72x72 HeaderBackTapTarget,
+     generously spaced 56x56 (72x72 hit) Search/Refresh header buttons, strict scroll-vs-back swipe
+     disambiguation, and cross-tab coordination from FileBrowserActivity.
 """
 import sys
 
@@ -27,13 +30,19 @@ def main() -> None:
         '#include "LibraryListActivity.h"',
         '#include "LibraryListActivity.h"\n'
         '#include <HalGPIO.h>\n'
+        '#include <atomic>\n'
+        '#include <cstdlib>\n'
         '#include "Kindle3BookUnread.h"\n'
         '#include "Kindle3FinishedBooks.h"\n'
         '#include "Kindle3HiddenBooks.h"\n'
         '#include "KindleKeyboardInput.h"\n'
         '#include "activities/ActivityManager.h"\n'
+        '#include "components/HeaderBackTapTarget.h"\n'
         'extern ActivityManager activityManager;\n'
         'extern HalGPIO gpio;\n'
+        'namespace kindle3::library_nav {\n'
+        'std::atomic<int> pendingTab{-1};\n'
+        '}  // namespace kindle3::library_nav\n'
         'namespace {\n'
         'uint32_t gK3LibHiddenGen = 0;\n'
         'uint32_t gK3LibFinishedGen = 0;\n'
@@ -41,6 +50,22 @@ def main() -> None:
         'bool gK3HiddenFilterOn = false;\n'
         'bool gK3LibLiveSearch = false;\n'
         'std::string gK3LiveHeaderBuf;\n'
+        'enum class K3TouchSwipe { None, Back, Vertical, Swallow };\n'
+        'K3TouchSwipe classifyTouchSwipe(const MappedInputManager& mappedInput, const GfxRenderer& renderer) {\n'
+        '  if (!mappedInput.hasTouch()) return K3TouchSwipe::None;\n'
+        '  float nxs = 0.0f, nys = 0.0f, nxe = 0.0f, nye = 0.0f;\n'
+        '  if (!gpio.wasSwipe(nxs, nys, nxe, nye)) return K3TouchSwipe::None;\n'
+        '  int sx = 0, sy = 0, ex = 0, ey = 0;\n'
+        '  renderer.tapToLogical(nxs, nys, sx, sy);\n'
+        '  renderer.tapToLogical(nxe, nye, ex, ey);\n'
+        '  const int dx = ex - sx;\n'
+        '  const int dy = ey - sy;\n'
+        '  const int adx = std::abs(dx);\n'
+        '  const int ady = std::abs(dy);\n'
+        '  if (dx >= 96 && adx >= ady * 2) return K3TouchSwipe::Back;\n'
+        '  if (ady >= adx) return K3TouchSwipe::Vertical;\n'
+        '  return K3TouchSwipe::Swallow;\n'
+        '}\n'
         '}  // namespace',
         "includes",
     )
@@ -69,7 +94,7 @@ def main() -> None:
         "tabLabelFor",
     )
 
-    # 3. onEnter / onExit / openBookByPath: hidden & finished generation + clean live-search lifecycle
+    # 3. onEnter / onExit / openBookByPath: hidden & finished generation + clean live-search lifecycle + pending tab
     src = replace_once(
         src,
         "  resolvePinned();\n",
@@ -78,6 +103,11 @@ def main() -> None:
         "  kindle3::keyboard::clearTypeahead();\n"
         "  gK3LibHiddenGen = kindle3::hidden_books::generation();\n"
         "  gK3LibFinishedGen = kindle3::finished_books::generation();\n"
+        "  const int pendingTab = kindle3::library_nav::pendingTab.exchange(-1, std::memory_order_acq_rel);\n"
+        "  if (pendingTab >= RECENT_TAB && pendingTab < FILES_TAB) {\n"
+        "    activeTabIndex = pendingTab;\n"
+        "    sortOrder = orderForTab(pendingTab, descendingTabs);\n"
+        "  }\n"
         "  resolvePinned();\n"
         "  applyFilter();\n",
         "onEnter hidden filter init",
@@ -93,6 +123,7 @@ def main() -> None:
         "  gK3LibLiveSearch = false;\n"
         "  kindle3::keyboard::setTextInputActive(false);\n"
         "  kindle3::keyboard::clearTypeahead();\n"
+        "  if (mappedInput.hasTouch()) HeaderBackTapTarget::clear();\n"
         "  index.close();\n"
         "  Activity::onExit();\n"
         "}",
@@ -117,7 +148,7 @@ def main() -> None:
         "openBookByPath live search cleanup",
     )
 
-    # 3b. openSearch: activate instant inline QWERTY search directly inside Library
+    # 3b. openSearch: K3 physical-keyboard inline live search, PW1 KeyboardEntryActivity touch keyboard
     src = replace_once(
         src,
         "void LibraryListActivity::openSearch() {\n"
@@ -151,24 +182,56 @@ def main() -> None:
         "}",
         "void LibraryListActivity::openSearch() {\n"
         "  app.clearTapFlash();\n"
-        "  groupsCollapsed = false;\n"
-        "  gK3LibLiveSearch = true;\n"
-        "  kindle3::keyboard::setTextInputActive(true);\n"
-        "  requestUpdate();\n"
+        "  if (!mappedInput.hasTouch()) {\n"
+        "    groupsCollapsed = false;\n"
+        "    gK3LibLiveSearch = true;\n"
+        "    kindle3::keyboard::setTextInputActive(true);\n"
+        "    requestUpdate();\n"
+        "    return;\n"
+        "  }\n"
+        "  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH), query, 48,\n"
+        "                                                           InputType::Text);\n"
+        "  if (!keyboard) {\n"
+        '    LOG_ERR("LIB", "OOM: search keyboard");\n'
+        "    return;\n"
+        "  }\n"
+        "  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {\n"
+        "    swallowHeldReleases();\n"
+        "    if (result.isCancelled) return;\n"
+        "    query = std::get<KeyboardResult>(result.data).text;\n"
+        "    applyFilter();\n"
+        "    auto& nav = activeNav();\n"
+        "    nav.selected = (!query.empty() && listCount() > 0) ? 1 : 0;\n"
+        "    nav.top = 0;\n"
+        "    requestUpdate();\n"
+        "  });\n"
         "}",
-        "openSearch inline live search",
+        "openSearch inline live search & touch keyboard",
     )
 
-    # 3c. handleBackAction: exit live search & clear query cleanly
+    # 3c. handleBackAction: exit live search & clear query; 1-tap Back to Home on touch
     src = replace_once(
         src,
+        "void LibraryListActivity::handleBackAction() {\n"
+        "  auto& nav = activeNav();\n"
         "  if (!query.empty()) {\n"
         "    query.clear();\n"
         "    applyFilter();\n"
         "    nav.selected = 0;\n"
         "    nav.top = 0;\n"
         "    requestUpdate();\n"
-        "  }",
+        "  } else if (groupsCollapsed) {\n"
+        "    restoreExpandedList();\n"
+        "  } else if (!tabsFocused() && !degraded) {\n"
+        "    // Keep the current list and viewport while returning focus to the tabs.\n"
+        "    nav.selected = 0;\n"
+        "    requestUpdate();\n"
+        "  } else {\n"
+        "    onGoHome();\n"
+        "  }\n"
+        "}",
+        "void LibraryListActivity::handleBackAction() {\n"
+        "  auto& nav = activeNav();\n"
         "  if (gK3LibLiveSearch || !query.empty()) {\n"
         "    gK3LibLiveSearch = false;\n"
         "    kindle3::keyboard::setTextInputActive(false);\n"
@@ -178,8 +241,17 @@ def main() -> None:
         "    nav.selected = 0;\n"
         "    nav.top = 0;\n"
         "    requestUpdate();\n"
-        "  }",
-        "handleBackAction clear live search",
+        "  } else if (groupsCollapsed) {\n"
+        "    restoreExpandedList();\n"
+        "  } else if (!mappedInput.hasTouch() && !tabsFocused() && !degraded) {\n"
+        "    // Keep the current list and viewport while returning focus to the tabs.\n"
+        "    nav.selected = 0;\n"
+        "    requestUpdate();\n"
+        "  } else {\n"
+        "    onGoHome();\n"
+        "  }\n"
+        "}",
+        "handleBackAction clear live search & 1-tap touch back",
     )
 
     # 4. storeBook & resolvePinned: filter hidden books from pinned recent overlay
@@ -579,7 +651,7 @@ def main() -> None:
         "    return true;\n"
         "  }\n"
         "\n"
-        "  if (!degraded) {\n"
+        "  if (!mappedInput.hasTouch() && !degraded) {\n"
         "    if (gK3LibLiveSearch) {\n"
         "      bool searchChanged = false;\n"
         "      bool searchEnter = false;\n"
@@ -733,7 +805,46 @@ def main() -> None:
         "drawHoldHelp menu refresh hint",
     )
 
-    # 12. Confirm long-press on any book row opens the unified options menu (including Hide/Unhide)
+    # 12. Strict scroll-vs-back swipe disambiguation + long-press on any book row opens unified options menu
+    src = replace_once(
+        src,
+        "bool LibraryListActivity::handleButtons() {\n"
+        "  const int count = listCount();",
+        "bool LibraryListActivity::handleButtons() {\n"
+        "  const int count = listCount();\n"
+        "\n"
+        "  switch (classifyTouchSwipe(mappedInput, renderer)) {\n"
+        "    case K3TouchSwipe::Back:\n"
+        "      if (routingReady()) app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "      handleBackAction();\n"
+        "      return true;\n"
+        "    case K3TouchSwipe::Vertical:\n"
+        "      return false;\n"
+        "    case K3TouchSwipe::Swallow:\n"
+        "      if (routingReady()) app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "      return true;\n"
+        "    case K3TouchSwipe::None:\n"
+        "      break;\n"
+        "  }",
+        "handleButtons swipe disambiguation",
+    )
+
+    src = replace_once(
+        src,
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {\n"
+        "    handleBackAction();\n"
+        "    return true;\n"
+        "  }",
+        "  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {\n"
+        "    if (mappedInput.hasTouch() && routingReady()) {\n"
+        "      app.route(fui::InputSnapshot{.touchReleased = true, .touchX = -1, .touchY = -1});\n"
+        "    }\n"
+        "    handleBackAction();\n"
+        "    return true;\n"
+        "  }",
+        "handleButtons Back clear active touch",
+    )
+
     src = replace_once(
         src,
         "    } else if (isRecentSort(sortOrder)) {\n"
@@ -747,7 +858,101 @@ def main() -> None:
         "handleButtons long press options",
     )
 
-    # 13. Header title shows live search query or "Library · Hidden" when Shift+H reveal is active
+    # 12b. Touch header: generous 72x72 HeaderBackTapTarget + spaced 56x56 (72x72 hit) Refresh/Search buttons
+    src = replace_once(
+        src,
+        "  if (mappedInput.hasTouch()) {\n"
+        "    header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);\n"
+        "    header.leadingAction = ACTION_BACK;\n"
+        "  }\n"
+        "  if (!degraded) {\n"
+        "    // Keep both touch actions together on the right; button boards reach\n"
+        "    // rebuild through the row options menu.\n"
+        "    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);\n"
+        "    header.trailingAction = ACTION_SEARCH;\n"
+        "    if (mappedInput.hasTouch()) {\n"
+        "      header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);\n"
+        "      header.trailingAdjacentAction = ACTION_REBUILD;\n"
+        "    }\n"
+        "    // Vertical placement comes from applyHeaderStatus: buttons center on the\n"
+        "    // unified band.\n"
+        "  }\n"
+        "  const auto frameRect = screen.frame().screen();\n"
+        "  // Header and tabs share a screen-relative boundary, independent of bezel insets.\n"
+        "  const fui::Rect band = BaseTheme::headerBand(renderer,\n"
+        "                                               fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),\n"
+        "                                                         frameRect.width, static_cast<int16_t>(metrics.headerHeight)},\n"
+        "                                               header);\n"
+        "  fui::header(screen.frame(), band, header);",
+        "  if (mappedInput.hasTouch()) {\n"
+        "    header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);\n"
+        "    header.leadingAction = ACTION_BACK;\n"
+        "    header.leadingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));\n"
+        "  }\n"
+        "  const bool customTouchHeaderActions = mappedInput.hasTouch() && !degraded;\n"
+        "  if (!degraded && !customTouchHeaderActions) {\n"
+        "    // Non-touch boards keep the single Search trailing icon; rebuild lives in\n"
+        "    // the row/library options menu. Touch boards draw spaced Search & Refresh\n"
+        "    // buttons below instead of fui::header()'s 4px-apart trailing pair.\n"
+        "    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);\n"
+        "    header.trailingAction = ACTION_SEARCH;\n"
+        "  }\n"
+        "  const auto frameRect = screen.frame().screen();\n"
+        "  // Header and tabs share a screen-relative boundary, independent of bezel insets.\n"
+        "  const fui::Rect band = BaseTheme::headerBand(renderer,\n"
+        "                                               fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),\n"
+        "                                                         frameRect.width, static_cast<int16_t>(metrics.headerHeight)},\n"
+        "                                               header);\n"
+        "  if (mappedInput.hasTouch()) {\n"
+        "    HeaderBackTapTarget::set(band.x + 4, band.y + 4 + header.actionOffsetY, header.leadingSize,\n"
+        "                             header.leadingSize);\n"
+        "  }\n"
+        "  int16_t touchBtnSize = 0;\n"
+        "  int16_t touchBtnY = 0;\n"
+        "  int16_t searchBtnX = 0;\n"
+        "  int16_t refreshBtnX = 0;\n"
+        "  if (customTouchHeaderActions) {\n"
+        "    const int16_t baseBtnH = header.trailingSize > 0 ? header.trailingSize : static_cast<int16_t>(band.height - 8);\n"
+        "    const int16_t minTop = static_cast<int16_t>(band.y + header.status.stripHeight + 2);\n"
+        "    const int16_t maxBottom = static_cast<int16_t>(band.bottom() - std::max<int16_t>(2, theme.headerUnderline + 1));\n"
+        "    const int16_t availH = std::max<int16_t>(baseBtnH, static_cast<int16_t>(maxBottom - minTop));\n"
+        "    touchBtnSize = std::min<int16_t>(std::max<int16_t>(56, baseBtnH), availH);\n"
+        "    touchBtnY = static_cast<int16_t>(band.y + 4 + header.actionOffsetY - (touchBtnSize - baseBtnH) / 2);\n"
+        "    if (touchBtnY < minTop) touchBtnY = minTop;\n"
+        "    if (touchBtnY + touchBtnSize > maxBottom) touchBtnY = static_cast<int16_t>(maxBottom - touchBtnSize);\n"
+        "    searchBtnX = static_cast<int16_t>(band.right() - 16 - touchBtnSize);\n"
+        "    refreshBtnX = static_cast<int16_t>(searchBtnX - 28 - touchBtnSize);\n"
+        "    const int16_t sidePad = header.sidePadding < 0 ? 6 : header.sidePadding;\n"
+        "    const int16_t titleRight = static_cast<int16_t>(refreshBtnX - 12);\n"
+        "    const int16_t defaultTitleRight = static_cast<int16_t>(band.right() - sidePad);\n"
+        "    if (defaultTitleRight > titleRight) {\n"
+        "      header.rightReserve = static_cast<int16_t>(defaultTitleRight - titleRight);\n"
+        "    }\n"
+        "  }\n"
+        "  fui::header(screen.frame(), band, header);\n"
+        "  if (customTouchHeaderActions) {\n"
+        "    const int16_t padTop = std::min<int16_t>(\n"
+        "        8, std::max<int16_t>(0, static_cast<int16_t>(touchBtnY - (band.y + header.status.stripHeight))));\n"
+        "    const int16_t padBottom = std::min<int16_t>(\n"
+        "        8, std::max<int16_t>(0, static_cast<int16_t>(band.bottom() - (touchBtnY + touchBtnSize))));\n"
+        "    const int16_t minTouch = std::max<int16_t>(theme.minTouchSize, 68);\n"
+        "    const fui::Insets hitPad{padTop, 8, padBottom, 8};\n"
+        "    const auto drawHeaderBtn = [&](const freeink::Icon& icon, const fui::ActionId action, const int16_t x) {\n"
+        "      fui::ButtonProps btn;\n"
+        "      btn.icon = fui::bitmapFromIcon(icon);\n"
+        "      btn.action = action;\n"
+        "      btn.styles = header.trailingStyles;\n"
+        "      btn.minTouchSize = minTouch;\n"
+        "      btn.hitPadding = hitPad;\n"
+        "      fui::button(screen.frame(), fui::Rect{x, touchBtnY, touchBtnSize, touchBtnSize}, btn);\n"
+        "    };\n"
+        "    drawHeaderBtn(icon_refresh_cw_32, ACTION_REBUILD, refreshBtnX);\n"
+        "    drawHeaderBtn(icon_search_32, ACTION_SEARCH, searchBtnX);\n"
+        "  }",
+        "buildHeader HeaderBackTapTarget & spaced touch buttons",
+    )
+
+    # 13. Header title shows live search query, clean touch search query, or "Library · Hidden" when Shift+H reveal is active
     src = replace_once(
         src,
         "const char* LibraryListActivity::headerTitle() const {\n"
@@ -757,6 +962,10 @@ def main() -> None:
         "const char* LibraryListActivity::headerTitle() const {\n"
         "  if (gK3LibLiveSearch) {\n"
         '    gK3LiveHeaderBuf = "Search: " + query + "_";\n'
+        "    return gK3LiveHeaderBuf.c_str();\n"
+        "  }\n"
+        "  if (mappedInput.hasTouch() && !query.empty()) {\n"
+        '    gK3LiveHeaderBuf = "Search: " + query;\n'
         "    return gK3LiveHeaderBuf.c_str();\n"
         "  }\n"
         "  if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();\n"

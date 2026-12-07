@@ -4,6 +4,12 @@
 #include <string>
 #include <vector>
 
+#ifdef KINDLE_PW1_NATIVE
+#include <FreeInkUIGfxRenderer.h>
+
+#include <atomic>
+#endif
+
 #include "activities/Activity.h"
 
 // Multi-line Editorial Notepad activity tailored for Kindle Keyboard 3 & Kindle DXG.
@@ -45,6 +51,9 @@ class NoteEditorActivity final : public Activity {
     int btnY = 700;
     int btnH = 40;
     int footTop = 752;
+#ifdef KINDLE_PW1_NATIVE
+    int kbTrayTop = 610;
+#endif
   };
 
   std::string title_;
@@ -64,13 +73,32 @@ class NoteEditorActivity final : public Activity {
   bool symOpen_ = false;
   int symIndex_ = 0;
   bool firstRender_ = true;
+#ifdef KINDLE_PW1_NATIVE
+  freeink::ui::KeyboardLayoutId kbLayoutId_ = freeink::ui::KeyboardLayoutId::QwertyEn;
+  bool kbShowLangKey_ = false;
+  bool kbShift_ = false;
+  bool kbSymbols_ = false;
+  bool freeScroll_ = false;
+  // 56+ slots hold all 48 keys on Cyrillic/Arabic layouts plus the action bar buttons.
+  freeink::ui::InteractionBuffer<64> interactions_{};
+  freeink::ui::TouchHoldRouter touchRouter_{};
+  std::atomic<bool> interactionsReady_{false};
+#endif
 
+#ifndef KINDLE_PW1_NATIVE
   // Hold-to-repeat tracking for D-pad navigation in the notepad
   int heldDir_ = -1;  // 0=Left, 1=Right, 2=Up, 3=Down
   unsigned long dirHoldStartMs_ = 0;
   unsigned long dirLastRepeatMs_ = 0;
+#endif
 
   LayoutMetrics computeLayout() const;
+#ifdef KINDLE_PW1_NATIVE
+  const freeink::ui::KeyboardLayout& currentKeyboardLayout() const;
+  freeink::ui::Rect keyboardRect() const;
+  bool activateTouchKey(int16_t value, bool longPress);
+  void handleBackAction();
+#endif
   std::vector<WrappedLine> buildWrappedLines(int maxWidth, int fontId) const;
   void findCursorLineCol(const std::vector<WrappedLine>& lines, int fontId, int& outLine, int& outPixelX) const;
   size_t bytePosForPixelX(const WrappedLine& line, int fontId, int targetX) const;

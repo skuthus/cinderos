@@ -430,7 +430,7 @@ $(K3_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
+$(K3_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3FinishedBooks.h $(HAL)/Kindle3HiddenBooks.h $(HAL)/KindleKeyboardInput.h $(CP)/src/components/HeaderBackTapTarget.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -454,7 +454,7 @@ $(K3_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/Libr
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
+$(K3_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h $(HAL)/KindleTouch.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
 	$(K3_CXX) $(K3_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -514,7 +514,7 @@ $(DX_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/sr
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
+$(DX_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3FinishedBooks.h $(HAL)/Kindle3HiddenBooks.h $(HAL)/KindleKeyboardInput.h $(CP)/src/components/HeaderBackTapTarget.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -543,7 +543,7 @@ $(DX_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/Libr
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
+$(DX_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h $(HAL)/KindleTouch.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
 	$(K3_CXX) $(DX_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -769,7 +769,7 @@ $(PW1_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/s
 	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(PW1_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3HiddenBooks.h
+$(PW1_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3FinishedBooks.h $(HAL)/Kindle3HiddenBooks.h $(HAL)/KindleKeyboardInput.h $(CP)/src/components/HeaderBackTapTarget.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
@@ -815,7 +815,7 @@ $(PW1_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/Lib
 	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(PW1_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h
+$(PW1_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h $(HAL)/KindleTouch.h
 	@mkdir -p $(dir $@)
 	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
 	$(PW1_CXX) $(PW1_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
