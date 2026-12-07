@@ -14,6 +14,9 @@
 #include "Kindle3NotesExport.h"
 #include "Kindle3PageCache.h"
 #include "KindleDeviceName.h"
+#ifdef KINDLE_PW1_NATIVE
+#include "SdCardFontSystem.h"
+#endif
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -146,8 +149,16 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   }
 
   y += isLarge ? 16 : 10;
-  const char* body2 = connected ? "Safely eject from your computer when finished — Cinder resumes automatically."
-                                : "Press Back to cancel and return to Cinder right away.";
+#ifdef KINDLE_PW1_NATIVE
+  // The Paperwhite has no Back key: a tap cancels (launch.sh runs `--wait-tap` while waiting).
+  const char* waitHint = "Tap the screen to cancel and return to Cinder right away.";
+  const char* waitPill = "WAITING  FOR  USB  ·  TAP  TO  CANCEL";
+#else
+  const char* waitHint = "Press Back to cancel and return to Cinder right away.";
+  const char* waitPill = "WAITING  FOR  USB  ·  PRESS  BACK  TO  CANCEL";
+#endif
+  const char* body2 =
+      connected ? "Safely eject from your computer when finished — Cinder resumes automatically." : waitHint;
   const auto lines2 = renderer.wrappedText(UI_10_FONT_ID, body2, cardInnerW, 3, EpdFontFamily::ITALIC);
   for (const auto& line : lines2) {
     UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui10LH}, UI_10_FONT_ID, y, line.c_str(), true,
@@ -158,8 +169,7 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   // Bottom status pill: crisp outline while waiting, solid black inverted when connected!
   const int pillH = smallLH + (isLarge ? 20 : 14);
   const int pillY = cardY + cardH - pillH - (isLarge ? 34 : 24);
-  const char* pillTxt =
-      connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : "WAITING  FOR  USB  ·  PRESS  BACK  TO  CANCEL";
+  const char* pillTxt = connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : waitPill;
   const std::string truncPill =
       renderer.truncatedText(SMALL_FONT_ID, pillTxt, std::max(40, cardInnerW - 24), EpdFontFamily::BOLD);
   const int finalPillW = renderer.getTextWidth(SMALL_FONT_ID, truncPill.c_str(), EpdFontFamily::BOLD);
@@ -180,8 +190,10 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   renderer.drawLine(leftX, footRuleY, rightX, footRuleY, true);
   const int footTextY = footRuleY + (isLarge ? 16 : 12);
   renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "CinderOS", true, EpdFontFamily::BOLD);
-#ifdef KINDLE_DX_NATIVE
+#if defined(KINDLE_DX_NATIVE)
   const char* model = "Kindle DX Graphite";
+#elif defined(KINDLE_PW1_NATIVE)
+  const char* model = "Kindle Paperwhite";
 #else
   const char* model = "Kindle Keyboard 3";
 #endif
@@ -189,13 +201,34 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   renderer.drawText(SMALL_FONT_ID, rightX - modelW, footTextY, model);
 }
 
+#ifdef KINDLE_PW1_NATIVE
+// Once a UI glyph fails to load, the font returns nothing for every glyph it has not cached yet, so
+// those letters come out blank (seen on the PW1: "w en finis ed"). The activity loop recovers from
+// that before its next render, but these screens are drawn directly, so recover here.
+inline void recoverUiFontIfFailed() {
+  if (sdFontSystem.uiTtfFailed()) sdFontSystem.recoverUiFont(renderer);
+}
+
+// Draw a USB screen; if a glyph failed while drawing it, recover the UI font and draw it again.
+inline void drawUsbScreenReliably(bool connected) {
+  recoverUiFontIfFailed();
+  drawUsbScreenToFramebuffer(connected);
+  if (sdFontSystem.uiTtfFailed()) {
+    recoverUiFontIfFailed();
+    drawUsbScreenToFramebuffer(connected);
+  }
+}
+#else
+inline void drawUsbScreenReliably(bool connected) { drawUsbScreenToFramebuffer(connected); }
+#endif
+
 inline void paintUsbDriveScreen() {
   RenderLock lock;
 
   // 1. Pre-render the "USB Connected" Bitter Editorial screen into /var/tmp (RAM tmpfs)
   //    while /mnt/us and Bitter-TTF are still mounted, so launch.sh can blit it to /dev/fb0
   //    the instant volumd mounts the Kindle on a computer!
-  drawUsbScreenToFramebuffer(/*connected=*/true);
+  drawUsbScreenReliably(/*connected=*/true);
   if (const uint8_t* bwFb = ::display.getFrameBuffer()) {
     std::vector<uint8_t> fb4(kindle3::page_cache::kFb4Bytes);
     kindle3::display::packPlanesToFb4(bwFb, nullptr, nullptr, false, ::display.isInverted(), fb4.data());
@@ -207,7 +240,7 @@ inline void paintUsbDriveScreen() {
   }
 
   // 2. Render and display the initial "Waiting for USB" screen on the e-ink glass.
-  drawUsbScreenToFramebuffer(/*connected=*/false);
+  drawUsbScreenReliably(/*connected=*/false);
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);
   ::display.waitRefreshComplete();
 

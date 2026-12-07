@@ -1,4 +1,6 @@
 #include "NoteEditorActivity.h"
+#include "KindleTouch.h"
+#include <HalGPIO.h>
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
@@ -358,6 +360,8 @@ void NoteEditorActivity::finishCancel() {
 }
 
 void NoteEditorActivity::loop() {
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back). No-op on Kindle Keyboard 3 / DX.
+  kindle3::touch::claimKeyEmulation();
   // 1. Drain physical Kindle QWERTY keyboard events first
   bool changed = false;
   kindle3::keyboard::KeyEvent kev{};

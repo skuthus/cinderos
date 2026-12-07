@@ -21,6 +21,7 @@
 #include "util/DictionaryRegistry.h"
 #include "Kindle3PageCache.h"
 #include "Kindle3TextTone.h"
+#include "KindleEmbeddedBitter.h"
 #include "KindleUiFontSize.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
@@ -147,6 +148,11 @@ struct UiFontSize {
   int fontId;
   uint8_t pointSize;
 };
+// Glyph-load failures of the embedded Bitter UI font this session. After a few, the built-in
+// bitmap fonts take over so a broken face can never cause a recover/reload loop.
+int gEmbeddedUiFailures = 0;
+constexpr int kMaxEmbeddedUiFailures = 3;
+
 constexpr UiFontSize kUiFontSizes[] = {
     {SMALL_FONT_ID, 8},
     {UI_10_FONT_ID, 10},
@@ -260,16 +266,10 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   // Load persisted Kindle 3 UI font size before applying UI faces.
   kindle3::uifont::load();
 
-  // Default Cinder UI typeface: prefer bundled Bitter (SIL OFL Caecilia-like slab-serif)
-  // whenever the user has not selected a custom UI font family.
+  // Default Cinder UI typeface: Bitter. With no custom UI family selected, the empty name
+  // selects the built-in UI font, which is Bitter compiled into the binary (see
+  // restoreBuiltinUiFonts), so the UI never depends on finding font files on the userstore.
   const char* bootUiFont = SETTINGS.uiFontFamilyName;
-  if (!bootUiFont || bootUiFont[0] == '\0') {
-    if (const auto* bitterTtf = registry_.findFamily("Bitter-TTF"); bitterTtf && supportsUiFont(*bitterTtf)) {
-      bootUiFont = "Bitter-TTF";
-    } else if (const auto* bitter = registry_.findFamily("Bitter"); bitter && supportsUiFont(*bitter)) {
-      bootUiFont = "Bitter";
-    }
-  }
 
   // The optional UI faces must fit alongside the saved reader font.
   applyUiFont(renderer, bootUiFont);
@@ -330,6 +330,14 @@ void SdCardFontSystem::handleMissingFamily() const {
 #if CROSSPOINT_VECTOR_FONTS
   if (readerFontUnavailable_) {
     LOG_DBG("SDFS", "SD font scan incomplete; keeping selection: %s", SETTINGS.sdFontFamilyName);
+    return;
+  }
+#endif
+#ifdef KINDLE_PW1_NATIVE
+  // Paperwhite: a scan that finds no families at all ran before the userstore was ready (the
+  // installer always ships fonts in /.fonts), so keep the reader font choice for the next rescan.
+  if (registry_.getFamilyCount() == 0) {
+    LOG_INF("SDFS", "No font families found yet; keeping reader font: %s", SETTINGS.sdFontFamilyName);
     return;
   }
 #endif
@@ -632,6 +640,60 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
 }
 
 void SdCardFontSystem::restoreBuiltinUiFonts(GfxRenderer& renderer) {
+#if CROSSPOINT_VECTOR_FONTS
+  // CinderOS built-in UI font: Bitter from the binary (KindleEmbeddedBitter.cpp). Every path
+  // that asks for the built-ins (Default, UI size changes, storage release, glyph-failure
+  // recovery) therefore stays in Bitter. Resident sources: no files are opened.
+  if (gEmbeddedUiFailures < kMaxEmbeddedUiFailures) {
+    static constexpr size_t kUiGlyphCacheBytes = 64 * 1024;
+    static constexpr uint16_t kUiMaxGlyphs = 512;
+    const auto* faces = kindle3::embedded_bitter::faces();
+    bool ok = true;
+    for (size_t i = 0; i < std::size(uiTtf_) && ok; ++i) {
+      auto font = makeUniqueNoThrow<TtfEpdFont>();
+      if (!font) {
+        ok = false;
+        break;
+      }
+      const uint8_t size = kindle3::uifont::slotPointSize(i);
+      kindle3::text_tone::registerUiFont(font.get());
+      if (i == 0) {
+        for (uint8_t st = 0; st < 4; ++st) font->addResidentSource(st, faces[st].data, faces[st].len);
+        ok = font->load(size, /*twoBit=*/true, kUiGlyphCacheBytes, kUiMaxGlyphs);
+      } else {
+        ok = font->loadVariantOf(*uiTtf_[0], size, /*twoBit=*/true, kUiGlyphCacheBytes, kUiMaxGlyphs);
+      }
+      if (ok) {
+        font->setGlyphLoadFailureFlag(&uiTtfFailed_);
+        ok = font->build(" ") && !uiTtfFailed();
+      }
+      if (!ok) {
+        kindle3::text_tone::unregisterUiFont(font.get());
+        break;
+      }
+      uiTtf_[i] = std::move(font);
+    }
+    if (ok) {
+      for (size_t i = 0; i < std::size(uiTtf_); ++i) {
+        const int id = kUiFontSizes[i].fontId;
+        renderer.removeFont(id);
+        auto font = uiTtf_[i]->family();
+        font.setGlyphFallback(builtinUiFonts_[i]);
+        font.setGlyphLoadFailureFlag(&uiTtfFailed_);
+        renderer.insertFont(id, font);
+        renderer.registerTtfFont(id, uiTtf_[i].get());
+      }
+      return;
+    }
+    LOG_ERR("SDFS", "Embedded Bitter UI font failed to load; using bitmap fonts");
+    for (size_t i = std::size(uiTtf_); i-- > 0;) {
+      kindle3::text_tone::unregisterUiFont(uiTtf_[i].get());
+      uiTtf_[i].reset();
+    }
+    uiTtfFailed_.store(false, std::memory_order_relaxed);
+    gEmbeddedUiFailures = kMaxEmbeddedUiFailures;
+  }
+#endif
   const auto& fontMap = renderer.getFontMap();
   auto pickBuiltinForSize = [&](uint8_t pt, size_t fallbackIdx) -> const EpdFontFamily* {
     if (pt <= 8) return builtinUiFonts_[0];
@@ -1018,7 +1080,8 @@ bool SdCardFontSystem::loadUiTtf(const SdCardFontFamilyInfo& family, GfxRenderer
 
 void SdCardFontSystem::recoverUiFont(GfxRenderer& renderer) {
   if (!uiTtfFailed()) return;
-  LOG_ERR("SDFS", "UI glyph load failed in %s; using built-in fonts", activeUiFontName_);
+  if (activeUiFontName_[0] == '\0') ++gEmbeddedUiFailures;  // the built-in (embedded Bitter) failed
+  LOG_ERR("SDFS", "UI glyph load failed in %s; using built-in fonts", activeUiFontName_[0] ? activeUiFontName_ : "embedded Bitter");
   applyUiFont(renderer, "");
 }
 

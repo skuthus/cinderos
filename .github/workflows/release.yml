@@ -63,6 +63,12 @@ jobs:
           CINDEROS_VERSION: ${{ steps.meta.outputs.version }}
         run: make -j"$(nproc)" kindle3 kindledx
 
+      # Compile check for the Kindle Paperwhite 2012 port (not packaged into release assets yet).
+      - name: Build Kindle Paperwhite (PW1) binary
+        env:
+          CINDEROS_VERSION: ${{ steps.meta.outputs.version }}
+        run: make -j"$(nproc)" pw1
+
       - name: Build Web Installer OTA bundles & SHA-256 manifest
         env:
           CINDEROS_VERSION: ${{ steps.meta.outputs.version }}

@@ -1,4 +1,7 @@
 #include "ShortcutsActivity.h"
+#include "KindleTouch.h"
+#include "components/HeaderBackTapTarget.h"
+#include <HalGPIO.h>
 
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
@@ -79,6 +82,12 @@ void ShortcutsActivity::onExit() {
 }
 
 void ShortcutsActivity::loop() {
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
+  // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+  kindle3::touch::claimKeyEmulation();
+  if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+    kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+  }
   if (swallowInitialRelease_) {
     if (!mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
         !mappedInput.isPressed(MappedInputManager::Button::Power) &&

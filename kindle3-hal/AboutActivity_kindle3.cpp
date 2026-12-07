@@ -1,4 +1,7 @@
 #include "AboutActivity.h"
+#include "KindleTouch.h"
+#include "components/HeaderBackTapTarget.h"
+#include <HalGPIO.h>
 
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
@@ -106,7 +109,10 @@ std::string readCpuSummary() {
     if (std::fscanf(f, "%d", &curKhz) != 1) curKhz = 0;
     std::fclose(f);
   }
-#if defined(KINDLE_VOYAGE_NATIVE)
+#if defined(KINDLE_PW1_NATIVE)
+  const char* soc = "Freescale i.MX50 (Cortex-A8)";
+  const int fallbackMhz = 800;
+#elif defined(KINDLE_VOYAGE_NATIVE)
   const char* soc = "Freescale i.MX6SL (Cortex-A9)";
   const int fallbackMhz = 1000;
 #elif defined(KINDLE_DX_NATIVE)
@@ -198,7 +204,7 @@ struct LicensePageRange {
 };
 
 // Dynamically paginate Acknowledgements & Licenses by exact measured entry height
-// so every page fills cleanly down to the footer rule across K3, DXG, Voyage, and any UI font size.
+// so every page fills cleanly down to the footer rule across K3, DXG, Voyage, PW1, and any UI font size.
 std::vector<LicensePageRange> computeLicensePages(const GfxRenderer& renderer, const Rect& content, int pageHeight) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const bool isLarge = (pageHeight >= 1000);
@@ -256,7 +262,10 @@ void AboutActivity::onEnter() {
 void AboutActivity::collectSystemInfo() {
   info_.deviceName = kindle3::device_name::get();
 
-#if defined(KINDLE_VOYAGE_NATIVE)
+#if defined(KINDLE_PW1_NATIVE)
+  info_.modelName = "Amazon Kindle Paperwhite";
+  info_.displayLine = "758x1024 · 212 PPI";
+#elif defined(KINDLE_VOYAGE_NATIVE)
   info_.modelName = "Amazon Kindle Voyage";
   info_.displayLine = "1072x1448 · 300 PPI";
 #elif defined(KINDLE_DX_NATIVE)
@@ -293,6 +302,12 @@ int AboutActivity::licensePageCount(int pageHeight) const {
 }
 
 void AboutActivity::loop() {
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
+  // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+  kindle3::touch::claimKeyEmulation();
+  if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+    kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+  }
   if (showingLicenses_) {
     const int pages = licensePageCount(renderer.getScreenHeight());
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {

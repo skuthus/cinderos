@@ -1,4 +1,7 @@
 #include "OnboardingActivity.h"
+#include "KindleTouch.h"
+#include "components/HeaderBackTapTarget.h"
+#include <HalGPIO.h>
 
 #include <GfxRenderer.h>
 #include <HalClock.h>
@@ -286,6 +289,12 @@ void OnboardingActivity::finishAndLaunch(bool openGuide) {
 }
 
 void OnboardingActivity::loop() {
+  // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
+  // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+  kindle3::touch::claimKeyEmulation();
+  if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+    kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+  }
   // NOTE: On Kindle 3/DXG, MappedInputManager aliases PageBack/PageForward to Up/Down,
   // so NEVER bind PageBack or PageForward separately from Up/Down here!
   if (step_ == Step::Welcome) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch SleepActivity.cpp at compile time for CinderOS (K3 & DXG) without modifying
+"""Patch SleepActivity.cpp at compile time for CinderOS (K3, DXG & PW1) without modifying
 the upstream crosspoint-reader submodule:
 - Replaces the default CrossPoint logo/moniker lock screen with CinderOS's
   bundled full-bleed vortex artwork (/extensions/crosspoint/sleep/cinder-default-*.bmp),
@@ -33,6 +33,19 @@ replacement = """void SleepActivity::renderDefaultSleepScreen() const {
 #ifdef KINDLE_DX_NATIVE
   if (renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-dxg.bmp")) return;
   if (renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-k3.bmp")) return;
+#elif defined(KINDLE_PW1_NATIVE)
+  // The bundled artwork is full-bleed but not 758x1024: always crop it to fill the Paperwhite
+  // screen (no bars), whatever the book-cover Fit/Crop setting says. The 824x1200 DXG version
+  // is downscaled (sharper) rather than upscaling the 600x800 K3 one.
+  {
+    auto& settings = SETTINGS;
+    const uint8_t savedCoverMode = settings.sleepScreenCoverMode;
+    settings.sleepScreenCoverMode = CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+    const bool drawn = renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-dxg.bmp") ||
+                       renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-k3.bmp");
+    settings.sleepScreenCoverMode = savedCoverMode;
+    if (drawn) return;
+  }
 #else
   if (renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-k3.bmp")) return;
   if (renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-dxg.bmp")) return;

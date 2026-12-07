@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Epub/Page.h>
+#include "KindleTouch.h"
+#include <HalGPIO.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
@@ -45,6 +47,12 @@ class DictionaryPopupActivity final : public Activity {
   }
 
   void loop() override {
+    // Paperwhite touch: swipes page through the definition, a tap closes the card.
+    // No-op on Kindle Keyboard 3 / DX.
+    kindle3::touch::claimKeyEmulation();
+    if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+      kindle3::touch::injectButton(HalGPIO::BTN_BACK);
+    }
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       ActivityResult res;
       res.isCancelled = true;  // Return straight to reading the book

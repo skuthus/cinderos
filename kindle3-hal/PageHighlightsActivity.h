@@ -1,6 +1,9 @@
 #pragma once
 
 #include <ClippingStore.h>
+#include "KindleTouch.h"
+#include "components/HeaderBackTapTarget.h"
+#include <HalGPIO.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <Memory.h>
@@ -52,6 +55,12 @@ class PageHighlightsActivity final : public Activity {
   }
 
   void loop() override {
+    // Paperwhite touch: swipes act as keys (left-edge swipe = Back), a tap acts as Confirm
+    // (or Back on the header arrow). No-op on Kindle Keyboard 3 / DX.
+    kindle3::touch::claimKeyEmulation();
+    if (int tx = 0, ty = 0; kindle3::touch::tapped(mappedInput, tx, ty)) {
+      kindle3::touch::injectButton(HeaderBackTapTarget::contains(tx, ty) ? HalGPIO::BTN_BACK : HalGPIO::BTN_CONFIRM);
+    }
     const int totalRows = static_cast<int>(items_.size()) + 1;  // +1 for "+ New Highlight" or "+ Book Note"
 
     if (deleteConfirm_) {
