@@ -12,11 +12,31 @@ has_cmd() {
   return 1
 }
 
-EXTDIR="$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)"
+EXTDIR="${CINDER_EXTDIR:-$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)}"
 JOB_SRC="$EXTDIR/crosspoint-autostart.conf"
 JOB_DST="/etc/upstart/crosspoint-autostart.conf"
 PRIMER_DST="/etc/upstart/koreader-autostart.conf"
 PRIMER_MARKER="$EXTDIR/.primer_was_enabled"
+
+# Re-execute full uninstall from /var/tmp so no open script fd or cwd holds
+# $EXTDIR/bin busy on FUSE/vfat when rm -rf "$EXTDIR" runs.
+case "$1" in
+  uninstall-full|uninstall-factory)
+    if [ "$(dirname "$0")" != "/var/tmp" ]; then
+      if cp -f "$0" /var/tmp/cinder-autostart-ctl.sh 2>/dev/null && chmod 755 /var/tmp/cinder-autostart-ctl.sh 2>/dev/null; then
+        export CINDER_EXTDIR="$EXTDIR"
+        cd / || true
+        exec /bin/sh /var/tmp/cinder-autostart-ctl.sh "$@"
+      fi
+    elif [ -z "${CINDER_EXTDIR:-}" ]; then
+      echo "CinderOS: CINDER_EXTDIR missing in /var/tmp re-exec" >&2
+      exit 1
+    fi
+    if [ "$0" = "/var/tmp/cinder-autostart-ctl.sh" ]; then
+      trap 'rm -f /var/tmp/cinder-autostart-ctl.sh 2>/dev/null || true' EXIT
+    fi
+    ;;
+esac
 
 say() {
   if [ -x /mnt/us/koreader/fbink ]; then
@@ -94,13 +114,24 @@ case "$1" in
   uninstall|uninstall-full|uninstall-factory)
     rm -f "$EXTDIR/native_boot" "$EXTDIR/native_boot_trial" /mnt/us/DONT_START_FRAMEWORK
     if rootfs_rw; then
-      rm -f "$JOB_DST"
+      rm -f "$JOB_DST" || true
       sync
       rootfs_ro
     fi
+    if [ -e "$JOB_DST" ] || [ -L "$JOB_DST" ]; then
+      say "CinderOS: failed to remove $JOB_DST"
+      exit 1
+    fi
     rm -rf /var/local/cinderos 2>/dev/null || true
     if [ "$1" != "uninstall" ]; then
+      case "$EXTDIR" in
+        ""|/|/var|/mnt|/mnt/us|/etc|/etc/*|/usr|/usr/*|/bin|/sbin)
+          say "CinderOS: refusing unsafe EXTDIR '$EXTDIR'"
+          exit 1
+          ;;
+      esac
       # Leave the running launcher's /var/tmp copies alone; only the userstore folder goes.
+      cd / || true
       rm -rf "$EXTDIR"
     fi
     sync

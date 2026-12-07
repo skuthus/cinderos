@@ -14,16 +14,41 @@ cinder_log() {
   fi
 }
 
+cinder_progress() {
+  if type update_progressbar >/dev/null 2>&1; then
+    update_progressbar "$1" >/dev/null 2>&1 || true
+  fi
+}
+
 cinder_uninstall_pw1() {
+  _cinder_job="/etc/upstart/crosspoint-autostart.conf"
+
+  cinder_progress 10
+  cinder_log "Restoring stock Kindle boot"
+
   killall crosspoint-pw1 >/dev/null 2>&1 || true
-  mount -o rw,remount / >/dev/null 2>&1 || true
-  rm -f /etc/upstart/crosspoint-autostart.conf
-  sync
-  mount -o ro,remount / >/dev/null 2>&1 || true
-  rm -rf /var/local/cinderos 2>/dev/null || true
   rm -f /mnt/us/extensions/crosspoint/native_boot /mnt/us/extensions/crosspoint/native_boot_trial 2>/dev/null || true
   # Never leave the stock UI switched off (CinderOS's fast boot sets this flag during each boot).
   rm -f /mnt/us/DONT_START_FRAMEWORK 2>/dev/null || true
+
+  cinder_progress 30
+  if [ -e "${_cinder_job}" ] || [ -L "${_cinder_job}" ]; then
+    if ! { [ -x /usr/sbin/mntroot ] && /usr/sbin/mntroot rw >/dev/null 2>&1; }; then
+      mount -o rw,remount / >/dev/null 2>&1 || true
+    fi
+    rm -f "${_cinder_job}" 2>/dev/null || true
+    sync
+    if ! { [ -x /usr/sbin/mntroot ] && /usr/sbin/mntroot ro >/dev/null 2>&1; }; then
+      mount -o ro,remount / >/dev/null 2>&1 || true
+    fi
+    if [ -e "${_cinder_job}" ] || [ -L "${_cinder_job}" ]; then
+      cinder_log "ERROR: could not remove /etc/upstart/crosspoint-autostart.conf"
+      return 1
+    fi
+  fi
+
+  cinder_progress 65
+  rm -rf /var/local/cinderos 2>/dev/null || true
   if [ "${_cinder_remove_ext:-0}" = "1" ]; then
     rm -rf /mnt/us/extensions/crosspoint
     cinder_log "Removed CinderOS (books kept)"
@@ -31,6 +56,7 @@ cinder_uninstall_pw1() {
     cinder_log "Restored stock boot (CinderOS files kept)"
   fi
   sync
+  cinder_progress 100
   return 0
 }
 

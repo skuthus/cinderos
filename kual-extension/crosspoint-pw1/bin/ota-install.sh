@@ -18,7 +18,7 @@
 
 cinder_log() {
   echo "[CinderOS-OTA] $1"
-  echo "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo boot) $1" >> /mnt/us/cinderos-ota.log 2>/dev/null || true
+  echo "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo boot) $1" >> "${_cinder_log_file:-/mnt/us/cinderos-ota.log}" 2>/dev/null || true
   if [ -x /usr/sbin/eips ]; then
     /usr/sbin/eips 1 36 "                                                " 2>/dev/null || true
     /usr/sbin/eips 1 36 "CinderOS: $1" 2>/dev/null || true
@@ -29,6 +29,101 @@ cinder_progress() {
   if type update_progressbar >/dev/null 2>&1; then
     update_progressbar "$1" >/dev/null 2>&1 || true
   fi
+}
+
+# Pure POSIX /bin/sh MD5 verification (PW1 BusyBox md5sum lacks -c).
+cinder_verify_md5() {
+  _cinder_v_file="$1"
+  _cinder_v_bin="$2"
+  _cinder_v_root="${3:-/mnt/us}"
+  _cinder_checked=0
+  _cinder_failed=0
+  _cinder_fail_first=""
+
+  if [ ! -r "${_cinder_v_file}" ]; then
+    cinder_log "ERROR: unreadable payload checksum manifest"
+    return 1
+  fi
+
+  while IFS= read -r _cinder_line || [ -n "${_cinder_line}" ]; do
+    [ -n "${_cinder_line}" ] || continue
+    _cinder_checked=$((_cinder_checked + 1))
+
+    _cinder_exp="${_cinder_line%% *}"
+    _cinder_valid_exp=0
+    case "${_cinder_exp}" in
+      ''|*[!0-9a-fA-F]*) ;;
+      *)
+        if [ "${#_cinder_exp}" -eq 32 ]; then
+          _cinder_valid_exp=1
+        fi
+        ;;
+    esac
+
+    _cinder_rel="${_cinder_line}"
+    if [ "${_cinder_valid_exp}" -eq 1 ]; then
+      case "${_cinder_line}" in
+        "${_cinder_exp}  "*)
+          _cinder_rel="${_cinder_line#*  }"
+          _cinder_rel="${_cinder_rel#[*]}"
+          ;;
+        "${_cinder_exp} "[*]*)
+          _cinder_rel="${_cinder_line#* [*]}"
+          ;;
+      esac
+    fi
+
+    if [ "${_cinder_valid_exp}" -ne 1 ] || [ "${_cinder_rel}" = "${_cinder_line}" ] || [ -z "${_cinder_rel}" ]; then
+      if [ "${_cinder_failed}" -lt 10 ]; then
+        cinder_log "md5: INVALID ${_cinder_line}"
+      fi
+      [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="invalid entry"
+      _cinder_failed=$((_cinder_failed + 1))
+      continue
+    fi
+
+    case "${_cinder_rel}" in
+      /*|*..*)
+        if [ "${_cinder_failed}" -lt 10 ]; then
+          cinder_log "md5: INVALID PATH ${_cinder_rel}"
+        fi
+        [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="invalid path: ${_cinder_rel}"
+        _cinder_failed=$((_cinder_failed + 1))
+        continue
+        ;;
+    esac
+
+    if [ ! -f "${_cinder_v_root}/${_cinder_rel}" ]; then
+      if [ "${_cinder_failed}" -lt 10 ]; then
+        cinder_log "md5: MISSING ${_cinder_rel}"
+      fi
+      [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="MISSING ${_cinder_rel}"
+      _cinder_failed=$((_cinder_failed + 1))
+      continue
+    fi
+
+    _cinder_out="$("${_cinder_v_bin}" "${_cinder_v_root}/${_cinder_rel}" 2>/dev/null || true)"
+    _cinder_act="${_cinder_out%% *}"
+    if [ "${_cinder_act}" != "${_cinder_exp}" ]; then
+      if [ "${_cinder_failed}" -lt 10 ]; then
+        cinder_log "md5: MISMATCH ${_cinder_rel}"
+      fi
+      [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="MISMATCH ${_cinder_rel}"
+      _cinder_failed=$((_cinder_failed + 1))
+    fi
+  done < "${_cinder_v_file}"
+
+  if [ "${_cinder_checked}" -eq 0 ]; then
+    cinder_log "ERROR: payload checksum manifest is empty"
+    return 1
+  fi
+  if [ "${_cinder_failed}" -gt 0 ]; then
+    cinder_log "ERROR: payload checksum failed (${_cinder_failed}/${_cinder_checked}; first: ${_cinder_fail_first})"
+    return 1
+  fi
+
+  cinder_log "Verified ${_cinder_checked} payload files"
+  return 0
 }
 
 cinder_install_pw1() {
@@ -106,25 +201,9 @@ cinder_install_pw1() {
     cinder_log "ERROR: md5sum missing; cannot verify payload"
     return 1
   fi
-  _cinder_md5_out="/tmp/cinder-md5.out"
-  rm -f "${_cinder_md5_out}" 2>/dev/null || true
-  if ! (cd /mnt/us && "${_cinder_md5_bin}" -c "${_cinder_md5_file}") >"${_cinder_md5_out}" 2>&1; then
-    _cinder_fail_first=""
-    _cinder_fail_count=0
-    while IFS= read -r _cinder_line || [ -n "${_cinder_line}" ]; do
-      case "${_cinder_line}" in
-        ""|*": OK") continue ;;
-      esac
-      cinder_log "md5: ${_cinder_line}"
-      [ -z "${_cinder_fail_first}" ] && _cinder_fail_first="${_cinder_line}"
-      _cinder_fail_count=$((_cinder_fail_count + 1))
-      [ "${_cinder_fail_count}" -ge 10 ] && break
-    done < "${_cinder_md5_out}"
-    rm -f "${_cinder_md5_out}" 2>/dev/null || true
-    cinder_log "ERROR: payload checksum mismatch${_cinder_fail_first:+ (${_cinder_fail_first})}"
+  if ! cinder_verify_md5 "${_cinder_md5_file}" "${_cinder_md5_bin}" "/mnt/us"; then
     return 1
   fi
-  rm -f "${_cinder_md5_out}" 2>/dev/null || true
 
   chmod 755 "${_cinder_ext}/bin/"*.sh "${_cinder_ext}/bin/crosspoint-pw1" 2>/dev/null || true
   if [ -f "${_cinder_ext}/books/Welcome to CinderOS.epub" ] && [ ! -f "/mnt/us/documents/Welcome to CinderOS.epub" ]; then

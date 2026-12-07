@@ -568,7 +568,7 @@ start_log_flusher() {
       # Only write to the userstore when the log actually changed (it is quiet while reading).
       _sz="$(wc -c < "$TMPLOG" 2>/dev/null || echo 0)"
       [ "$_sz" = "$_copied" ] && continue
-      if [ ! -f "$NOFLUSH_FLAG" ] && grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
+      if [ ! -f "$NOFLUSH_FLAG" ] && grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR/bin" ]; then
         cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null && _copied="$_sz"
       fi
     done
@@ -590,6 +590,14 @@ append_kernel_log() {
   fi
 }
 
+# Copy $TMPLOG -> $LOGFILE only when $EXTDIR/bin still exists so Full Uninstall never
+# recreates crosspoint-pw1.log inside a removed extension directory.
+flush_log_to_extdir() {
+  [ -f "$TMPLOG" ] && [ -d "$EXTDIR/bin" ] || return 1
+  cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+  return 0
+}
+
 # Set right before reboot/poweroff: cleanup (which shutdown's SIGTERM also triggers) must then only
 # release volumd, never restart Amazon services or the stock UI in the middle of shutting down.
 SHUTTING_DOWN=0
@@ -609,10 +617,7 @@ cleanup() {
   case "${RC:-0}" in 0|42|43|44|45|46) ;; *) append_kernel_log ;; esac
 
   # Flush /var/tmp debug log back to /mnt/us BEFORE resuming volumd / GUI
-  if [ -f "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
-    cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
-    sync
-  fi
+  flush_log_to_extdir && sync
 
   cd / || true
   resume_volumd
@@ -747,7 +752,7 @@ STATE_DIR=/var/local/cinderos
     sync
     if [ -f "$STATE_DIR/trial-pending" ]; then
       while kill -0 "$LAUNCHER_PID" 2>/dev/null; do
-        if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
+        if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR/bin" ]; then
           if [ -e "$EXTDIR/disable_autostart" ] || touch "$EXTDIR/native_boot" 2>/dev/null; then
             rm -f "$STATE_DIR/trial-pending" 2>/dev/null || true
             sync
@@ -797,7 +802,7 @@ usb_lent() {
 do_usb_drive_mode() {
   stop_log_flusher
   [ "$DEBUG" -eq 1 ] && mem_snapshot
-  cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+  flush_log_to_extdir || true
   sync
   cd / || true
   logmsg "USB: drive mode (screen painted=$([ -f "$USB_PAINTED_FLAG" ] && echo y || echo n))"
@@ -922,7 +927,7 @@ shutdown_kindle() {
   stop_keepawake
   SHUTTING_DOWN=1
   resume_volumd
-  [ -d "$EXTDIR" ] && cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+  flush_log_to_extdir || true
   sync
   cd / || true
   if [ "$1" -eq 45 ]; then
@@ -971,7 +976,7 @@ while true; do
   logmsg "crosspoint exited with rc=$RC"
 
   if [ "$RC" -eq 42 ]; then
-    [ -d "$EXTDIR" ] && cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+    flush_log_to_extdir || true
     do_hardware_sleep
     continue
   fi
@@ -984,7 +989,7 @@ while true; do
       if [ "$NATIVE_BOOT" -eq 1 ]; then
         logmsg "USB: launch.sh was updated; restarting the launcher"
         stop_log_flusher
-        cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
+        flush_log_to_extdir || true
         rm -f "$PIDFILE"
         trap - EXIT INT TERM
         if [ "$DEBUG" -eq 1 ]; then
