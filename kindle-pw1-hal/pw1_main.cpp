@@ -420,7 +420,7 @@ void buildScreenshotFilename(const ScreenshotInfo &info, char *buf, size_t bufSi
 // them to powerd, but CinderOS stops that GUI, so powerd never fires goingToScreenSaver. Watch the
 // kernel message in syslog instead. The firmware rotates /var/log/messages (cron jobs missed during
 // suspend run right after wake), so detect a replaced or truncated file and reopen it, draining the
-// old one first. Presses in the first 4 s are ignored: the press that woke the Kindle is logged
+// old one first. Presses in the first 1.5 s are ignored: the press that woke the Kindle is logged
 // around the time CinderOS relaunches.
 class PowerButtonLogWatcher {
  public:
@@ -428,7 +428,7 @@ class PowerButtonLogWatcher {
   bool poll() {
     const unsigned long now = millis();
     if (startMs_ == 0) startMs_ = now ? now : 1;
-    if (now - lastPollMs_ < 200) return false;
+    if (now - lastPollMs_ < 100) return false;
     lastPollMs_ = now;
 
     bool pressed = false;
@@ -451,8 +451,8 @@ class PowerButtonLogWatcher {
       if (open(false)) pressed = drain() || pressed;
     }
 
-    if (pressed && now - startMs_ < 4000) {
-      std::fprintf(stderr, "[PW1-POWER] ignoring Power press within 4 s of launch/wake\n");
+    if (pressed && now - startMs_ < 1500) {
+      std::fprintf(stderr, "[PW1-POWER] ignoring Power press within 1.5 s of launch/wake\n");
       return false;
     }
     return pressed;
@@ -658,10 +658,11 @@ int main(int argc, char **argv) {
     if (display.shouldQuit()) break;
     // Use 1 ms poll cadence while background page pre-rendering or chapter builds are
     // running (so N+1/N+2 cache fills immediately between turns), 12 ms shortly after
-    // input, and 1000 ms when idle (waking in <0.1 ms on any button interrupt via poll()).
+    // input, and 250 ms when idle (waking in <0.1 ms on any button interrupt via poll()
+    // and catching Power-button PWRON1 log lines within ~0.25 s).
     const bool bgPending = kindle3::input::isBackgroundWorkPending();
     const bool recentlyActive = (now - lastActiveMs) < 600;
-    const int pollMs = bgPending ? 1 : (recentlyActive ? 12 : 1000);
+    const int pollMs = bgPending ? 1 : (recentlyActive ? 12 : 250);
     kindle3::input::waitForEvents(pollMs);
   }
 

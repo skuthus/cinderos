@@ -43,6 +43,9 @@ LOGFILE="$EXTDIR/crosspoint-pw1.log"
 PIDFILE="/var/tmp/crosspoint-pw1.pid"
 LWE_PIDFILE="/var/tmp/crosspoint-pw1-lwe.pid"
 USB_LWE_PIDFILE="/var/tmp/crosspoint-pw1-usb-lwe.pid"
+FLUSH_SLEEP_PIDFILE="/var/tmp/crosspoint-pw1-flush-sleep.pid"
+NOFLUSH_FLAG="/var/tmp/crosspoint-pw1-noflush"
+KEEPAWAKE_SLEEP_PIDFILE="/var/tmp/crosspoint-pw1-ka-sleep.pid"
 
 # Processes belonging to Amazon's Kindle GUI that are frozen in RAM (0% CPU, 0 fb writes)
 # during CrossPoint sessions so switching to Kindle Reader takes ~2s instead of ~50s.
@@ -94,18 +97,62 @@ if [ "$NATIVE_BOOT" -eq 0 ]; then
   fi
 fi
 
+# Return "<size>:<mtime>" for $1 using stat -c (empty if BusyBox stat lacks -c).
+file_sig() {
+  _fs_out="$(stat -c '%s:%Y' "$1" 2>/dev/null || true)"
+  case "$_fs_out" in
+    ''|*[!0-9:]*|*:*:*) ;;
+    [0-9]*:[0-9]*) echo "$_fs_out" ;;
+  esac
+}
+
+write_stage_stamp() {
+  _ws_sig="$(file_sig "$BIN")"
+  if [ -n "$_ws_sig" ] && [ -f "$RUNBIN" ]; then
+    _ws_sz="$(wc -c < "$RUNBIN" 2>/dev/null || echo 0)"
+    case "$_ws_sz" in ''|*[!0-9]*) _ws_sz=0 ;; esac
+    if ! echo "${_ws_sig} ${_ws_sz}" > "${RUNBIN}.stamp" 2>/dev/null; then
+      rm -f "${RUNBIN}.stamp" 2>/dev/null || true
+    fi
+  else
+    rm -f "${RUNBIN}.stamp" 2>/dev/null || true
+  fi
+}
+
+stage_finish_unchanged() {
+  [ -x "$RUNBIN" ] || chmod 755 "$RUNBIN" || return 1
+  if [ "$RUNBIN" = "$VARLOCAL_BIN" ]; then
+    rm -f "$TMP_BIN" "${TMP_BIN}.stamp" 2>/dev/null || true
+  fi
+  rm -f "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" 2>/dev/null || true
+  return 0
+}
+
+STAGE_UPDATED=0
+
 # Stage binary off /mnt/us (so USB Drive Mode can unmount the userstore), preferring /var/local
 # without leaving half-written .tmp files or hitting ENOSPC when upgrading an existing binary.
 stage_binary() {
+  STAGE_UPDATED=0
   [ -f "$BIN" ] || return 1
 
-  # Fast path: already staged and identical (spares flash writes).
-  if [ -n "$RUNBIN" ] && [ -f "$RUNBIN" ] && has_cmd cmp && cmp -s "$BIN" "$RUNBIN"; then
-    [ -x "$RUNBIN" ] || chmod 755 "$RUNBIN" || return 1
-    if [ "$RUNBIN" = "$VARLOCAL_BIN" ] && [ -e "$TMP_BIN" ]; then
-      rm -f "$TMP_BIN" 2>/dev/null || true
+  _cur_sig="$(file_sig "$BIN")"
+
+  # Fast path 1 (<5 ms, zero full-file FUSE read): stamp matches BIN sig + RUNBIN size.
+  if [ -n "$RUNBIN" ] && [ -f "$RUNBIN" ] && [ -f "${RUNBIN}.stamp" ] && [ -n "$_cur_sig" ]; then
+    _cur_run_sz="$(wc -c < "$RUNBIN" 2>/dev/null || echo 0)"
+    case "$_cur_run_sz" in ''|*[!0-9]*) _cur_run_sz=0 ;; esac
+    _stamp="$(cat "${RUNBIN}.stamp" 2>/dev/null || true)"
+    if [ "${_cur_sig} ${_cur_run_sz}" = "$_stamp" ]; then
+      stage_finish_unchanged
+      return $?
     fi
-    rm -f "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" 2>/dev/null || true
+  fi
+
+  # Fast path 2 (fallback when stamp is absent or stat -c unsupported): byte-compare.
+  if [ -n "$RUNBIN" ] && [ -f "$RUNBIN" ] && has_cmd cmp && cmp -s "$BIN" "$RUNBIN"; then
+    stage_finish_unchanged || return 1
+    write_stage_stamp
     return 0
   fi
 
@@ -117,8 +164,9 @@ stage_binary() {
   _need_kb=$(( _bin_bytes / 1024 + 4096 ))
 
   _vl_ok=0
-  if mkdir -p /var/local/cinderos 2>/dev/null; then
-    _vl_free="$(df -k /var/local 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
+  _vl_dir="${VARLOCAL_BIN%/*}"
+  if mkdir -p "$_vl_dir" 2>/dev/null; then
+    _vl_free="$(df -k "$_vl_dir" 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
     case "$_vl_free" in ''|*[!0-9]*) _vl_free=0 ;; esac
 
     if [ "$_vl_free" -gt "$_need_kb" ]; then
@@ -129,7 +177,7 @@ stage_binary() {
       _old_kb=$(( _old_bytes / 1024 ))
       if [ "$(( _vl_free + _old_kb ))" -gt "$_need_kb" ]; then
         logmsg "staging: removing old $VARLOCAL_BIN (${_old_kb} KB) before upgrade (free=${_vl_free} KB, need=${_need_kb} KB)"
-        rm -f "$VARLOCAL_BIN" 2>/dev/null || true
+        rm -f "$VARLOCAL_BIN" "${VARLOCAL_BIN}.stamp" 2>/dev/null || true
         _vl_ok=1
       fi
     fi
@@ -139,7 +187,9 @@ stage_binary() {
          && chmod 755 "${VARLOCAL_BIN}.tmp" 2>/dev/null \
          && mv -f "${VARLOCAL_BIN}.tmp" "$VARLOCAL_BIN" 2>/dev/null; then
         RUNBIN="$VARLOCAL_BIN"
-        rm -f "$TMP_BIN" 2>/dev/null || true
+        STAGE_UPDATED=1
+        rm -f "$TMP_BIN" "${TMP_BIN}.stamp" 2>/dev/null || true
+        write_stage_stamp
         return 0
       fi
       rm -f "${VARLOCAL_BIN}.tmp" 2>/dev/null || true
@@ -149,12 +199,14 @@ stage_binary() {
     fi
   fi
 
-  rm -f "$TMP_BIN" "${TMP_BIN}.tmp" 2>/dev/null || true
+  rm -f "$TMP_BIN" "${TMP_BIN}.tmp" "${TMP_BIN}.stamp" 2>/dev/null || true
   if cp -f "$BIN" "${TMP_BIN}.tmp" 2>/dev/null \
      && chmod 755 "${TMP_BIN}.tmp" 2>/dev/null \
      && mv -f "${TMP_BIN}.tmp" "$TMP_BIN" 2>/dev/null; then
     RUNBIN="$TMP_BIN"
-    rm -f "$VARLOCAL_BIN" 2>/dev/null || true
+    STAGE_UPDATED=1
+    rm -f "$VARLOCAL_BIN" "${VARLOCAL_BIN}.stamp" 2>/dev/null || true
+    write_stage_stamp
     return 0
   fi
   rm -f "${TMP_BIN}.tmp" 2>/dev/null || true
@@ -370,6 +422,23 @@ app_pid() {
   fi
 }
 
+# Stop a watcher/flusher subshell FIRST (preventing respawns), then kill its tracked child.
+stop_child_with_pidfile() {
+  _sc_parent="$1"
+  _sc_pidfile="$2"
+  if [ -n "$_sc_parent" ]; then
+    kill "$_sc_parent" 2>/dev/null || true
+  fi
+  if [ -f "$_sc_pidfile" ]; then
+    _sc_child="$(cat "$_sc_pidfile" 2>/dev/null || true)"
+    [ -n "$_sc_child" ] && kill "$_sc_child" 2>/dev/null || true
+  fi
+  if [ -n "$_sc_parent" ]; then
+    wait "$_sc_parent" 2>/dev/null || true
+  fi
+  rm -f "$_sc_pidfile"
+}
+
 # powerd-initiated sleep: if powerd fires goingToScreenSaver, ask CinderOS to draw its sleep screen
 # and exit 42 (SIGUSR1). The Power button itself never reaches powerd while the stock GUI is stopped;
 # CinderOS watches the kernel's PWRON1 message for it (pw1_main.cpp, PowerButtonLogWatcher).
@@ -382,6 +451,7 @@ start_sleep_watcher() {
     return
   fi
   (
+    cd / || true
     while kill -0 "$_target_pid" 2>/dev/null; do
       if ! pidof powerd >/dev/null 2>&1; then
         sleep 1
@@ -417,7 +487,9 @@ start_sleep_watcher() {
 KEEPAWAKE_PID=""
 start_keepawake() {
   has_cmd lipc-set-prop || return
+  rm -f "$KEEPAWAKE_SLEEP_PIDFILE"
   (
+    cd / || true
     _first=1
     while kill -0 "$1" 2>/dev/null; do
       lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 >/dev/null 2>&1
@@ -426,18 +498,19 @@ start_keepawake() {
         logmsg "keep-awake: touchScreenSaverTimeout rc=$_rc, powerd state=$(lipc-get-prop -s com.lab126.powerd state 2>/dev/null), preventScreenSaver=$(lipc-get-prop -i com.lab126.powerd preventScreenSaver 2>/dev/null)"
         _first=0
       fi
-      sleep 60
+      sleep 60 &
+      _kasp=$!
+      echo "$_kasp" > "$KEEPAWAKE_SLEEP_PIDFILE"
+      wait "$_kasp" 2>/dev/null || exit 0
+      rm -f "$KEEPAWAKE_SLEEP_PIDFILE"
     done
   ) </dev/null >/dev/null 2>&1 &
   KEEPAWAKE_PID=$!
 }
 
 stop_keepawake() {
-  if [ -n "$KEEPAWAKE_PID" ]; then
-    kill "$KEEPAWAKE_PID" 2>/dev/null || true
-    wait "$KEEPAWAKE_PID" 2>/dev/null || true
-    KEEPAWAKE_PID=""
-  fi
+  stop_child_with_pidfile "$KEEPAWAKE_PID" "$KEEPAWAKE_SLEEP_PIDFILE"
+  KEEPAWAKE_PID=""
 }
 
 # Auto USB Drive Mode: PW1's USB gadget has no sysfs "connected" node, so listen for the HAL's
@@ -450,6 +523,7 @@ start_usb_watcher() {
   [ -e "$EXTDIR/disable_auto_usb" ] && return
   if has_cmd lipc-wait-event; then
     (
+      cd / || true
       lipc-wait-event -s 0 com.lab126.hal usbPlugIn </dev/null >/dev/null 2>&1 &
       _lwepid=$!
       echo "$_lwepid" > "$USB_LWE_PIDFILE"
@@ -466,43 +540,35 @@ start_usb_watcher() {
 }
 
 stop_usb_watcher() {
-  if [ -f "$USB_LWE_PIDFILE" ]; then
-    _lwepid="$(cat "$USB_LWE_PIDFILE" 2>/dev/null || true)"
-    [ -n "$_lwepid" ] && kill "$_lwepid" 2>/dev/null || true
-    rm -f "$USB_LWE_PIDFILE"
-  fi
-  if [ -n "$USB_WATCHER_PID" ]; then
-    kill "$USB_WATCHER_PID" 2>/dev/null || true
-    wait "$USB_WATCHER_PID" 2>/dev/null || true
-    USB_WATCHER_PID=""
-  fi
+  stop_child_with_pidfile "$USB_WATCHER_PID" "$USB_LWE_PIDFILE"
+  USB_WATCHER_PID=""
 }
 
 stop_sleep_watcher() {
-  if [ -f "$LWE_PIDFILE" ]; then
-    _lwepid="$(cat "$LWE_PIDFILE" 2>/dev/null || true)"
-    [ -n "$_lwepid" ] && kill "$_lwepid" 2>/dev/null || true
-    rm -f "$LWE_PIDFILE"
-  fi
-  if [ -n "$WATCHER_PID" ]; then
-    kill "$WATCHER_PID" 2>/dev/null || true
-    wait "$WATCHER_PID" 2>/dev/null || true
-    WATCHER_PID=""
-  fi
+  stop_child_with_pidfile "$WATCHER_PID" "$LWE_PIDFILE"
+  WATCHER_PID=""
 }
 
 # Copy the RAM log to the userstore every 15 s while CinderOS runs, so an exit that skips
 # cleanup (launcher killed, device reset, /mnt/us already lent to USB) still leaves a recent log.
 FLUSH_PID=""
 start_log_flusher() {
+  rm -f "$NOFLUSH_FLAG" "$FLUSH_SLEEP_PIDFILE"
   (
+    cd / || true
     _copied=""
     while kill -0 "$LAUNCHER_PID" 2>/dev/null; do
-      sleep 15
+      [ -f "$NOFLUSH_FLAG" ] && exit 0
+      sleep 15 &
+      _sp=$!
+      echo "$_sp" > "$FLUSH_SLEEP_PIDFILE"
+      wait "$_sp" 2>/dev/null || exit 0
+      rm -f "$FLUSH_SLEEP_PIDFILE"
+      [ -f "$NOFLUSH_FLAG" ] && exit 0
       # Only write to the userstore when the log actually changed (it is quiet while reading).
       _sz="$(wc -c < "$TMPLOG" 2>/dev/null || echo 0)"
       [ "$_sz" = "$_copied" ] && continue
-      if grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
+      if [ ! -f "$NOFLUSH_FLAG" ] && grep -q " /mnt/us " /proc/mounts 2>/dev/null && [ -d "$EXTDIR" ]; then
         cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null && _copied="$_sz"
       fi
     done
@@ -511,11 +577,9 @@ start_log_flusher() {
 }
 
 stop_log_flusher() {
-  if [ -n "$FLUSH_PID" ]; then
-    kill "$FLUSH_PID" 2>/dev/null || true
-    wait "$FLUSH_PID" 2>/dev/null || true
-    FLUSH_PID=""
-  fi
+  touch "$NOFLUSH_FLAG" 2>/dev/null || true
+  stop_child_with_pidfile "$FLUSH_PID" "$FLUSH_SLEEP_PIDFILE"
+  FLUSH_PID=""
 }
 
 # Kernel messages explain exits the app can't log itself (OOM killer, kernel oops).
@@ -553,14 +617,14 @@ cleanup() {
   cd / || true
   resume_volumd
   if [ "$SHUTTING_DOWN" -eq 1 ]; then
-    rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" 2>/dev/null || true
+    rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" "$FLUSH_SLEEP_PIDFILE" "$KEEPAWAKE_SLEEP_PIDFILE" "$NOFLUSH_FLAG" 2>/dev/null || true
     return
   fi
   restore_services
   resume_kindle_gui
 
-  case "$RUNBIN" in /var/tmp/*) rm -f "$RUNBIN" 2>/dev/null || true ;; esac
-  rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
+  case "$RUNBIN" in /var/tmp/*) rm -f "$RUNBIN" "${RUNBIN}.stamp" 2>/dev/null || true ;; esac
+  rm -f "$PIDFILE" "$APP_PIDFILE" "$LWE_PIDFILE" "$USB_LWE_PIDFILE" "$FLUSH_SLEEP_PIDFILE" "$KEEPAWAKE_SLEEP_PIDFILE" "$NOFLUSH_FLAG" "${VARLOCAL_BIN}.tmp" "${TMP_BIN}.tmp" /var/tmp/crosspoint-pw1-launch.sh 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
@@ -597,7 +661,7 @@ do_hardware_sleep() {
   [ -w /sys/devices/system/fl_tps6116x/fl_tps6116x0/fl_intensity ] && echo 0 > /sys/devices/system/fl_tps6116x/fl_tps6116x0/fl_intensity 2>/dev/null || true
 
   # Wait briefly for the final e-ink sleep-screen waveform + button release to settle
-  usleep 150000 2>/dev/null || true
+  usleep 250000 2>/dev/null || true
 
   USE_DIRECT_MEM=1
   if has_cmd lipc-get-prop && has_cmd lipc-wait-event && pidof powerd >/dev/null 2>&1; then
@@ -646,7 +710,13 @@ do_hardware_sleep() {
     SLEEP_BY_COVER="${SLEEP_BY_COVER:-0}"
     logmsg "entering immediate /sys/power/state mem suspend (hall_detect=$SLEEP_BY_COVER${HALL_DETECT:+, node=$HALL_DETECT})"
     while true; do
-      echo mem > /sys/power/state 2>/dev/null || { sleep 2; break; }
+      echo mem > /sys/power/state 2>/dev/null
+      _mrc=$?
+      if [ "$_mrc" -ne 0 ]; then
+        logmsg "suspend failed: echo mem > /sys/power/state rc=$_mrc"
+        sleep 2
+        break
+      fi
       # If we slept with the magnetic cover closed and woke due to a background
       # RTC/charger IRQ while the cover is STILL closed, stay asleep.
       if [ "$SLEEP_BY_COVER" = "1" ] && [ -n "$HALL_DETECT" ]; then
@@ -726,7 +796,7 @@ usb_lent() {
 
 do_usb_drive_mode() {
   stop_log_flusher
-  mem_snapshot
+  [ "$DEBUG" -eq 1 ] && mem_snapshot
   cp -f "$TMPLOG" "$LOGFILE" 2>/dev/null || true
   sync
   cd / || true
@@ -803,16 +873,12 @@ do_usb_drive_mode() {
   rm -f "$USB_CONNECTED_FB4" "$USB_PAINTED_FLAG"
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
   # Pick up a CinderOS build copied over USB.
-  if [ -f "$BIN" ]; then
-    _usb_bin_changed=0
-    if [ ! -f "$RUNBIN" ] || ! has_cmd cmp || ! cmp -s "$BIN" "$RUNBIN"; then
-      _usb_bin_changed=1
-    fi
-    if stage_binary; then
-      [ "$_usb_bin_changed" -eq 1 ] && logmsg "USB: updated CinderOS binary from the userstore (running from $RUNBIN)"
-    else
-      logmsg "USB: failed to update CinderOS binary"
-    fi
+  if ! stage_binary; then
+    logmsg "USB: failed to update CinderOS binary"
+    exit 1
+  fi
+  if [ "$STAGE_UPDATED" -eq 1 ]; then
+    logmsg "USB: updated CinderOS binary from the userstore (running from $RUNBIN)"
   fi
   start_log_flusher
   logmsg "USB: relaunching CinderOS"
