@@ -125,6 +125,9 @@ bool sleepRequested = false;
 bool usbHandoffRequested = false;
 
 bool lastUsbCharging = false;
+bool lastUsbDataCable = false;
+bool usbDataCableInitialized = false;
+bool disableAutoUsb = false;
 bool usbStateChanged = false;
 unsigned long lastUsbPollMs = 0;
 
@@ -314,6 +317,9 @@ void openEvdevDevices() {
   if (const char *pa = std::getenv("CROSSPOINT_PW5_POWER_ACTION"); pa && std::strcmp(pa, "quit") == 0) {
     powerKeyExitsApp = true;
   }
+  if (const char *dau = std::getenv("CROSSPOINT_PW5_DISABLE_AUTO_USB"); dau && dau[0] == '1') {
+    disableAutoUsb = true;
+  }
 
   for (int idx = 0; idx < 12; ++idx) {
     char path[32];
@@ -371,8 +377,11 @@ void openEvdevDevices() {
                    node.absMinX, node.absMaxX, node.absMinY, node.absMaxY, node.hasMtSlot ? 1 : 0,
                    node.hasTrackingId ? 1 : 0);
     } else if (isPower) {
-      std::fprintf(stderr, "[PW5-INPUT] power key %s (%s) action=%s\n", path, name,
-                   powerKeyExitsApp ? "quit" : "sleep");
+      // Grab the power key while CinderOS is active so powerd does not race with our
+      // sleep/exit handler. The kernel automatically releases EVIOCGRAB on exit/sleep.
+      const bool grabbed = (ioctl(fd, EVIOCGRAB, 1) == 0);
+      std::fprintf(stderr, "[PW5-INPUT] power key %s (%s) action=%s%s\n", path, name,
+                   powerKeyExitsApp ? "quit" : "sleep", grabbed ? " (grabbed)" : "");
     }
 
     evdevNodes.push_back(node);
@@ -662,6 +671,19 @@ void pollHallCover() {
   }
 }
 
+bool readUsbDataCableSysfs() {
+  int online = 0;
+  if (!readSysfsInt("/sys/class/power_supply/bd71827_ac/online", online) || online == 0) return false;
+  // Distinguish computer USB data ports (USB / USB_CDP) from dedicated wall chargers (USB_DCP).
+  if (FILE *f = std::fopen("/sys/class/power_supply/bd71827_ac/type", "r")) {
+    char buf[32] = {};
+    const bool ok = (std::fgets(buf, sizeof(buf), f) != nullptr);
+    std::fclose(f);
+    if (ok && std::strncmp(buf, "USB_DCP", 7) == 0) return false;
+  }
+  return true;
+}
+
 void pollUsbState() {
   const unsigned long now = millis();
   if (now - lastUsbPollMs < 1000) return;
@@ -671,6 +693,22 @@ void pollUsbState() {
   if (charging != lastUsbCharging) {
     lastUsbCharging = charging;
     usbStateChanged = true;
+  }
+
+  const bool dataCable = readUsbDataCableSysfs();
+  if (!usbDataCableInitialized || now < 1500) {
+    lastUsbDataCable = dataCable;
+    usbDataCableInitialized = true;
+    return;
+  }
+  if (dataCable && !lastUsbDataCable) {
+    lastUsbDataCable = true;
+    if (!powerKeyExitsApp && !disableAutoUsb) {
+      std::fprintf(stderr, "[PW5-USB] bd71827_ac computer USB cable plugged in -> requesting USB handoff\n");
+      usbHandoffRequested = true;
+    }
+  } else if (!dataCable) {
+    lastUsbDataCable = false;
   }
 }
 

@@ -55,6 +55,31 @@ show_dir() {
   fi
   echo "--- processes ---"
   ps w 2>/dev/null || ps 2>/dev/null || true
+  echo "--- mounts ---"
+  mount 2>/dev/null || true
+  echo "--- mntroot ---"
+  command -v mntroot 2>/dev/null || echo missing
+  cat "$(command -v mntroot 2>/dev/null)" 2>/dev/null || true
+  echo "--- upstart dir ---"
+  ls -la /etc/upstart/ 2>/dev/null || true
+  echo "--- initctl list ---"
+  initctl list 2>/dev/null || true
+  echo "--- framework.conf ---"
+  cat /etc/upstart/framework.conf 2>/dev/null || true
+  echo "--- lab126_gui.conf ---"
+  cat /etc/upstart/lab126_gui.conf 2>/dev/null || true
+  echo "--- x.conf ---"
+  cat /etc/upstart/x.conf 2>/dev/null || true
+  echo "--- powerd_test -s ---"
+  powerd_test -s 2>/dev/null || true
+  echo "--- lipc-probe powerd ---"
+  lipc-probe -v com.lab126.powerd 2>/dev/null || true
+  echo "--- lipc-probe volumd ---"
+  lipc-probe -v com.lab126.volumd 2>/dev/null || true
+  echo "--- lipc-probe hal ---"
+  lipc-probe -v com.lab126.hal 2>/dev/null || true
+  echo "--- var/local ---"
+  ls -ld /var/local /var/local/system 2>/dev/null || true
 } > "$OUT" 2>&1
 
 sync

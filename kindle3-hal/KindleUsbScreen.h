@@ -77,8 +77,9 @@ inline void drawUsbTridentIcon(const GfxRenderer& r, int cx, int cy, int size, b
 inline void drawUsbScreenToFramebuffer(bool connected) {
   const Rect content = UITheme::getInstance().getContentArea(renderer);
   const int pageHeight = renderer.getScreenHeight();
+  const bool isHiDpi = (pageHeight >= 1500);
   const bool isLarge = (pageHeight >= 1000);
-  const int padX = isLarge ? 36 : 24;
+  const int padX = isHiDpi ? 48 : (isLarge ? 36 : 24);
   const int leftX = content.x + padX;
   const int rightX = content.x + content.width - padX;
   const int innerW = rightX - leftX;
@@ -91,8 +92,8 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   renderer.clearScreen();
 
   // ---- 1. Top Editorial Masthead ----
-  const int mastTop = isLarge ? 20 : 12;
-  const int mastRuleY = isLarge ? 68 : 50;
+  const int mastTop = isHiDpi ? 26 : (isLarge ? 20 : 12);
+  const int mastRuleY = isHiDpi ? 92 : (isLarge ? 68 : 50);
   const int mastTextY = mastTop + std::max(0, (mastRuleY - mastTop - ui10LH) / 2);
 
   const char* modeTag = connected ? "USB  CONNECTED" : "USB  MODE";
@@ -117,27 +118,27 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   renderer.drawLine(leftX, mastRuleY, rightX, mastRuleY, true);
 
   // ---- 2. Centered Editorial USB Card ----
-  const int cardH = isLarge ? 560 : 410;
-  const int footRuleY = content.y + content.height - (isLarge ? 58 : 44);
+  const int cardH = isHiDpi ? 760 : (isLarge ? 560 : 410);
+  const int footRuleY = content.y + content.height - (isHiDpi ? 84 : (isLarge ? 58 : 44));
   const int cardY = mastRuleY + std::max(24, (footRuleY - mastRuleY - cardH) / 2);
   const int cardW = innerW;
 
   renderer.drawRect(leftX, cardY, cardW, cardH, true);
-  renderer.fillRect(leftX, cardY, isLarge ? 8 : 6, cardH, true);
+  renderer.fillRect(leftX, cardY, isHiDpi ? 10 : (isLarge ? 8 : 6), cardH, true);
 
-  const int cardInnerX = leftX + (isLarge ? 42 : 28);
-  const int cardInnerW = cardW - (isLarge ? 76 : 52);
-  const int iconSize = isLarge ? 124 : 92;
-  const int iconCy = cardY + (isLarge ? 110 : 80);
+  const int cardInnerX = leftX + (isHiDpi ? 54 : (isLarge ? 42 : 28));
+  const int cardInnerW = cardW - (isHiDpi ? 96 : (isLarge ? 76 : 52));
+  const int iconSize = isHiDpi ? 156 : (isLarge ? 124 : 92);
+  const int iconCy = cardY + (isHiDpi ? 136 : (isLarge ? 110 : 80));
   drawUsbTridentIcon(renderer, cardInnerX + cardInnerW / 2, iconCy, iconSize, connected);
 
-  int y = iconCy + iconSize / 2 + (isLarge ? 30 : 20);
+  int y = iconCy + iconSize / 2 + (isHiDpi ? 38 : (isLarge ? 30 : 20));
   const char* heading = connected ? "USB Connected" : "USB Drive Mode";
   UITheme::drawCenteredText(renderer, Rect{cardInnerX, y, cardInnerW, ui12LH}, UI_12_FONT_ID, y, heading, true,
                             EpdFontFamily::BOLD);
-  y += ui12LH + (isLarge ? 20 : 14);
+  y += ui12LH + (isHiDpi ? 26 : (isLarge ? 20 : 14));
   renderer.drawLine(cardInnerX + cardInnerW / 5, y, cardInnerX + (cardInnerW * 4) / 5, y, true);
-  y += isLarge ? 24 : 16;
+  y += isHiDpi ? 32 : (isLarge ? 24 : 16);
 
   const char* body1 = connected ? "Your Kindle is mounted on your computer. Copy EPUB books into /documents."
                                 : "Connect your Kindle to a computer via USB to transfer EPUB books and files.";
@@ -167,8 +168,10 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   }
 
   // Bottom status pill: crisp outline while waiting, solid black inverted when connected!
-  const int pillH = smallLH + (isLarge ? 20 : 14);
-  const int pillY = cardY + cardH - pillH - (isLarge ? 34 : 24);
+  const int pillH = smallLH + (isHiDpi ? 26 : (isLarge ? 20 : 14));
+  const int pillMinY = y + (isHiDpi ? 28 : (isLarge ? 18 : 12));
+  const int pillBottomY = cardY + cardH - pillH - (isHiDpi ? 42 : (isLarge ? 34 : 24));
+  const int pillY = std::min(cardY + cardH - pillH - 12, std::max(pillMinY, pillBottomY));
   const char* pillTxt = connected ? "USB  CONNECTED  ·  SAFELY  EJECT  WHEN  DONE" : waitPill;
   const std::string truncPill =
       renderer.truncatedText(SMALL_FONT_ID, pillTxt, std::max(40, cardInnerW - 24), EpdFontFamily::BOLD);
@@ -188,7 +191,7 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
 
   // ---- 3. Quiet Editorial Footer ----
   renderer.drawLine(leftX, footRuleY, rightX, footRuleY, true);
-  const int footTextY = footRuleY + (isLarge ? 16 : 12);
+  const int footTextY = footRuleY + (isHiDpi ? 20 : (isLarge ? 16 : 12));
   renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "CinderOS", true, EpdFontFamily::BOLD);
 #if defined(KINDLE_DX_NATIVE)
   const char* model = "Kindle DX Graphite";
