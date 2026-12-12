@@ -1020,6 +1020,18 @@ $(PW5_BUILD)/$(CP)/src/activities/ActivityManager.o: $(CP)/src/activities/Activi
 	sed 's|ty < 44 && !HeaderBackTapTarget::contains|ty < 88 \&\& !HeaderBackTapTarget::contains|' $< > $@.gen.cpp && \
 	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
+# Use 32-bit DirectPixelWriter.h on 1236x1648 PW5 (254,616 B framebuffer > uint16_t max 65,535).
+# Must appear BEFORE the generic $(PW5_BUILD)/%.o: %.cpp rule so GNU Make 3.81 matches it first.
+$(PW5_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	@grep -q '#include "DirectPixelWriter.h"' $< || { echo "PW5 DirectPixelWriter anchor missing in $<" >&2; exit 1; }
+	sed 's|#include "DirectPixelWriter.h"|#include <Epub/converters/DirectPixelWriter.h>|' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
+
 $(PW5_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h) $(wildcard $(PW5_HAL)/*.h) $(wildcard $(PW5_HAL)/components/*.h)
 	@mkdir -p $(dir $@)
 	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
@@ -1031,15 +1043,6 @@ $(PW5_BUILD)/%.o: %.cpp
 $(PW5_BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(PW5_CC) $(PW5_CFLAGS) -c $< -o $@
-
-$(PW5_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
-	@mkdir -p $(dir $@)
-	sed 's|#include "DirectPixelWriter.h"|#include "Epub/converters/DirectPixelWriter.h"|' $< > $@.gen.cpp && \
-	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
-
-$(PW5_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
-	@mkdir -p $(dir $@)
-	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
 
 package-pw5: $(PW5_BIN)
 	@rm -rf dist/kual-extensions/crosspoint-pw5
