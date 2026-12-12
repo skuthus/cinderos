@@ -244,7 +244,10 @@ suspend_kindle_gui() {
   fi
 
   if has_cmd lipc-set-prop; then
-    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1 || true
+    # PW5 CinderOS grabs bd71828-pwrkey (EVIOCGRAB) and polls eink_hall directly,
+    # so keep powerd's screensaver disabled for the entire session (including USB mode)
+    # to prevent Amazon's stock screensaver from painting over CinderOS or wedging powerd.
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload splash >/dev/null 2>&1 || true
     lipc-set-prop com.lab126.blanket unload screensaver >/dev/null 2>&1 || true
   fi
@@ -465,6 +468,7 @@ start_keepawake() {
   (
     cd / || true
     while kill -0 "$1" 2>/dev/null; do
+      lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
       lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 >/dev/null 2>&1 || true
       sleep 60 &
       _kasp=$!
@@ -556,6 +560,8 @@ trap cleanup EXIT INT TERM
 
 if [ -s "$TMPLOG" ] && [ -d "$EXTDIR" ]; then
   cp -f "$TMPLOG" "$EXTDIR/cinderos-pw5.prev.log" 2>/dev/null || true
+elif [ -s "$LOGFILE" ] && [ -d "$EXTDIR" ]; then
+  cp -f "$LOGFILE" "$EXTDIR/cinderos-pw5.prev.log" 2>/dev/null || true
 fi
 : > "$TMPLOG"
 LAUNCHER_PID=$$
@@ -606,20 +612,28 @@ do_hardware_sleep() {
     _mrc=$?
     if [ "$_mrc" -ne 0 ]; then
       _retries=$((_retries + 1))
-      logmsg "suspend attempt #$_retries failed (rc=$_mrc${_err:+, err=$_err})"
-      if [ "$_retries" -lt 8 ]; then
-        usleep 350000 2>/dev/null || sleep 1
-        continue
+      if [ "$_retries" -le 5 ] || [ "$((_retries % 10))" -eq 0 ]; then
+        logmsg "suspend attempt #$_retries failed (rc=$_mrc${_err:+, err=$_err})"
       fi
-      # Last resort: ask powerd to suspend if direct mem is blocked by a kernel wakelock.
-      logmsg "direct mem blocked after $_retries attempts; falling back to powerd powerButton"
-      if has_cmd lipc-set-prop && has_cmd lipc-wait-event; then
-        lipc-set-prop -i com.lab126.powerd powerButton 1 >/dev/null 2>&1 || true
-        lipc-wait-event -s 0 com.lab126.powerd outOfScreenSaver >/dev/null 2>&1 || sleep 2
+      if [ "$_retries" -eq 1 ] && [ -r /sys/power/wake_lock ]; then
+        _wl="$(cat /sys/power/wake_lock 2>/dev/null || true)"
+        [ -n "$_wl" ] && logmsg "active kernel wake_lock: $_wl"
+      fi
+      # Never fall back to powerd powerButton/outOfScreenSaver: when lab126_gui is stopped,
+      # powerd paints Amazon's stock screensaver and wedges waiting on GUI LIPC clients.
+      # Instead wait directly on KEY_POWER / hall_detect while periodically retrying mem suspend.
+      if [ "$_retries" -lt 6 ]; then
+        _wait_ms=500
       else
-        sleep 2
+        _wait_ms=5000
       fi
-      break
+      "$RUNBIN" --wait-wake "$_wait_ms" "$SLEEP_BY_COVER" </dev/null >/dev/null 2>&1
+      _wrc=$?
+      if [ "$_wrc" -eq 0 ]; then
+        logmsg "wake event received while waiting for mem suspend"
+        break
+      fi
+      continue
     fi
     _retries=0
     if [ "$SLEEP_BY_COVER" = "1" ] && [ -n "$HALL_DETECT" ]; then
@@ -697,6 +711,7 @@ do_usb_drive_mode() {
   logmsg "USB: drive mode (screen painted=$([ -f "$USB_PAINTED_FLAG" ] && echo y || echo n))"
 
   if has_cmd lipc-set-prop; then
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
     for _m in usbms usb usbmode drivemode; do
       lipc-set-prop com.lab126.blanket unload "$_m" >/dev/null 2>&1 || true
     done
@@ -807,12 +822,10 @@ while true; do
   "$RUNBIN" >> "$TMPLOG" 2>&1 &
   CP_PID=$!
 
-  start_sleep_watcher "$CP_PID"
   start_keepawake "$CP_PID"
   wait "$CP_PID"
   RC=$?
   CP_PID=""
-  stop_sleep_watcher
   stop_keepawake
 
   logmsg "crosspoint exited with rc=$RC"

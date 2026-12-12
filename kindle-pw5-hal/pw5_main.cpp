@@ -23,6 +23,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <ctime>
 #include <string>
 #include <thread>
 #include <ucontext.h>
@@ -198,6 +199,104 @@ int waitForTapAndTouchFlag(int argc, char **argv) {
       }
     }
     if (activeFds == 0) return 1;
+  }
+}
+
+int waitForWakeEvent(int timeoutMs, bool sleepByCover) {
+  auto monotonicMs = []() -> int64_t {
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+  };
+  auto testBit = [](const unsigned long *bits, int bit) -> bool {
+    const size_t bitsPerLong = 8 * sizeof(unsigned long);
+    return (bits[bit / bitsPerLong] & (1UL << (bit % bitsPerLong))) != 0;
+  };
+  auto hallOpened = []() -> bool {
+    FILE *f = std::fopen("/sys/devices/platform/eink_hall/hall_detect", "r");
+    if (!f) return false;
+    int v = 1;
+    const bool ok = (std::fscanf(f, "%d", &v) == 1);
+    std::fclose(f);
+    return ok && v == 0;
+  };
+
+  struct FdListGuard {
+    std::vector<int> fds;
+    ~FdListGuard() {
+      for (int fd : fds) {
+        if (fd >= 0) {
+          ioctl(fd, EVIOCGRAB, 0);
+          close(fd);
+        }
+      }
+    }
+  } guard;
+
+  for (int idx = 0; idx < 12; ++idx) {
+    char path[32];
+    std::snprintf(path, sizeof(path), "/dev/input/event%d", idx);
+    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) continue;
+
+    char name[128] = {};
+    ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+    unsigned long evBits[(EV_MAX + 31) / 32] = {};
+    unsigned long keyBits[(KEY_MAX + 31) / 32] = {};
+    const bool hasEv = (ioctl(fd, EVIOCGBIT(0, sizeof(evBits)), evBits) >= 0);
+    const bool hasKey = hasEv && testBit(evBits, EV_KEY) &&
+                        (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0);
+    const bool isPower =
+        (std::strstr(name, "pwrkey") != nullptr) ||
+        (std::strstr(name, "onkey") != nullptr) ||
+        (hasKey && testBit(keyBits, KEY_POWER));
+    if (!isPower) {
+      close(fd);
+      continue;
+    }
+    ioctl(fd, EVIOCGRAB, 1);
+    input_event drain {};
+    while (read(fd, &drain, sizeof(drain)) == static_cast<ssize_t>(sizeof(drain))) {
+    }
+    guard.fds.push_back(fd);
+  }
+
+  const int64_t deadline = (timeoutMs > 0) ? (monotonicMs() + timeoutMs) : 0;
+  std::vector<pollfd> pfds;
+  pfds.reserve(guard.fds.size());
+  for (int fd : guard.fds) pfds.push_back({fd, POLLIN, 0});
+
+  for (;;) {
+    if (sleepByCover && hallOpened()) return 0;
+
+    int waitMs = sleepByCover ? 250 : 1000;
+    if (timeoutMs > 0) {
+      const int64_t rem = deadline - monotonicMs();
+      if (rem <= 0) return 2;
+      if (rem < waitMs) waitMs = static_cast<int>(rem);
+    }
+
+    if (pfds.empty()) {
+      usleep(static_cast<useconds_t>(waitMs) * 1000u);
+      continue;
+    }
+
+    const int rc = poll(pfds.data(), pfds.size(), waitMs);
+    if (rc < 0) {
+      if (errno == EINTR) continue;
+      return 1;
+    }
+    if (rc == 0) continue;
+
+    for (auto &p : pfds) {
+      if (!(p.revents & POLLIN)) continue;
+      input_event ev {};
+      while (read(p.fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+        if (ev.type == EV_KEY && ev.code == KEY_POWER && ev.value == 1) {
+          return 0;
+        }
+      }
+    }
   }
 }
 
@@ -403,6 +502,11 @@ int main(int argc, char **argv) {
     return blitFb4File(argv[2], argc >= 4 ? std::atoi(argv[3]) : 0);
   }
   if (argc >= 3 && std::strcmp(argv[1], "--wait-tap") == 0) return waitForTapAndTouchFlag(argc, argv);
+  if (argc >= 2 && std::strcmp(argv[1], "--wait-wake") == 0) {
+    const int timeoutMs = (argc >= 3) ? std::atoi(argv[2]) : 0;
+    const bool sleepByCover = (argc >= 4) && (std::atoi(argv[3]) != 0);
+    return waitForWakeEvent(timeoutMs, sleepByCover);
+  }
 
   installCrashHandlers();
   logSystemInfo();
