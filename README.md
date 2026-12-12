@@ -22,8 +22,17 @@ CinderOS turns Amazon Kindles into crisp, modern EPUB readers with a ~15-second 
 | **Kindle DX Graphite (9.7")** | `B009` | 824×1200 · 150 PPI | Stock FW 2.5.x *(or already jailbroken)* | **2-Step Stock** / **1-Step JB** | Hardware Verified *(JB)* · Beta *(Stock 2.5.x)* |
 | **Kindle Paperwhite (1st Gen, 2012) — Wi-Fi** | `B024` | 758×1024 · 212 PPI | FW 5.x *(already jailbroken)* | **1-Step `.bin`** *(BYOJB)* | Hardware Verified |
 | **Kindle Paperwhite (1st Gen, 2012) — 3G** | `B01B`–`B020` | 758×1024 · 212 PPI | FW 5.x *(already jailbroken)* | **1-Step `.bin`** *(BYOJB)* | Beta *(uses identical PW1 binary)* |
+| **Kindle Paperwhite (11th Gen / PW5 & SE)** | `G001` / `G8S1` / `G002` | 1236×1648 · 300 PPI | FW 5.14+ *(already jailbroken)* | **KUAL + Safe Trial Native Boot** | Hardware Verified *(FW 5.17.1.0.3)* |
 
-*Paperwhite 1 requires an existing FW 5.x jailbreak (such as WinterBreak + hotfix). More models being added soon!*
+*Paperwhite 1 and Paperwhite 5 require an existing FW 5.x jailbreak (such as WinterBreak + hotfix). More models being added soon!*
+
+---
+
+## Screenshots (Kindle Paperwhite 5 · 300 PPI)
+
+| Home & Reading Ledger | Reader & 300 PPI Toolbar | Brightness & Warmth | Library |
+|---|---|---|---|
+| ![CinderOS PW5 Home screen](website/assets/pw5-home.png) | ![CinderOS PW5 Reader with bottom toolbar](website/assets/pw5-reader.png) | ![CinderOS PW5 Brightness and Warmth controls](website/assets/pw5-frontlight.png) | ![CinderOS PW5 Library screen](website/assets/pw5-library.png) |
 
 ---
 
@@ -36,7 +45,7 @@ CinderOS turns Amazon Kindles into crisp, modern EPUB readers with a ~15-second 
 - **Built for Physical Keyboards & Touch:**
   - **Live Type-to-Search** directly in the Library — start typing any letters or digits to filter your books immediately (or tap Search on touch devices).
   - **Single-key Bookmarks (`B`)**, **Dictionary lookup**, **Highlights & Notes**, and a built-in **Keyboard Shortcuts Card** (`Shift + .` / `Sym + .` / `Alt + .`).
-  - **Paperwhite 1 Touch Experience:** Full touch navigation, unified on-screen keyboard, bottom-left corner tap-to-bookmark, highlight **Clip & Note**, adjustable frontlight control, and in-place USB Drive Mode on Paperwhite 1.
+  - **Paperwhite 1 & Paperwhite 5 (300 PPI) Touch Experience:** Full touch navigation, unified on-screen keyboard, bottom-left corner tap-to-bookmark, highlight **Clip & Note**, adjustable frontlight + dual-channel warm light (PW5), two-finger tap full refresh, two-finger hold grayscale screenshots, real hardware suspend-to-RAM with magnetic cover wake, ~33 s native boot skipping Amazon's Java UI, and in-place USB Drive Mode.
   - **Notebook & Markdown Export:** Sort and filter bookmarks/highlights by book, and export clean `.md` files to `/notes/` ready for Obsidian, Notion, or Logseq. They show up in your Library too.
   - **Mark as Finished** to keep Home focused on current reads while preserving every highlight and note.
   - **Custom Sleep Screen Selector:** Vortex (default), Book Cover, Custom (`/sleep/`), or Blank.
@@ -71,7 +80,7 @@ You can return to Stock Kindle OS in **three ways**:
    - *Full Uninstall (Keep Jailbreak)*
    - *Full Uninstall + Remove Jailbreak* *(Kindle Keyboard 3 / DX Graphite only — on Paperwhite 1, your existing FW 5.x jailbreak is always kept intact)*
 2. **From the Web Installer:** Switch to the **Restore Stock Kindle** tab and download a signed uninstaller `.bin`.
-3. **Emergency USB Escape Hatch (zero tools):** Plug your Kindle into any computer, open `/extensions/crosspoint/`, and delete `native_boot` (or create an empty file named `disable_autostart`). Eject and reboot to boot straight into Stock Kindle OS.
+3. **Emergency USB Escape Hatch (zero tools):** Plug your Kindle into any computer, open `/extensions/crosspoint/` (or `/extensions/crosspoint-pw5/` on PW5), and delete `native_boot` (or create an empty file named `disable_autostart`). Eject and reboot to boot straight into Stock Kindle OS.
 
 ---
 
@@ -87,6 +96,8 @@ Requires Linux/macOS with `make`, `python3`, `curl`, and `tar`. `./scripts/setup
 make -j$(nproc) kindle3    # Kindle Keyboard 3 (B008 / B006 / B00A)
 make -j$(nproc) kindledx   # Kindle DX Graphite (B009)
 make -j$(nproc) pw1        # Kindle Paperwhite (1st Gen, 2012) (B024 / B01B–B020)
+make -j$(nproc) pw5        # Kindle Paperwhite (11th Gen / PW5 & SE) (1236x1648, 300 PPI)
+make package-pw5           # Package PW5 KUAL + Native Boot bundle (dist/crosspoint-pw5-kual.tar.gz)
 
 # 3. Build Web Installer OTA .bin bundles + SHA-256 manifest
 make installer
