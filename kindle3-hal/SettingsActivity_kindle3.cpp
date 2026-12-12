@@ -77,9 +77,19 @@ void showPowerSessionMessage(const char* text) {
 
 namespace {
 
+#ifdef KINDLE_PW5_NATIVE
+constexpr const char* kCinderExtDir = "/mnt/us/extensions/crosspoint-pw5";
+#else
+constexpr const char* kCinderExtDir = "/mnt/us/extensions/crosspoint";
+#endif
+
 // Native/parallel boot marker: SysV rc5.d link on Kindle Keyboard 3 / DX, Upstart job on Paperwhite.
 bool cinderEarlyBootInstalled() {
-#ifdef KINDLE_PW1_NATIVE
+#ifdef KINDLE_PW5_NATIVE
+  return access("/etc/upstart/crosspoint-autostart.conf", F_OK) == 0 &&
+         (access("/mnt/us/extensions/crosspoint-pw5/native_boot", F_OK) == 0 ||
+          access("/mnt/us/extensions/crosspoint-pw5/native_boot_trial", F_OK) == 0);
+#elif defined(KINDLE_PW1_NATIVE)
   return access("/etc/upstart/crosspoint-autostart.conf", F_OK) == 0 &&
          access("/mnt/us/extensions/crosspoint/native_boot", F_OK) == 0;
 #else
@@ -582,14 +592,16 @@ void SettingsActivity::toggleSelectedSetting() {
       static constexpr const char* kOpts[] = {"Disable Parallel Boot", "Cancel"};
       optionPopup.show("Disable Early Parallel Boot?", kOpts, 2, 0, [this](int idx) {
         if (idx != 0) return;
-        std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh disable-early >/dev/null 2>&1");
+        const std::string cmd = std::string("/bin/sh ") + kCinderExtDir + "/bin/autostart-ctl.sh disable-early >/dev/null 2>&1";
+        std::system(cmd.c_str());
         requestUpdate();
       });
     } else {
       static constexpr const char* kOpts[] = {"Enable Parallel Boot", "Cancel"};
       optionPopup.show("Start CinderOS Early (S01)?", kOpts, 2, 0, [this](int idx) {
         if (idx != 0) return;
-        std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh enable-early >/dev/null 2>&1");
+        const std::string cmd = std::string("/bin/sh ") + kCinderExtDir + "/bin/autostart-ctl.sh enable-early >/dev/null 2>&1";
+        std::system(cmd.c_str());
         requestUpdate();
       });
     }
@@ -709,13 +721,10 @@ void SettingsActivity::toggleSelectedSetting() {
           renderer.displayBuffer(HalDisplay::FULL_REFRESH);
           display.waitRefreshComplete();
         }
-        if (idx == 3) {
-          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-factory >/dev/null 2>&1");
-        } else if (idx == 2) {
-          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall-full >/dev/null 2>&1");
-        } else {
-          std::system("/bin/sh /mnt/us/extensions/crosspoint/bin/autostart-ctl.sh uninstall >/dev/null 2>&1");
-        }
+        const char* subcmd = (idx == 3) ? "uninstall-factory" : (idx == 2 ? "uninstall-full" : "uninstall");
+        const std::string cmd =
+            std::string("/bin/sh ") + kCinderExtDir + "/bin/autostart-ctl.sh " + subcmd + " >/dev/null 2>&1";
+        std::system(cmd.c_str());
         sync();
         _exit(45);
       });

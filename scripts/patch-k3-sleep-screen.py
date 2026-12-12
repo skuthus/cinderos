@@ -41,7 +41,8 @@ replacement = """void SleepActivity::renderDefaultSleepScreen() const {
     auto& settings = SETTINGS;
     const uint8_t savedCoverMode = settings.sleepScreenCoverMode;
     settings.sleepScreenCoverMode = CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
-    const bool drawn = renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-dxg.bmp") ||
+    const bool drawn = renderCustomSleepBmp("/extensions/crosspoint-pw5/sleep/cinder-default-dxg.bmp") ||
+                       renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-dxg.bmp") ||
                        renderCustomSleepBmp("/extensions/crosspoint/sleep/cinder-default-k3.bmp");
     settings.sleepScreenCoverMode = savedCoverMode;
     if (drawn) return;

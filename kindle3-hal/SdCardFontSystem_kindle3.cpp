@@ -645,7 +645,11 @@ void SdCardFontSystem::restoreBuiltinUiFonts(GfxRenderer& renderer) {
   // that asks for the built-ins (Default, UI size changes, storage release, glyph-failure
   // recovery) therefore stays in Bitter. Resident sources: no files are opened.
   if (gEmbeddedUiFailures < kMaxEmbeddedUiFailures) {
+#ifdef KINDLE_PW5_NATIVE
+    static constexpr size_t kUiGlyphCacheBytes = 256 * 1024;
+#else
     static constexpr size_t kUiGlyphCacheBytes = 64 * 1024;
+#endif
     static constexpr uint16_t kUiMaxGlyphs = 512;
     const auto* faces = kindle3::embedded_bitter::faces();
     bool ok = true;
@@ -1039,7 +1043,11 @@ bool SdCardFontSystem::loadUiTtf(const SdCardFontFamilyInfo& family, GfxRenderer
   for (size_t i = 0; i < 4; ++i) uiTtfSources_[i].uiReadFailed = &uiTtfFailed_;
   // A UI screen shows well under 512 distinct glyphs per size; the glyph
   // arenas are PSRAM-backed (FontPsram).
+#ifdef KINDLE_PW5_NATIVE
+  static constexpr size_t kUiGlyphCacheBytes = 256 * 1024;
+#else
   static constexpr size_t kUiGlyphCacheBytes = 64 * 1024;
+#endif
   static constexpr uint16_t kUiMaxGlyphs = 512;
   for (size_t i = 0; i < std::size(uiTtf_); ++i) {
     auto font = makeUniqueNoThrow<TtfEpdFont>();
@@ -1122,8 +1130,13 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
       continue;  // built-in bitmap UI fonts keep covering this size
     }
     kindle3::text_tone::registerUiFont(f.get());
+#ifdef KINDLE_PW5_NATIVE
+    const bool ok =
+        f->loadVariantOf(*ttf_, targetPt, /*twoBit=*/true, /*glyphCacheBytes=*/64 * 1024, /*maxGlyphs=*/384);
+#else
     const bool ok =
         f->loadVariantOf(*ttf_, targetPt, /*twoBit=*/true, /*glyphCacheBytes=*/16 * 1024, /*maxGlyphs=*/384);
+#endif
     if (!ok) {
       kindle3::text_tone::unregisterUiFont(f.get());
       continue;

@@ -1,0 +1,66 @@
+{
+  "items": [
+    {
+      "name": "CinderOS (PW5)",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Launch CinderOS (Sleep + USB Mode)",
+          "priority": 1,
+          "action": "./bin/launch.sh",
+          "params": "--debug",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Enable Native Boot (Safe 1-Shot Trial)",
+          "priority": 2,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "enable-trial",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Disable Native Boot (Restore Stock Boot)",
+          "priority": 3,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "disable",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Native Boot Status",
+          "priority": 4,
+          "action": "./bin/autostart-ctl.sh",
+          "params": "status",
+          "exitmenu": false,
+          "status": false
+        },
+        {
+          "name": "Launch CinderOS (Safe Power-Exits Mode)",
+          "priority": 5,
+          "action": "./bin/launch.sh",
+          "params": "--power-quit --debug",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Launch CinderOS (Capture Frames)",
+          "priority": 6,
+          "action": "./bin/launch.sh",
+          "params": "--dump-fb --power-quit",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Inspect PW5 Hardware (Safe Log Only)",
+          "priority": 7,
+          "action": "./bin/inspect-pw5.sh",
+          "params": "",
+          "exitmenu": false,
+          "status": false
+        }
+      ]
+    }
+  ]
+}

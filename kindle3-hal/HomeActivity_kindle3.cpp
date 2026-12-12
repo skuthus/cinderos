@@ -67,9 +67,22 @@ bool useCinderEditorialHome(const std::unique_ptr<CoverGridHomeUi>& coverGridUi)
   return !coverGridUi && SETTINGS.uiTheme == CrossPointSettings::LYRA;
 }
 
-int cinderHeroCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 276 : 184; }
+int cinderHeroCoverHeight(int pageHeight) { return (pageHeight >= 1500) ? 410 : ((pageHeight >= 1000) ? 276 : 184); }
 
-int cinderMiniCoverHeight(int pageHeight) { return (pageHeight >= 1000) ? 66 : 52; }
+int cinderLedgerHeight(const GfxRenderer& renderer, int pageHeight) {
+  const bool isHiDpi = (pageHeight >= 1500);
+  const bool isDxg = (pageHeight >= 1000);
+  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int headPad = isHiDpi ? 18 : (isDxg ? 14 : 10);
+  const int valGap = isHiDpi ? 18 : (isDxg ? 16 : 10);
+  const int lblGap = isHiDpi ? 8 : (isDxg ? 6 : 3);
+  const int botPad = isHiDpi ? 22 : (isDxg ? 14 : 10);
+  const int naturalH = headPad + smallLH + valGap + ui12LH + lblGap + smallLH + botPad;
+  return std::max(isHiDpi ? 204 : (isDxg ? 132 : 98), naturalH);
+}
+
+int cinderMiniCoverHeight(int pageHeight) { return (pageHeight >= 1500) ? 88 : ((pageHeight >= 1000) ? 66 : 52); }
 
 int cinderMaxAlsoReading(int pageHeight) { return (pageHeight >= 1000) ? 6 : 5; }
 
@@ -82,31 +95,32 @@ struct CinderAlsoLayout {
 };
 
 CinderAlsoLayout computeCinderAlsoLayout(const GfxRenderer& renderer, const Rect& content, int pageHeight) {
+  const bool isHiDpi = (pageHeight >= 1500);
   const bool isDxg = (pageHeight >= 1000);
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int ui10LH = renderer.getLineHeight(UI_10_FONT_ID);
 
-  const int mastRuleY = isDxg ? 68 : 50;
-  const int heroY = mastRuleY + (isDxg ? 24 : 14);
+  const int mastRuleY = isHiDpi ? 92 : (isDxg ? 68 : 50);
+  const int heroY = mastRuleY + (isHiDpi ? 28 : (isDxg ? 24 : 14));
   const int heroCoverH = cinderHeroCoverHeight(pageHeight);
-  const int heroPadV = isDxg ? 20 : 14;
+  const int heroPadV = isHiDpi ? 24 : (isDxg ? 20 : 14);
   const int heroH = heroCoverH + heroPadV * 2;
-  const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
-  const int ledgerH = isDxg ? 132 : 98;
+  const int ledgerTop = heroY + heroH + (isHiDpi ? 28 : (isDxg ? 24 : 14));
+  const int ledgerH = cinderLedgerHeight(renderer, pageHeight);
   const int ledgerBot = ledgerTop + ledgerH;
 
-  const int navH = isDxg ? 68 : 54;
-  const int navTop = content.y + content.height - navH - (isDxg ? 14 : 10);
+  const int navH = isHiDpi ? 92 : (isDxg ? 68 : 54);
+  const int navTop = content.y + content.height - navH - (isHiDpi ? 18 : (isDxg ? 14 : 10));
 
-  const int alsoTop = ledgerBot + (isDxg ? 22 : 14);
-  const int listTop = alsoTop + smallLH + (isDxg ? 12 : 8);
-  const int avail = (navTop - (isDxg ? 12 : 8)) - listTop;
+  const int alsoTop = ledgerBot + (isHiDpi ? 26 : (isDxg ? 22 : 14));
+  const int listTop = alsoTop + smallLH + (isHiDpi ? 14 : (isDxg ? 12 : 8));
+  const int avail = (navTop - (isHiDpi ? 16 : (isDxg ? 12 : 8))) - listTop;
 
   // Natural editorial row height that adapts safely to UI font size and fills down to the bottom bar.
-  const int minTextRowH = ui10LH + smallLH + (isDxg ? 28 : 20);
-  const int targetRowH = std::max(isDxg ? 88 : 68, minTextRowH);
+  const int minTextRowH = ui10LH + smallLH + (isHiDpi ? 34 : (isDxg ? 28 : 20));
+  const int targetRowH = std::max(isHiDpi ? 114 : (isDxg ? 88 : 68), minTextRowH);
   const int fitRows = (avail > 0) ? std::min(cinderMaxAlsoReading(pageHeight), avail / targetRowH) : 0;
-  const int rowH = (fitRows > 0) ? std::min(isDxg ? 98 : 76, avail / fitRows) : targetRowH;
+  const int rowH = (fitRows > 0) ? std::min(isHiDpi ? 128 : (isDxg ? 98 : 76), avail / fitRows) : targetRowH;
 
   return {alsoTop, listTop, navTop, rowH, fitRows};
 }
@@ -1048,8 +1062,9 @@ void HomeActivity::render(RenderLock&&) {
     if (!gCinderHome.valid) refreshCinderHomeCache(recentBooks);
     kindle3::touch::HitList::Builder hits(gCinderHits);
 
+    const bool isHiDpi = (pageHeight >= 1500);
     const bool isDxg = (pageHeight >= 1000);
-    const int padX = isDxg ? 36 : 24;
+    const int padX = isHiDpi ? 44 : (isDxg ? 36 : 24);
     const int leftX = content.x + padX;
     const int rightX = content.x + content.width - padX;
     const int innerW = rightX - leftX;
@@ -1059,8 +1074,8 @@ void HomeActivity::render(RenderLock&&) {
     const int ui12LH = renderer.getLineHeight(UI_12_FONT_ID);
 
     // ---- 1. Top Editorial Masthead (baseline-aligned across Device Name, Date, Clock & Battery) ----
-    const int mastTop = isDxg ? 20 : 12;
-    const int mastRuleY = isDxg ? 68 : 50;
+    const int mastTop = isHiDpi ? 24 : (isDxg ? 20 : 12);
+    const int mastRuleY = isHiDpi ? 92 : (isDxg ? 68 : 50);
     const int ui10Asc = renderer.getFontAscenderSize(UI_10_FONT_ID);
     const int smallAsc = renderer.getFontAscenderSize(SMALL_FONT_ID);
     // Anchor all top-bar text on a single shared baseline centered optically in [mastTop, mastRuleY].
@@ -1119,10 +1134,10 @@ void HomeActivity::render(RenderLock&&) {
     renderer.drawLine(leftX, mastRuleY, rightX, mastRuleY, true);
 
     // ---- 2. Hero "Currently Reading" Band ----
-    const int heroY = mastRuleY + (isDxg ? 24 : 14);
+    const int heroY = mastRuleY + (isHiDpi ? 28 : (isDxg ? 24 : 14));
     const int heroCoverH = cinderHeroCoverHeight(pageHeight);
     const int heroCoverW = (heroCoverH * 67) / 100;  // classic 2:3 book proportion
-    const int heroPadV = isDxg ? 20 : 14;
+    const int heroPadV = isHiDpi ? 24 : (isDxg ? 20 : 14);
     const int heroH = heroCoverH + heroPadV * 2;
     const auto alsoLay = computeCinderAlsoLayout(renderer, content, pageHeight);
     const int bookCount = std::min(static_cast<int>(recentBooks.size()), 1 + alsoLay.maxRows);
@@ -1173,11 +1188,11 @@ void HomeActivity::render(RenderLock&&) {
       const int pct = (!gCinderHome.recentProgress.empty() && gCinderHome.recentProgress[0] >= 0)
                           ? std::clamp(gCinderHome.recentProgress[0], 0, 100)
                           : 0;
-      const int pillH = smallLH + (isDxg ? 16 : 12);
+      const int pillH = smallLH + (isHiDpi ? 22 : (isDxg ? 16 : 12));
       const int pillY = coverY + heroCoverH - pillH - (isDxg ? 4 : 0);
-      const int barH = isDxg ? 6 : 5;
-      const int barY = pillY - (isDxg ? 22 : 14) - barH;
-      const int barLabelY = barY - smallLH - 4;
+      const int barH = isHiDpi ? 8 : (isDxg ? 6 : 5);
+      const int barY = pillY - (isHiDpi ? 24 : (isDxg ? 22 : 14)) - barH;
+      const int barLabelY = barY - smallLH - (isHiDpi ? 6 : 4);
 
       if (barLabelY > curY + 4) {
         renderer.drawText(SMALL_FONT_ID, metaX, barLabelY, "Progress");
@@ -1207,12 +1222,12 @@ void HomeActivity::render(RenderLock&&) {
       }
 
       // Draw Bookmark / Quote / Note icons + counts cleanly beside RESUME READING when space allows.
-      const int iconH = isDxg ? 14 : 12;
-      const int bmW = isDxg ? 10 : 9;
-      const int qtW = isDxg ? 12 : 10;
-      const int ntW = isDxg ? 12 : 10;
-      const int iconValGap = isDxg ? 6 : 4;
-      const int chipGap = isDxg ? 18 : 12;
+      const int iconH = isHiDpi ? 24 : (isDxg ? 14 : 12);
+      const int bmW = isHiDpi ? 16 : (isDxg ? 10 : 9);
+      const int qtW = isHiDpi ? 20 : (isDxg ? 12 : 10);
+      const int ntW = isHiDpi ? 20 : (isDxg ? 12 : 10);
+      const int iconValGap = isHiDpi ? 10 : (isDxg ? 6 : 4);
+      const int chipGap = isHiDpi ? 26 : (isDxg ? 18 : 12);
 
       char bmBuf[12], qtBuf[12], ntBuf[12];
       std::snprintf(bmBuf, sizeof(bmBuf), "%u", static_cast<unsigned>(gCinderHome.heroCounts.bookmarks));
@@ -1258,8 +1273,8 @@ void HomeActivity::render(RenderLock&&) {
     const int ledgerIdx = (bookCount > 0) ? 1 : 0;
     const int navBase = bookCount + 1;
     const bool ledgerFocused = (selectorIndex == ledgerIdx);
-    const int ledgerTop = heroY + heroH + (isDxg ? 24 : 14);
-    const int ledgerH = isDxg ? 132 : 98;
+    const int ledgerTop = heroY + heroH + (isHiDpi ? 28 : (isDxg ? 24 : 14));
+    const int ledgerH = cinderLedgerHeight(renderer, pageHeight);
     const int ledgerBot = ledgerTop + ledgerH;
     hits.add(ledgerIdx, leftX, ledgerTop, innerW, ledgerH);
 
@@ -1271,7 +1286,7 @@ void HomeActivity::render(RenderLock&&) {
       renderer.drawLine(leftX, ledgerBot, rightX, ledgerBot, true);
     }
 
-    const int ledgerHeadY = ledgerTop + (isDxg ? 14 : 10);
+    const int ledgerHeadY = ledgerTop + (isHiDpi ? 18 : (isDxg ? 14 : 10));
     const int ledgerTitleX = ledgerFocused ? (leftX + (isDxg ? 18 : 14)) : leftX;
     renderer.drawText(SMALL_FONT_ID, ledgerTitleX, ledgerHeadY, "LEDGER", true,
                       ledgerFocused ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, 1);
@@ -1312,10 +1327,10 @@ void HomeActivity::render(RenderLock&&) {
     };
 
     const int colW = innerW / 4;
-    const int statValY = ledgerHeadY + smallLH + (isDxg ? 16 : 10);
-    const int statLblY = statValY + ui12LH + (isDxg ? 6 : 3);
+    const int statValY = ledgerHeadY + smallLH + (isHiDpi ? 18 : (isDxg ? 16 : 10));
+    const int statLblY = statValY + ui12LH + (isHiDpi ? 8 : (isDxg ? 6 : 3));
     const int divTop = statValY - 2;
-    const int divBot = std::min(ledgerBot - 10, statLblY + smallLH);
+    const int divBot = std::min(ledgerBot - (isHiDpi ? 16 : 10), statLblY + smallLH);
 
     for (int i = 0; i < 4; ++i) {
       const int cx = leftX + i * colW;
@@ -1331,21 +1346,22 @@ void HomeActivity::render(RenderLock&&) {
     }
 
     // ---- 4. Bottom Navigation Bar (reserved from bottom so Also Reading never collides) ----
-    const int navH = isDxg ? 68 : 54;
-    const int navTop = content.y + content.height - navH - (isDxg ? 14 : 10);
+    const int navH = isHiDpi ? 92 : (isDxg ? 68 : 54);
+    const int navPadB = isHiDpi ? 18 : (isDxg ? 14 : 10);
+    const int navTop = content.y + content.height - navH - navPadB;
     renderer.drawLine(leftX, navTop, rightX, navTop, true);
 
     const auto nav = buildCinderBottomNav(slotItem());
     const int navCount = static_cast<int>(nav.size());
-    const int navGap = isDxg ? 14 : 10;
+    const int navGap = isHiDpi ? 18 : (isDxg ? 14 : 10);
     const int tabW = (innerW - navGap * std::max(0, navCount - 1)) / std::max(1, navCount);
-    const int tabY = navTop + (isDxg ? 12 : 9);
-    const int tabH = navH - (isDxg ? 16 : 12);
+    const int tabY = navTop + (isHiDpi ? 14 : (isDxg ? 12 : 9));
+    const int tabH = navH - (isHiDpi ? 20 : (isDxg ? 16 : 12));
 
     for (int i = 0; i < navCount; ++i) {
       const int tx = leftX + i * (tabW + navGap);
       const bool active = (selectorIndex == navBase + i);
-      hits.add(navBase + i, tx, navTop, tabW + navGap, navH + (isDxg ? 14 : 10));
+      hits.add(navBase + i, tx, navTop, tabW + navGap, navH + navPadB);
       std::string lbl = nav[i].label;
       if (nav[i].showCount && gCinderHome.libraryBookCount > 0) {
         lbl += " (" + std::to_string(gCinderHome.libraryBookCount) + ")";
