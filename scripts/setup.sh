@@ -5,7 +5,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 ZIG_VERSION="0.14.0"
-ZIG_ARCH="linux-$(uname -m)"
+HOST_OS="$(uname -s)"
+HOST_ARCH="$(uname -m)"
+if [ "$HOST_OS" = "Darwin" ]; then
+  [ "$HOST_ARCH" = "arm64" ] && HOST_ARCH="aarch64"
+  ZIG_ARCH="macos-${HOST_ARCH}"
+else
+  ZIG_ARCH="linux-${HOST_ARCH}"
+fi
 ZIG_DIR="$ROOT/toolchain/zig-${ZIG_ARCH}-${ZIG_VERSION}"
 ZIG_URL="https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-${ZIG_VERSION}.tar.xz"
 
@@ -34,3 +41,4 @@ echo "==> Setup complete! Build with:"
 echo "    Kindle Keyboard 3:   make -j\$(nproc) kindle3 && make package"
 echo "    Kindle DX Graphite:  make -j\$(nproc) kindledx && make package-dx"
 echo "    Kindle Paperwhite 1: make -j\$(nproc) pw1 && make package-pw1"
+echo "    Kindle Paperwhite 5: make -j\$(nproc) pw5 && make package-pw5"

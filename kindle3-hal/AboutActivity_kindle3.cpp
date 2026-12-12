@@ -109,7 +109,10 @@ std::string readCpuSummary() {
     if (std::fscanf(f, "%d", &curKhz) != 1) curKhz = 0;
     std::fclose(f);
   }
-#if defined(KINDLE_PW1_NATIVE)
+#if defined(KINDLE_PW5_NATIVE)
+  const char* soc = "MediaTek MT8110/MT8113 (Cortex-A53)";
+  const int fallbackMhz = 1000;
+#elif defined(KINDLE_PW1_NATIVE)
   const char* soc = "Freescale i.MX50 (Cortex-A8)";
   const int fallbackMhz = 800;
 #elif defined(KINDLE_VOYAGE_NATIVE)
@@ -273,7 +276,10 @@ void AboutActivity::onEnter() {
 void AboutActivity::collectSystemInfo() {
   info_.deviceName = kindle3::device_name::get();
 
-#if defined(KINDLE_PW1_NATIVE)
+#if defined(KINDLE_PW5_NATIVE)
+  info_.modelName = "Amazon Kindle Paperwhite (11th Gen)";
+  info_.displayLine = "1236x1648 · 300 PPI";
+#elif defined(KINDLE_PW1_NATIVE)
   info_.modelName = "Amazon Kindle Paperwhite";
   info_.displayLine = "758x1024 · 212 PPI";
 #elif defined(KINDLE_VOYAGE_NATIVE)

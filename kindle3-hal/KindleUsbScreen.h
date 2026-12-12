@@ -192,6 +192,8 @@ inline void drawUsbScreenToFramebuffer(bool connected) {
   renderer.drawText(SMALL_FONT_ID, leftX, footTextY, "CinderOS", true, EpdFontFamily::BOLD);
 #if defined(KINDLE_DX_NATIVE)
   const char* model = "Kindle DX Graphite";
+#elif defined(KINDLE_PW5_NATIVE)
+  const char* model = "Kindle Paperwhite 5";
 #elif defined(KINDLE_PW1_NATIVE)
   const char* model = "Kindle Paperwhite";
 #else

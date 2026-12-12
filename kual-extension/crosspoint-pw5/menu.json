@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "name": "CinderOS (PW5 Test)",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Launch CinderOS (PW5 Test)",
+          "priority": 1,
+          "action": "./bin/launch.sh",
+          "params": "",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Launch CinderOS (PW5 Capture Frames)",
+          "priority": 2,
+          "action": "./bin/launch.sh",
+          "params": "--dump-fb",
+          "exitmenu": true,
+          "status": false
+        },
+        {
+          "name": "Inspect PW5 Hardware (Safe Log Only)",
+          "priority": 3,
+          "action": "./bin/inspect-pw5.sh",
+          "params": "",
+          "exitmenu": false,
+          "status": false
+        }
+      ]
+    }
+  ]
+}

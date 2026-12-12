@@ -143,7 +143,11 @@ inline int32_t weightStrength26_6(uint8_t w, int32_t px26_6) {
 inline int32_t embolden26_6ForFont(const void* ttfFontPtr, uint16_t sizePx) {
   if (sizePx == 0) return 0;
   const int32_t px26_6 = static_cast<int32_t>(sizePx) * 64;
-#ifdef KINDLE_PW1_NATIVE
+#if defined(KINDLE_PW5_NATIVE)
+  // Paperwhite 5 (300 PPI Carta 1200, 270 DPI raster): light baseline emboldening so fine stems
+  // hold crisp print weight without over-darkening high-DPI glyphs.
+  const int32_t base = weightStrength26_6(1, px26_6);
+#elif defined(KINDLE_PW1_NATIVE)
   // Paperwhite (212 PPI): fonts are rasterized at 190 DPI to keep K3 physical sizes, but the
   // auto-hinter still snaps stems to ~2 whole pixels, which is physically ~20% thinner than the
   // same 2 px on the 167-PPI K3. Every font (UI included) gets the "+2 (Medium)" strength on top,

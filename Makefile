@@ -10,6 +10,8 @@
 #   make package-voyage  -> dist/kual-extensions/crosspoint-voyage/ + dist/crosspoint-voyage-kual.tar.gz
 #   make pw1             -> build/crosspoint-pw1           (static ARMv7-A ELF binary for Kindle Paperwhite 2012, 758x1024)
 #   make package-pw1     -> dist/kual-extensions/crosspoint-pw1/ + dist/crosspoint-pw1-kual.tar.gz
+#   make pw5             -> build/crosspoint-pw5           (static ARMv8/A53 ELF binary for Kindle Paperwhite 5 / SE, 1236x1648)
+#   make package-pw5     -> dist/kual-extensions/crosspoint-pw5/ + dist/crosspoint-pw5-kual.tar.gz
 #   make clean           -> remove build artifacts
 
 CINDEROS_VERSION ?= 0.2.0
@@ -22,8 +24,12 @@ HAL         := kindle3-hal
 DX_HAL      := kindle-dx-hal
 VOYAGE_HAL  := kindle-voyage-hal
 PW1_HAL     := kindle-pw1-hal
+PW5_HAL     := kindle-pw5-hal
+HOST_OS     := $(shell uname -s)
 HOST_ARCH   := $(shell uname -m)
-ZIG         := $(if $(wildcard $(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig),$(ROOT)/toolchain/zig-linux-$(HOST_ARCH)-0.14.0/zig,$(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig)
+ZIG_OS      := $(if $(filter Darwin,$(HOST_OS)),macos,linux)
+ZIG_ARCH    := $(if $(filter arm64,$(HOST_ARCH)),aarch64,$(HOST_ARCH))
+ZIG         := $(if $(wildcard $(ROOT)/toolchain/zig-$(ZIG_OS)-$(ZIG_ARCH)-0.14.0/zig),$(ROOT)/toolchain/zig-$(ZIG_OS)-$(ZIG_ARCH)-0.14.0/zig,$(ROOT)/toolchain/zig-linux-x86_64-0.14.0/zig)
 
 # ---- Include Paths (kindle3-hal FIRST so it cleanly overlays simulator HALs) ----
 COMMON_INCLUDES := \
@@ -380,9 +386,48 @@ PW1_OBJS := \
 	$(patsubst %.cpp,$(PW1_BUILD)/%.o,$(PW1_SHARED_CPP) $(PW1_HAL_CPP)) \
 	$(patsubst %.c,$(PW1_BUILD)/%.o,$(SHARED_C))
 
-$(K3_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(DX_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(PW1_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(SIM_BUILD)/$(HAL)/KindleEmbeddedBitter.o: $(EMBEDDED_BITTER_TTF)
+# ---- Target 5: Kindle Paperwhite 5 / SE (1236x1648 @ 300 PPI, MT8110/MT8113 Cortex-A53, FW 5.14+) ----
+# Runs the Kindle touch CinderOS interface (Editorial theme, Home ledger, Notebook, Settings,
+# Frontlight + Warmth panel, reader patches) on top of PW5 MediaTek EPDC drivers in kindle-pw5-hal/.
+# Defines both KINDLE_PW1_NATIVE (enables shared touch UI) and KINDLE_PW5_NATIVE (300 PPI overrides).
+PW5_BUILD    := build/pw5
+PW5_BIN      := build/crosspoint-pw5
+PW5_DEBUG    := build/crosspoint-pw5.debug
+PW5_INCLUDES := -I$(PW5_HAL) $(COMMON_INCLUDES)
+PW5_DEFS     := \
+	-DFREEINK_DEVICE_KINDLE_PW5=1 \
+	-DFREEINK_FONT_ENABLE_NATIVE_HINTING=1 \
+	-DFREEINK_FONT_ENABLE_CFF=1 \
+	-DCINDEROS_VERSION=\"$(CINDEROS_VERSION)\" \
+	-DCROSSPOINT_VERSION=\"$(CINDEROS_VERSION)-pw5\" \
+	$(COMMON_BASE_DEFS)
+PW5_CC       := $(ZIG) cc -target arm-linux-musleabihf -mcpu=cortex_a53
+PW5_CXX      := $(ZIG) c++ -target arm-linux-musleabihf -mcpu=cortex_a53
+PW5_CFLAGS   := -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_PW1_NATIVE=1 -DKINDLE_PW5_NATIVE=1 $(PW5_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(PW5_INCLUDES) $(COMMON_WARN)
+PW5_CXXFLAGS := -std=gnu++20 -O2 -ffunction-sections -fdata-sections -DKINDLE3_NATIVE=1 -DKINDLE_PW1_NATIVE=1 -DKINDLE_PW5_NATIVE=1 -include $(HAL)/KindleCompat.h $(PW5_DEFS) -ULOG_LEVEL -DLOG_LEVEL=1 $(PW5_INCLUDES) $(COMMON_WARN)
+PW5_LDFLAGS  := -static -Wl,--gc-sections -lpthread
 
-.PHONY: all kindle3 kindledx voyage dropbear-voyage pw1 sim package package-dx package-voyage package-pw1 installer serve-installer clean
+PW5_SHARED_CPP := $(filter-out $(SIM)/src/HalStorage.cpp $(SIM)/src/HalFrontlight.cpp $(SIM)/src/ESP.cpp,$(SHARED_CPP))
+PW5_HAL_CPP := \
+	$(CP)/src/activities/util/KeyboardEntryActivity.cpp \
+	$(HAL)/HalClock_kindle3.cpp \
+	$(HAL)/HalStorage_kindle3.cpp \
+	$(HAL)/OnboardingActivity_kindle3.cpp \
+	$(PW5_HAL)/ESP_pw5.cpp \
+	$(PW5_HAL)/HalDisplay_pw5.cpp \
+	$(PW5_HAL)/HalGPIO_pw5.cpp \
+	$(PW5_HAL)/HalPowerManager_pw5.cpp \
+	$(PW5_HAL)/HalFrontlight_pw5.cpp \
+	$(PW5_HAL)/HalWiFi_pw5.cpp \
+	$(PW5_HAL)/pw5_main.cpp
+
+PW5_OBJS := \
+	$(patsubst %.cpp,$(PW5_BUILD)/%.o,$(PW5_SHARED_CPP) $(PW5_HAL_CPP)) \
+	$(patsubst %.c,$(PW5_BUILD)/%.o,$(SHARED_C))
+
+$(K3_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(DX_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(PW1_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(PW5_BUILD)/$(HAL)/KindleEmbeddedBitter.o $(SIM_BUILD)/$(HAL)/KindleEmbeddedBitter.o: $(EMBEDDED_BITTER_TTF)
+
+.PHONY: all kindle3 kindledx voyage dropbear-voyage pw1 pw5 sim package package-dx package-voyage package-pw1 package-pw5 installer serve-installer clean
 
 all: kindle3
 
@@ -394,6 +439,8 @@ voyage: $(VOYAGE_BIN)
 
 pw1: $(PW1_BIN)
 
+pw5: $(PW5_BIN)
+
 dropbear-voyage: $(VOYAGE_DROPBEAR)
 
 sim: $(SIM_BIN)
@@ -401,7 +448,7 @@ sim: $(SIM_BIN)
 $(K3_BIN): $(K3_OBJS)
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(K3_OBJS) -o $(K3_DEBUG) $(K3_LDFLAGS)
-	$(ZIG) objcopy --strip-all $(K3_DEBUG) $@
+	$(K3_CXX) $(K3_OBJS) -o $@ $(K3_LDFLAGS) -Wl,-s
 	@echo "Built Kindle Keyboard 3 ARM binary: $@ (symbols: $(K3_DEBUG))"
 	@ls -lh $@ $(K3_DEBUG)
 
@@ -474,7 +521,7 @@ $(K3_BUILD)/%.o: %.c
 $(DX_BIN): $(DX_OBJS)
 	@mkdir -p $(dir $@)
 	$(K3_CXX) $(DX_OBJS) -o $(DX_DEBUG) $(K3_LDFLAGS)
-	$(ZIG) objcopy --strip-all $(DX_DEBUG) $@
+	$(K3_CXX) $(DX_OBJS) -o $@ $(K3_LDFLAGS) -Wl,-s
 	@echo "Built Kindle DX ARM binary: $@ (symbols: $(DX_DEBUG))"
 	@ls -lh $@ $(DX_DEBUG)
 
@@ -563,7 +610,7 @@ $(DX_BUILD)/%.o: %.c
 $(VOYAGE_BIN): $(VOYAGE_OBJS)
 	@mkdir -p $(dir $@)
 	$(VOYAGE_CXX) $(VOYAGE_OBJS) -o $(VOYAGE_DEBUG) $(VOYAGE_LDFLAGS)
-	$(ZIG) objcopy --strip-all $(VOYAGE_DEBUG) $@
+	$(VOYAGE_CXX) $(VOYAGE_OBJS) -o $@ $(VOYAGE_LDFLAGS) -Wl,-s
 	@echo "Built Kindle Voyage ARM binary: $@ (symbols: $(VOYAGE_DEBUG))"
 	@ls -lh $@ $(VOYAGE_DEBUG)
 
@@ -732,7 +779,7 @@ package-voyage: $(VOYAGE_BIN) $(VOYAGE_DROPBEAR)
 $(PW1_BIN): $(PW1_OBJS)
 	@mkdir -p $(dir $@)
 	$(PW1_CXX) $(PW1_OBJS) -o $(PW1_DEBUG) $(PW1_LDFLAGS)
-	$(ZIG) objcopy --strip-all $(PW1_DEBUG) $@
+	$(PW1_CXX) $(PW1_OBJS) -o $@ $(PW1_LDFLAGS) -Wl,-s
 	@echo "Built Kindle Paperwhite ARM binary: $@ (symbols: $(PW1_DEBUG))"
 	@ls -lh $@ $(PW1_DEBUG)
 
@@ -844,6 +891,8 @@ $(PW1_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks
 	$(PW1_CXX) $(PW1_CXXFLAGS) -c $< -o $@
 
 package-pw1: $(PW1_BIN)
+
+pw5: $(PW5_BIN)
 	@rm -rf dist/kual-extensions/crosspoint-pw1
 	@mkdir -p dist/kual-extensions/crosspoint-pw1/bin dist/kual-extensions/crosspoint-pw1/sleep
 	cp -r kual-extension/crosspoint-pw1/* dist/kual-extensions/crosspoint-pw1/
@@ -856,6 +905,155 @@ package-pw1: $(PW1_BIN)
 	@rm -rf dist/stage-pw1
 	@echo "Packaged Kindle Paperwhite KUAL extension: dist/crosspoint-pw1-kual.tar.gz"
 	@ls -lh dist/crosspoint-pw1-kual.tar.gz
+
+# ---- Kindle Paperwhite 5 / SE rules (300 PPI Carta 1200 + MTK EPDC drivers) ----
+PW5_MARGIN_SED := s@SETTINGS\.screenMargin@((SETTINGS.screenMargin * 300 + 83) / 167)@g
+
+$(PW5_BIN): $(PW5_OBJS)
+	@mkdir -p $(dir $@)
+	$(PW5_CXX) $(PW5_OBJS) -o $(PW5_DEBUG) $(PW5_LDFLAGS)
+	$(PW5_CXX) $(PW5_OBJS) -o $@ $(PW5_LDFLAGS) -Wl,-s
+	@echo "Built Kindle Paperwhite 5 ARM binary: $@ (symbols: $(PW5_DEBUG))"
+	@ls -lh $@ $(PW5_DEBUG)
+
+$(PW5_BUILD)/$(CP)/src/activities/reader/EpubReaderActivity.o: $(CP)/src/activities/reader/EpubReaderActivity.cpp scripts/patch-k3-epub-reader.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3PageCache.h $(HAL)/Kindle3ReaderJump.h $(HAL)/Kindle3ReadingStats.h $(HAL)/Kindle3TextTone.h $(HAL)/NoteEditorActivity.h $(HAL)/PageHighlightsActivity.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-epub-reader.py $< $@.gen0.cpp && \
+	sed -e '$(PW5_MARGIN_SED)' $@.gen0.cpp > $@.gen.cpp && rm -f $@.gen0.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/settings/TextSettingsPreview.o: $(CP)/src/activities/settings/TextSettingsPreview.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'SETTINGS.screenMargin' $< || { echo "PW5 margin anchor missing in $<" >&2; exit 1; }
+	sed -e '$(PW5_MARGIN_SED)' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/settings -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/reader/EpubReaderMenuActivity.o: $(CP)/src/activities/reader/EpubReaderMenuActivity.cpp scripts/patch-k3-reader-menu.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesStore.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-reader-menu.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/reader/ClipSelectionActivity.o: $(CP)/src/activities/reader/ClipSelectionActivity.cpp scripts/patch-k3-clip-selection.py $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-clip-selection.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/reader/EpubReaderClippingListActivity.o: $(CP)/src/activities/reader/EpubReaderClippingListActivity.cpp scripts/patch-k3-clipping-list.py $(HAL)/Kindle3ClipNoteIntent.h $(HAL)/Kindle3NotesExport.h $(HAL)/Kindle3NotesStore.h $(HAL)/NoteEditorActivity.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-clipping-list.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/reader/DictionaryWordSelectActivity.o: $(CP)/src/activities/reader/DictionaryWordSelectActivity.cpp scripts/patch-k3-dict-popup.py $(HAL)/DictionaryPopupActivity.h $(HAL)/Kindle3ClipNoteIntent.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-dict-popup.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/library/LibraryListActivity.o: $(CP)/src/activities/library/LibraryListActivity.cpp scripts/patch-k3-library-files-tab.py $(HAL)/Kindle3BookUnread.h $(HAL)/Kindle3FinishedBooks.h $(HAL)/Kindle3HiddenBooks.h $(HAL)/KindleKeyboardInput.h $(PW5_HAL)/components/HeaderBackTapTarget.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-library-files-tab.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/library -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/boot_sleep/SleepActivity.o: $(CP)/src/activities/boot_sleep/SleepActivity.cpp scripts/patch-k3-sleep-screen.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-sleep-screen.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/boot_sleep -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/lib/EpdFont/TtfEpdFont.o: $(CP)/lib/EpdFont/TtfEpdFont.cpp $(HAL)/Kindle3TextTone.h $(HAL)/KindleUnicodeSpaceFallback.h scripts/patch-ttf-epdfont.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-ttf-epdfont.py kindle3-pw5 $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/main.o: $(CP)/src/main.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'millis() - lastMemPrint >= 10000' $< || { echo "PW5 MEM-log anchor missing in $<" >&2; exit 1; }
+	sed -e 's@millis() - lastMemPrint >= 10000@false \&\& millis() - lastMemPrint >= 10000@' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/lib/GfxRenderer/GfxRenderer.o: $(CP)/lib/GfxRenderer/GfxRenderer.cpp
+	@mkdir -p $(dir $@)
+	@grep -q 'getSizeInPixels() \* compression' $< || { echo "PW5 line-height anchor missing in $<" >&2; exit 1; }
+	sed -e 's@getSizeInPixels() \* compression@getSizeInPixels() * (270.0f / FONT_RASTER_DPI) * compression@' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/GfxRenderer -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/lib/LibraryIndex/LibraryBuilder.o: $(CP)/lib/LibraryIndex/LibraryBuilder.cpp $(HAL)/Kindle3FileFilter.h
+	@mkdir -p $(dir $@)
+	sed -e 's@#include "LibraryBuilder.h"@#include "LibraryBuilder.h"\n#include "Kindle3FileFilter.h"@' \
+	    -e 's@constexpr std::string_view ROOTS\[\] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@if (kindle3::file_filter::isSkippedLibraryDir(isNormalizedPath ? path : normalizeLibraryRootAliases(path))) return true; constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};@' \
+	    -e 's@return FsHelpers::checkFileExtension(path, "\.epub") || FsHelpers::checkFileExtension(path, "\.txt") ||@return kindle3::file_filter::isAllowedLibraryExtension(path); if (false) return FsHelpers::checkFileExtension(path, ".epub") || FsHelpers::checkFileExtension(path, ".txt") ||@' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/LibraryIndex -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/activities/home/FileBrowserActivity.o: $(CP)/src/activities/home/FileBrowserActivity.cpp scripts/patch-k3-file-browser.py $(HAL)/Kindle3FileFilter.h $(HAL)/KindleTouch.h
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-k3-file-browser.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/home -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Route CatalogScreens and MappedInputManager through PW5's 300-PPI HeaderBackTapTarget.h.
+# MappedInputManager.cpp lives in $(CP)/src/, where quoted "components/HeaderBackTapTarget.h"
+# would otherwise resolve to $(CP)/src/components/HeaderBackTapTarget.h (12px padding) before -I$(PW5_HAL).
+$(PW5_BUILD)/$(CP)/src/components/CatalogScreens.o: $(CP)/src/components/CatalogScreens.cpp $(PW5_HAL)/components/HeaderBackTapTarget.h
+	@mkdir -p $(dir $@)
+	sed 's|#include "HeaderBackTapTarget.h"|#include <components/HeaderBackTapTarget.h>|' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/components -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/src/MappedInputManager.o: $(CP)/src/MappedInputManager.cpp $(PW5_HAL)/components/HeaderBackTapTarget.h
+	@mkdir -p $(dir $@)
+	@grep -q '#include "components/HeaderBackTapTarget.h"' $< || { echo "PW5 HeaderBackTapTarget anchor missing in $<" >&2; exit 1; }
+	sed 's|#include "components/HeaderBackTapTarget.h"|#include <components/HeaderBackTapTarget.h>|' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Reuse FontDecompressor page slots for the same fontData across accumulating prewarm passes.
+$(PW5_BUILD)/$(CP)/lib/EpdFont/FontDecompressor.o: $(CP)/lib/EpdFont/FontDecompressor.cpp scripts/patch-pw5-font-decompressor.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-pw5-font-decompressor.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/EpdFont -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Scale the reader bottom toolbar (<, >, scrubber, tool icons, panel checkboxes) for 300 PPI.
+$(PW5_BUILD)/$(CP)/src/activities/reader/ReaderToolbarUi.o: $(CP)/src/activities/reader/ReaderToolbarUi.cpp scripts/patch-pw5-reader-toolbar.py
+	@mkdir -p $(dir $@)
+	python3 scripts/patch-pw5-reader-toolbar.py $< $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities/reader -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+# Scale the top status-bar tap target for opening the frontlight/warmth panel to 300 PPI (44px -> 88px).
+$(PW5_BUILD)/$(CP)/src/activities/ActivityManager.o: $(CP)/src/activities/ActivityManager.cpp $(PW5_HAL)/components/HeaderBackTapTarget.h
+	@mkdir -p $(dir $@)
+	@grep -q 'ty < 44 && !HeaderBackTapTarget::contains' $< || { echo "PW5 status-bar tap anchor missing in $<" >&2; exit 1; }
+	sed 's|ty < 44 && !HeaderBackTapTarget::contains|ty < 88 \&\& !HeaderBackTapTarget::contains|' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/activities -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(HAL)/%.o: $(HAL)/%.cpp $(wildcard $(HAL)/*.h) $(wildcard $(PW5_HAL)/*.h) $(wildcard $(PW5_HAL)/components/*.h)
+	@mkdir -p $(dir $@)
+	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
+
+$(PW5_BUILD)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
+
+$(PW5_BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(PW5_CC) $(PW5_CFLAGS) -c $< -o $@
+
+$(PW5_BUILD)/$(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.o: $(CP)/lib/Epub/Epub/converters/%ToFramebufferConverter.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	sed 's|#include "DirectPixelWriter.h"|#include "Epub/converters/DirectPixelWriter.h"|' $< > $@.gen.cpp && \
+	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/lib/Epub/Epub/converters -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
+
+$(PW5_BUILD)/$(CP)/lib/Epub/Epub/blocks/ImageBlock.o: $(CP)/lib/Epub/Epub/blocks/ImageBlock.cpp $(PW5_HAL)/Epub/converters/DirectPixelWriter.h
+	@mkdir -p $(dir $@)
+	$(PW5_CXX) $(PW5_CXXFLAGS) -c $< -o $@
+
+package-pw5: $(PW5_BIN)
+	@rm -rf dist/kual-extensions/crosspoint-pw5
+	@mkdir -p dist/kual-extensions/crosspoint-pw5/bin dist/kual-extensions/crosspoint-pw5/sleep
+	cp -r kual-extension/crosspoint-pw5/* dist/kual-extensions/crosspoint-pw5/
+	cp $(PW5_BIN) dist/kual-extensions/crosspoint-pw5/bin/crosspoint-pw5
+	cp kual-extension/crosspoint/sleep/*.bmp dist/kual-extensions/crosspoint-pw5/sleep/
+	chmod +x dist/kual-extensions/crosspoint-pw5/bin/*.sh dist/kual-extensions/crosspoint-pw5/bin/crosspoint-pw5
+	@rm -rf dist/stage-pw5 && mkdir -p dist/stage-pw5
+	cp -r dist/kual-extensions/crosspoint-pw5 dist/stage-pw5/crosspoint-pw5
+	tar -czf dist/crosspoint-pw5-kual.tar.gz -C dist/stage-pw5 crosspoint-pw5
+	@rm -rf dist/stage-pw5
+	@echo "Packaged Kindle Paperwhite 5 KUAL extension: dist/crosspoint-pw5-kual.tar.gz"
+	@ls -lh dist/crosspoint-pw5-kual.tar.gz
 
 installer: $(K3_BIN) $(DX_BIN) $(PW1_BIN)
 	CINDEROS_VERSION="$(CINDEROS_VERSION)" bash scripts/build-installer-payloads.sh

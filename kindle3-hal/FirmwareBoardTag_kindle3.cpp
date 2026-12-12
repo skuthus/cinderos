@@ -10,6 +10,10 @@ constexpr size_t MAGIC_LEN = sizeof("CROSSPOINT-BOARD-V1:") - 1;
 
 #ifdef KINDLE_DX_NATIVE
 const char TAG[] = "CROSSPOINT-BOARD-V1:kindledx;";
+#elif defined(KINDLE_PW5_NATIVE)
+const char TAG[] = "CROSSPOINT-BOARD-V1:pw5;";
+#elif defined(KINDLE_PW1_NATIVE)
+const char TAG[] = "CROSSPOINT-BOARD-V1:pw1;";
 #else
 const char TAG[] = "CROSSPOINT-BOARD-V1:kindle3;";
 #endif
