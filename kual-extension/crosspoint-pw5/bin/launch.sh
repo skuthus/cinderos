@@ -756,6 +756,11 @@ do_usb_drive_mode() {
   pause_volumd
   rm -f "$USB_CONNECTED_FB4" "$USB_PAINTED_FLAG"
   cd "$CROSSPOINT_STORAGE_ROOT" || exit 1
+  if [ "$_lent" -eq 1 ]; then
+    mkdir -p "$CROSSPOINT_STORAGE_ROOT/.crosspoint" 2>/dev/null || true
+    touch "$CROSSPOINT_STORAGE_ROOT/.crosspoint/library.dirty" 2>/dev/null || true
+    logmsg "USB: marked library index dirty for auto-reindex"
+  fi
   if ! stage_binary; then
     logmsg "USB: failed to re-stage binary"
     exit 1
