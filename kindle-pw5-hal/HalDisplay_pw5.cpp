@@ -71,6 +71,10 @@ bool frameBufferLent = false;
 MxcFbDevice fbDev;
 // Portrait 8-bit shadow buffer (1236x1648 = ~2.0 MB) for framebuffer blitting & PGM capture.
 std::array<uint8_t, static_cast<size_t>(kPhysWidth) * kPhysHeight> portraitGray{};
+// Last frame sent to /dev/fb0 for fast dirty-rect partial updates on list scrolls & UI taps.
+std::array<uint8_t, static_cast<size_t>(kPhysWidth) * kPhysHeight> lastBlittedGray{};
+bool lastBlittedValid = false;
+bool lastFrameHadGrayscale = true;
 std::atomic<int> dumpFrameCounter{0};
 
 void clearGrayscalePlanes() {
@@ -241,10 +245,64 @@ void waitComplete(uint32_t marker) {
   fbDev.lastWaitedMarker = marker;
 }
 
+bool computeDirtyRect(int &x1, int &y1, int &x2, int &y2) {
+  int minX = kPhysWidth;
+  int maxX = -1;
+  int minY = kPhysHeight;
+  int maxY = -1;
+  for (int y = 0; y < kPhysHeight; ++y) {
+    const uint8_t *cur = portraitGray.data() + static_cast<size_t>(y) * kPhysWidth;
+    const uint8_t *prev = lastBlittedGray.data() + static_cast<size_t>(y) * kPhysWidth;
+    if (std::memcmp(cur, prev, kPhysWidth) == 0) continue;
+    if (y < minY) minY = y;
+    maxY = y;
+    int lx = 0;
+    while (lx < minX && cur[lx] == prev[lx]) ++lx;
+    if (lx < minX) minX = lx;
+    int rx = kPhysWidth - 1;
+    while (rx > maxX && cur[rx] == prev[rx]) --rx;
+    if (rx > maxX) maxX = rx;
+  }
+  if (maxY < minY || maxX < minX) return false;
+  x1 = minX;
+  y1 = minY;
+  x2 = maxX + 1;
+  y2 = maxY + 1;
+  // Kindle EPDC drivers can hang on 1x1 pixel updates; pad to at least 2x2.
+  if (x2 - x1 < 2) {
+    if (x2 < kPhysWidth) ++x2;
+    else if (x1 > 0) --x1;
+  }
+  if (y2 - y1 < 2) {
+    if (y2 < kPhysHeight) ++y2;
+    else if (y1 > 0) --y1;
+  }
+  return true;
+}
+
+void copyInvertedRow(uint8_t *dst, const uint8_t *src, int len) {
+  int i = 0;
+  constexpr uint64_t kInvMask = 0xFFFFFFFFFFFFFFFFULL;
+  for (; i + 8 <= len; i += 8) {
+    uint64_t v = 0;
+    std::memcpy(&v, src + i, 8);
+    v ^= kInvMask;
+    std::memcpy(dst + i, &v, 8);
+  }
+  for (; i < len; ++i) {
+    dst[i] = static_cast<uint8_t>(~src[i]);
+  }
+}
+
 void blitPortraitToMxcFb(int x1, int y1, int x2, int y2, uint32_t waveform, bool fullMode) {
   dumpPortraitPgmIfRequested();
 
   if (fbDev.fd < 0 || !fbDev.map) return;
+
+  // Narrow full-frame non-flashing updates to the exact changed bounding box for fast scrolling.
+  if (!fullMode && lastBlittedValid && x1 == 0 && y1 == 0 && x2 == kPhysWidth && y2 == kPhysHeight) {
+    if (!computeDirtyRect(x1, y1, x2, y2)) return;
+  }
 
   x1 = std::max(0, std::min(x1, fbDev.xres));
   y1 = std::max(0, std::min(y1, fbDev.yres));
@@ -267,16 +325,19 @@ void blitPortraitToMxcFb(int x1, int y1, int x2, int y2, uint32_t waveform, bool
   }
 
   if (fbDev.bpp == 8) {
+    const int span = copyW - x1;
     for (int y = y1; y < copyH; ++y) {
-      const uint8_t *src = portraitGray.data() + static_cast<size_t>(y) * kPhysWidth;
-      uint8_t *dst = fbDev.map + static_cast<size_t>(y) * fbDev.lineLength;
+      const uint8_t *src = portraitGray.data() + static_cast<size_t>(y) * kPhysWidth + x1;
+      uint8_t *dst = fbDev.map + static_cast<size_t>(y) * fbDev.lineLength + x1;
       if (fbDev.invertFbPolarity) {
-        for (int x = x1; x < copyW; ++x) {
-          dst[x] = static_cast<uint8_t>(255 - src[x]);
-        }
+        copyInvertedRow(dst, src, span);
       } else {
-        std::memcpy(dst + x1, src + x1, static_cast<size_t>(copyW - x1));
+        std::memcpy(dst, src, static_cast<size_t>(span));
       }
+      std::memcpy(lastBlittedGray.data() + static_cast<size_t>(y) * kPhysWidth + x1, src, static_cast<size_t>(span));
+    }
+    if (x1 == 0 && y1 == 0 && copyW == kPhysWidth && copyH == kPhysHeight) {
+      lastBlittedValid = true;
     }
   } else if (fbDev.bpp == 32) {
     for (int y = y1; y < copyH; ++y) {
@@ -511,6 +572,7 @@ bool presentCachedFrame(const uint8_t *srcFb4, const uint8_t *srcBwFb, bool /*is
   bool full = false;
   chooseWaveform(mode, wf, full);
   blitPortraitToMxcFb(0, 0, kPhysWidth, kPhysHeight, wf, full);
+  lastFrameHadGrayscale = true;
   return true;
 }
 
@@ -818,8 +880,15 @@ void HalDisplay::refreshDisplay(RefreshMode mode, bool /*turnOffScreen*/) {
   renderBwToPortrait(fb, inverted);
   uint32_t wf = WAVEFORM_MODE_GL16;
   bool full = false;
-  chooseWaveform(mode, wf, full);
+  if (mode == FAST_REFRESH && !lastFrameHadGrayscale) {
+    // Pure 1-bit B&W UI frames (Library/Settings scrolling) use fast DU (~120ms vs ~350ms GL16).
+    wf = WAVEFORM_MODE_DU;
+    full = false;
+  } else {
+    chooseWaveform(mode, wf, full);
+  }
   blitPortraitToMxcFb(0, 0, kPhysWidth, kPhysHeight, wf, full);
+  lastFrameHadGrayscale = false;
   sim_screen_text::flush();
 }
 
@@ -915,6 +984,7 @@ void HalDisplay::displayGrayBuffer(bool /*turnOffScreen*/, const unsigned char *
     full = false;
   }
   blitPortraitToMxcFb(0, 0, kPhysWidth, kPhysHeight, wf, full);
+  lastFrameHadGrayscale = true;
   gsState.pendingRefreshMode = FAST_REFRESH;
 }
 

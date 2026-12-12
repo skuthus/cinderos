@@ -37,10 +37,10 @@ constexpr int kNumButtons = 7;
 constexpr int kPhysWidth = HalDisplay::DISPLAY_HEIGHT;   // 1236
 constexpr int kPhysHeight = HalDisplay::DISPLAY_WIDTH;   // 1648
 
-// Touch thresholds tuned for 300 PPI.
-constexpr float kTouchTapSlopPx = 42.0f;
-constexpr float kTouchSwipeMinPx = 68.0f;
-constexpr unsigned long kTouchSwipeMaxMs = 1500;
+// Touch thresholds tuned for 300 PPI: eliminate tap/swipe dead zone and allow relaxed drags.
+constexpr float kTouchTapSlopPx = 36.0f;
+constexpr float kTouchSwipeMinPx = 40.0f;
+constexpr unsigned long kTouchSwipeMaxMs = 2500;
 constexpr unsigned long kTouchLongPressMs = 500;
 
 struct EvdevNode {
@@ -861,6 +861,10 @@ void HalGPIO::update() {
       ssize_t n = read(node.fd, &ev, sizeof(ev));
       if (n != static_cast<ssize_t>(sizeof(ev))) break;
       handleEvdevEvent(node, ev, node.pendingFullRefresh);
+      // Stop at a gesture-complete SYN_REPORT so back-to-back quick flicks each get their own loop().
+      if (node.isTouch && ev.type == EV_SYN && ev.code == SYN_REPORT && touchState.releasedThisFrame) {
+        break;
+      }
     }
     if (node.isTouch && node.pendingFullRefresh) {
       triggerFullRefresh = true;

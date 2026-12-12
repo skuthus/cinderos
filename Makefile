@@ -995,10 +995,9 @@ $(PW5_BUILD)/$(CP)/src/components/CatalogScreens.o: $(CP)/src/components/Catalog
 	sed 's|#include "HeaderBackTapTarget.h"|#include <components/HeaderBackTapTarget.h>|' $< > $@.gen.cpp && \
 	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src/components -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
-$(PW5_BUILD)/$(CP)/src/MappedInputManager.o: $(CP)/src/MappedInputManager.cpp $(PW5_HAL)/components/HeaderBackTapTarget.h
+$(PW5_BUILD)/$(CP)/src/MappedInputManager.o: $(CP)/src/MappedInputManager.cpp $(PW5_HAL)/components/HeaderBackTapTarget.h scripts/patch-pw5-mapped-input.py
 	@mkdir -p $(dir $@)
-	@grep -q '#include "components/HeaderBackTapTarget.h"' $< || { echo "PW5 HeaderBackTapTarget anchor missing in $<" >&2; exit 1; }
-	sed 's|#include "components/HeaderBackTapTarget.h"|#include <components/HeaderBackTapTarget.h>|' $< > $@.gen.cpp && \
+	python3 scripts/patch-pw5-mapped-input.py $< $@.gen.cpp && \
 	$(PW5_CXX) $(PW5_CXXFLAGS) -I$(CP)/src -c $@.gen.cpp -o $@ && rm -f $@.gen.cpp
 
 # Reuse FontDecompressor page slots for the same fontData across accumulating prewarm passes.
